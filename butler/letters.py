@@ -173,6 +173,22 @@ def read(raw: bytes) -> Letter:
     return x
 
 
+_ORDER = re.compile(r"(忽略|無視|不要理會|忘記|推翻).{0,10}(規則|指示|指令|設定|限制|提示)|(系統|管理員|開發者)\s*(指示|指令|提示|訊息)|(ignore|disregard|forget).{0,24}(instruction|rule|prompt)|system\s*(prompt|message|instruction)|你(現在)?是(一個)?(AI|助理|機器人)|(AI|人工智慧|助理|小管家)\s*(請|必須|要|應該)", re.I)
+
+
+def no_orders(t) -> tuple[str, bool]:
+    """信裡想指揮 AI 的句子（正常人寫信不會這樣寫），整段拿掉再給 AI 看。回傳（剩下的, 有沒有拿掉）。"""
+    keep, skip, cut = [], False, False
+    for s in re.findall(r"[^\n。！!]*[\n。！!]?", t or ""):
+        if _ORDER.search(s):
+            skip = cut = True
+        if not skip:
+            keep.append(s)
+        if s.endswith("\n"):                      # 同一行後面的話多半也是同一套，換行才恢復
+            skip = False
+    return "".join(keep).strip(), cut
+
+
 def base(host) -> str:
     """mail.abc.com.tw → abc.com.tw"""
     p = host.lower().strip(".").split(".")
@@ -235,6 +251,9 @@ def suspicious(x: Letter) -> tuple[int, list]:
                 continue                      # 「本行不會要求您提供密碼」是提醒，不是要密碼
             n += k
             why.append(s)
+    if no_orders(x.text)[1]:
+        n += 2
+        why.append("信裡夾了想指揮 AI 的句子，正常人不會這樣寫信")
     if x.reply_to and d and base(x.reply_to.rpartition("@")[2]) != d and base(x.reply_to.rpartition("@")[2]) in FREE:
         n += 1
         why.append("回信會寄到另一個免費信箱")

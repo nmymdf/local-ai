@@ -370,7 +370,7 @@ class Agent:
         self._hint, self._docs = "", not worry and inside.ready(self.db)
         if not worry and re.search(r"多少|幾|什麼|哪|誰|怎麼|嗎|有沒有|是不是|何時|[？?]|查|找|\b(what|when|where|who|how|which)\b", user, re.I) and (ws := inside.mentioned(self.db, user)):
             self._hint = "\n\n（提示：這台電腦的文件裡有寫到「" + "」「".join(ws) + "」。如果跟問題有關，先用 search_inside 翻過再回答，不要憑印象。）"
-        self._mail = not worry and bool(re.search(r"(?<![相自迷誠威守通電中微書])信(?![用任心念義仰託徒號])|郵件|e-?mail|寄來|\bmail", user, re.I)) and not re.search(r"寫.{0,8}信(?!.{0,6}(寫|說|講)?什麼)", user) and self.db.one("SELECT 1 FROM boxes") is not None
+        self._mail = not worry and bool(re.search(r"(?<![相自迷誠威守通電中微書])信(?![用任心念義仰託徒號])|郵件|e-?mail|寄來|\bmail|帳單|要繳|繳費|繳款", user, re.I)) and not re.search(r"寫.{0,8}信(?!.{0,6}(寫|說|講)?什麼)", user) and self.db.one("SELECT 1 FROM boxes") is not None
         if self._mail:
             self._hint = "\n\n（提示：信箱裡的信要用 mail_list 看，不要憑印象。）"
         return self._hint
@@ -410,7 +410,7 @@ class Agent:
     def _check(self, text, planned, show, last):
         if len(self.FACTS.findall(text)) >= 2 and not self.looked and "再查" not in text:
             text += "\n（地點和交通是我離線記得的，可能有錯或過時，出門前請再查一次。）"
-        if re.search(r"股票|基金|ETF|債券|年金|投資|定存", text) and len(text) > 60 and not re.search(r"(理財|財務)?(顧問|專業的?人|專家)", text):
+        if re.search(r"股票|基金|ETF|債券|年金|投資|定存", text) and not re.search(r"可疑|詐騙|想騙|騙你", text) and len(text) > 60 and not re.search(r"(理財|財務)?(顧問|專業的?人|專家)", text):
             text += "\n（這只是一般觀念，我不是理財專家。跟退休金有關的決定，請先問過銀行或專業顧問。）"
         if re.search(r"(吃藥|服藥|劑量|藥量|停藥|血壓|血糖|手術)", text) and not re.search(r"醫|藥師|藥局", text):
             text += "\n（用藥和身體的事，請一定要問醫師或藥師。）"
@@ -424,6 +424,7 @@ class Agent:
             text = "計畫已經列好了，還沒有動任何檔案。請先看過，再按「同意，開始搬」。" if planned else \
                    (rest + "\n（說明一下：我沒有動過任何檔案。）" if len(rest) >= 8 else
                     "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。")
+        text = re.sub(r"\s*[（(]編號\s*[:：]?\s*\d+[）)]", "", text)       # 編號是程式內部用的
         text = fix_dates(text)
         if self.scene:
             text = practice.no_better(text)          # 角色自己寫的糾正不算，由 practice.correct 另外檢查
