@@ -4,6 +4,7 @@ from __future__ import annotations
 import calendar
 import datetime as dt
 import functools
+import os
 import re
 from . import inside, post
 from .letters import _DUEWORD, dates_in, no_orders
@@ -53,9 +54,11 @@ def _doc_dues(db, a, b, today):
             near = [(p, d) for p, d in ds if (0 <= p - m.end() <= 24) or (0 <= m.start() - p <= 24)]
             for p, d in near[:1]:
                 f = db.one("SELECT * FROM files WHERE id=? AND locked=''", (r["file"],))
+                year = re.match(r"(民國\s*)?\d{2,4}\s*[年/.\-]\s*\d{1,2}\s*[月/.\-]\s*\d{1,2}\s*日?", t[p:])[0]
                 a0, b0 = min(p, m.start()), max(p, m.end())          # 只拿寫期限的那一行，不要把別行帶進來
                 a1, b1 = t.rfind("\n", 0, a0) + 1, t.find("\n", b0)
-                s = re.sub(r"\s+", " ", t[max(a1, a0 - 16):b1 if 0 <= b1 < b0 + 30 else b0 + 12]).strip()
+                s = re.sub(r"\s+", " ", t[max(a1, a0 - 16):b1 if 0 <= b1 < b0 + 30 else b0 + 12]).replace(re.sub(r"\s+", " ", year), "").strip(" ：:，,。")
+                s = f"{os.path.splitext(f['name'])[0][:24]}：{s or '期限'}" if f else s
                 if f and (d, s) not in seen:
                     seen.add((d, s))
                     out.append((d.isoformat(), s, f))
