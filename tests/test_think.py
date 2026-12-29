@@ -302,3 +302,30 @@ def test_related_place_is_explained(tmp_path):
     from butler.tools import Toolbox
     d = tmp_path / "碟"; (d / "首爾一家遊").mkdir(parents=True); (d / "首爾一家遊" / "a.jpg").write_bytes(b"1"); db = DB(tmp_path / "x.db"); scan.scan(db, d)
     r, _ = Toolbox(db).t_search_files({"words": ["韓國"]}); assert "「首爾」就在韓國" in r["注意"]
+
+
+@pytest.fixture
+def planned(tmp_path):
+    from butler import scan
+    from butler.agent import Agent
+    from butler.db import DB
+    from butler.tools import Toolbox
+    d = tmp_path / "碟"
+    for n in ("雜/IMG_20150302_1.jpg", "雜/IMG_20150303_2.jpg", "雜/IMG_20190801_3.jpg", "首爾一家遊/IMG_20261023_4.jpg"): (d / n).parent.mkdir(parents=True, exist_ok=True); (d / n).write_bytes(n.encode())
+    db = DB(tmp_path / "x.db"); db.set("name", "A"); scan.scan(db, d); db.run("UPDATE roots SET can_move=1")
+    _, c = Toolbox(db).t_suggest_plan({"what": "照片影片"}); a = Agent(db, None); a._before = ("整理照片", "計畫列好了", [c])
+    return db, a, c
+
+
+@pytest.mark.parametrize("q,n", [("只要 2015 年的就好", 2), ("只要2015年的照片就好", 2), ("只搬首爾的", 1), ("首爾的不要動", 3), ("不要搬 2015 年的", 2), ("2019 年的先不要搬", 3), ("只要 2015 和 2019 年的", 3)])
+def test_plan_really_changes(planned, q, n):
+    db, a, c = planned; got = []; out = a._change_plan(q, got.append)
+    assert got and got[0]["count"] == n == db.one("SELECT COUNT(*) c FROM moves WHERE plan=?", (got[0]["plan"],))["c"], (out, got)
+    assert db.one("SELECT status FROM plans WHERE id=?", (c["plan"],))["status"] == "cancelled" and "還沒有動任何檔案" in out and f"{n} 個檔案" in out
+
+
+def test_plan_change_that_matches_nothing(planned):
+    db, a, c = planned; got = []
+    assert "沒有「2003 年」" in a._change_plan("只要 2003 年的就好", got.append).replace("2003年", "2003 年") and not got and db.one("SELECT status FROM plans WHERE id=?", (c["plan"],))["status"] == "waiting"
+    for q in ("謝謝", "你覺得這樣好嗎", "只是想問問看怎麼做", "會不會弄丟？"): assert not a._change_plan(q, got.append), q
+    a._before = ("你好", "你好", []); assert not a._change_plan("只要 2015 年的就好", got.append)

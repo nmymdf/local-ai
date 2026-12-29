@@ -122,6 +122,17 @@ def create(db, title, moves) -> tuple[int | None, list[tuple[str, str]]]:
     return pid, bad
 
 
+def narrow(db, plan, keep, title) -> int | None:
+    """「只要 2015 年的就好」：照原本的計畫留下一部分，另列一份新的，舊的作廢。一樣要他按同意才會搬。"""
+    if not (p := db.one("SELECT status FROM plans WHERE id=?", (plan,))) or p["status"] != "waiting":
+        return None
+    rows = [r for r in db.q("SELECT * FROM moves WHERE plan=? AND chosen=1 ORDER BY id", (plan,)) if keep(r)]
+    new, _ = create(db, title, [Move(r["src"], r["dst"], r["reason"]) for r in rows]) if rows else (None, [])
+    if new:
+        db.run("UPDATE plans SET status='cancelled' WHERE id=?", (plan,))
+    return new
+
+
 def _mkdirs(db, plan, folder):
     todo = []
     p = folder

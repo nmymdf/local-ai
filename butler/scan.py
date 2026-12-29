@@ -201,6 +201,13 @@ def compare(db, src, dst, progress=lambda i, n: None, stop=lambda: False, conten
     return out
 
 
+def duplicate_total(db) -> dict:
+    """多出來幾個、占多少。只要數字的時候用這個，不用把全部的檔案讀出來。"""
+    r = db.one("SELECT COALESCE(SUM(n-1),0) count, COALESCE(SUM((n-1)*size),0) bytes FROM (SELECT size,COUNT(DISTINCT COALESCE(hardlink,'#'||id)) n "
+               "FROM files WHERE locked='' AND full IS NOT NULL GROUP BY full HAVING n>1)")
+    return {"count": r["count"], "bytes": r["bytes"]}
+
+
 def duplicate_groups(db):
     rows = db.q("SELECT * FROM files WHERE locked='' AND full IS NOT NULL AND full IN "
                 "(SELECT full FROM files WHERE locked='' AND full IS NOT NULL GROUP BY full HAVING COUNT(*)>1) ORDER BY size DESC, full")

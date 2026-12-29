@@ -178,8 +178,7 @@ class Toolbox:
         kinds = db.q("SELECT kind,COUNT(*) n,SUM(size) b FROM files GROUP BY kind ORDER BY b DESC")
         years = db.q("SELECT substr(taken,1,4) y,COUNT(*) n FROM files WHERE kind IN('照片','影片') AND locked='' AND date_source NOT LIKE '%推測%' GROUP BY y ORDER BY y")
         imp = db.q("SELECT important i,COUNT(*) n FROM files WHERE important<>'' GROUP BY i ORDER BY n DESC")
-        g = scan.duplicate_groups(db)
-        dup = {"count": sum(len(x) - 1 for x in g), "bytes": sum(x[0]["size"] * (len(x) - 1) for x in g)}
+        dup = scan.duplicate_total(db)
         unsure = db.one("SELECT COUNT(*) n FROM files WHERE kind IN('照片','影片') AND locked='' AND date_source LIKE '%推測%'")["n"]
         card = {"type": "overview", "count": t["n"], "bytes": t["b"], "dup": dup, "unsure": unsure,
                 "kinds": [(k["kind"], k["n"], k["b"]) for k in kinds], "years": [(y["y"], y["n"]) for y in years if y["y"]],
@@ -317,6 +316,48 @@ class Toolbox:
         if what == "照片影片":
             return self._plan("整理照片影片" + tail, lambda r: organize.media(self.db, r, year=y, words=w))
         return {"error": "what 只能是 照片影片、重複檔案、散落文件"}, None
+
+    def change_plan(self, user, card):
+        """剛列好計畫，他說要改。只改說的不算，計畫本身要真的改掉，不然按下同意會搬錯。"""
+        if not card or len(user) > 40 or re.search(r"[？?嗎]|什麼|怎麼|為什麼", user):
+            return "", None
+        s = user.strip("。！! ")
+        only = re.search(r"(?:只|光)(?:要|想|需要|有|整理|搬|做|弄|留)?(?:整理|搬|動|弄|留)?(.+)", s)
+        less = re.search(r"(?:不要|別|先不要|不用)(?:搬|動|整理|碰)?(.+?)(?:的)?(?:不要|別|先不要|不用)?(?:搬|動|整理|碰)?$|(.+?)(?:的)?(?:不要|別|先不要|不用)(?:搬|動|整理|碰)", s)
+        if not only and not less:
+            return "", None
+        what = only[1] if only else less[1] or less[2]
+        what = re.sub(r"(就)?(好|可以|行|夠)了?$|先$|就$|的?(照片|相片|影片|檔案|文件|那些|部分|資料夾)*(就)?$", "", what.strip("，, ")).strip("，, 的把了")
+        what = re.sub(r"(就)?(好|可以|行)了?$|的$|的?(照片|相片|影片|檔案|文件|那些|部分|資料夾)+$", "", what).strip("，, 的")
+        what = re.sub(r"(\d)\s+年", r"\1年", what)                 # 「2015 年」不可以拆成「2015」和「年」
+        ws = [w for w in re.split(r"[、，,和跟與及\s]+", what) if w]
+        if not ws:
+            return "", None
+        years = {m[1] for w in ws if (m := re.fullmatch(r"((?:19|20)\d\d)\s*年?", w))}
+        roots = [os.path.abspath(r) for r in plans.movable_roots(self.db)]
+        def cut(p):
+            return next((p[len(r):] for r in roots if p.startswith(r)), p).lower()
+        def hit(r):
+            f = self.db.one("SELECT taken FROM files WHERE path=?", (r["src"],))
+            return (f and f["taken"] or "")[:4] in years or any(w.lower() in cut(r["src"]) + cut(r["dst"]) for w in ws if not re.fullmatch(r"(19|20)\d\d\s*年?", w))
+        n = self.db.one("SELECT COUNT(*) c FROM moves WHERE plan=?", (card["plan"],))["c"]
+        rows = [r for r in self.db.q("SELECT * FROM moves WHERE plan=? AND chosen=1", (card["plan"],)) if hit(r)]
+        say = "、".join(ws)
+        if not rows:
+            return f"剛才那份計畫裡沒有「{say}」的檔案，所以我沒有改。要整理別的，再告訴我一次要哪一部分。", None
+        if not only and len(rows) == n:
+            return f"整份計畫都是「{say}」的檔案，那就不用搬了。你不按同意，就什麼都不會動。", None
+        name = card["title"].split("（")[0] + (f"（只有{say}）" if only else f"（不含{say}）")
+        new = plans.narrow(self.db, card["plan"], hit if only else lambda r: not hit(r), name)
+        if not new:
+            return "那份計畫已經不能改了，要的話請再叫我列一份。", None
+        folders: dict[str, int] = {}
+        moves = self.db.q("SELECT dst FROM moves WHERE plan=?", (new,))
+        for r in moves:
+            k = os.path.dirname(next((r["dst"][len(x):] for x in roots if r["dst"].startswith(x)), r["dst"])).strip("\\/")
+            folders[k] = folders.get(k, 0) + 1
+        c = {"type": "plan", "plan": new, "title": name, "count": len(moves), "blocked": 0, "folders": sorted(folders.items(), key=lambda x: -x[1])}
+        return (f"好，改成只搬「{say}」的，" if only else f"好，「{say}」的不搬，") + "舊的那份作廢了。", c
 
     def t_propose_move(self, a):
         if not (_clean_words(a.get("words")) or a.get("kind") or a.get("year") or a.get("important")):

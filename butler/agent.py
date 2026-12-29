@@ -261,6 +261,9 @@ class Agent:
                 on_card(c)
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and (msg := self._change_plan(clean, on_card)):       # 「只要 2015 年的就好」
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and (f := think.free(self.db, clean)):       # 「明天兩點還能約牙醫嗎」
             for c in f[1]:
                 on_card(c)
@@ -584,6 +587,14 @@ class Agent:
             return ("\n\n(We are speaking aloud. Reply in natural spoken English, one to three short sentences, no lists.)" if en else \
                    "\n\n（現在是用講的。像講電話一樣回答，一到三句，先講重點，不要列點，不要用符號。）")
         return "\n\n(Reply in English.)" if en else ""
+
+    def _change_plan(self, user, on_card) -> str:
+        card = next((c for c in self._before[2] if c["type"] == "plan"), None)
+        msg, new = self.tools.change_plan(user, card) if card else ("", None)
+        if new:
+            on_card(new)
+            msg += "\n" + self._told_plan(new, "")
+        return msg
 
     @staticmethod
     def _told_plan(c, user) -> str:

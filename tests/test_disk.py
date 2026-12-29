@@ -89,7 +89,9 @@ def test_same_file_twice_is_not_a_duplicate(disk):
     db, r = disk
     (r / "a.bin").write_bytes(b"x" * 99); os.link(r / "a.bin", r / "b.bin")
     scan.scan(db, r); scan.hash_duplicates(db)
-    assert scan.duplicate_groups(db) == []
+    assert scan.duplicate_groups(db) == [] and scan.duplicate_total(db) == {"count": 0, "bytes": 0}
+    (r / "c.bin").write_bytes(b"x" * 99); (r / "d.bin").write_bytes(b"x" * 99); scan.scan(db, r); scan.hash_duplicates(db)
+    assert [len(g) for g in scan.duplicate_groups(db)] == [3] and scan.duplicate_total(db) == {"count": 2, "bytes": 198}
 
 
 def test_crash_then_disk_unplugged_then_back(disk):
