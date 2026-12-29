@@ -79,3 +79,7 @@
 - [x] 練英文選單與情境對話畫面
 - [ ] 真麥克風喇叭、Windows 中文使用者路徑、練英文真模型考試、打包加 assets／sherpa-onnx／sounddevice
 - [ ] 聊天卡片右邊比輸入框短幾個像素（捲軸的位置），對齊
+- **Archie 選定中文 5 號＝Qwen3-TTS 0.6B CustomVoice 的 Serena（Apache-2.0）。** ZONOS3 的英文他覺得退步，改用同一套 Qwen3-TTS 做英文：Emma、Claire、Lucy、Grace（VoiceDesign 1.7B 設計的虛構聲音，不是真人）、Serena；試聽 v3 已給，等他選。
+- 官方 llama-server b13793 可以直接跑：CustomVoice 的主模型＋Base 的 speaker_encoder 合併後用 convert_hf_to_gguf.py 轉（主模型、--mmproj 各一次），`/tts` 帶 speaker_ref_b64＝那個聲音的一小段。聲線和官方 Serena 相似度 0.97。
+- 速度是最大問題（雲端 2 核 CPU）：約 3–4 倍時間；其中「聲音解碼」固定一次算 72 格，再短的句子也要約 6–7 秒。模型縮成 Q4 沒有變快。方向：解碼放顯示卡、短句用小視窗、句子切短。**還沒解決前不打包語音版。**
+- 核對時有幾句英文的第一個字沒被辨識出來（Lucy 1、2，Emma 2，Serena 2），還沒查清楚是沒唸還是沒聽到。
