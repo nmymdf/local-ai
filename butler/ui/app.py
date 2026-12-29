@@ -149,8 +149,9 @@ class Ask(QPlainTextEdit):
 class PlanTable(ExcelTable):
     def __init__(self, db):
         self.db, self.rows, self.plan, self.locked = db, [], None, False
-        super().__init__([Col("on", "搬", "check", 50), Col("name", "檔案", "label", 230), Col("src", "現在的位置", "label", 190),
-                          Col("dst", "要搬到", "label", 300, stretch=True), Col("reason", "原因", "label", 250)])
+        super().__init__([Col("on", "搬", "check", 50), Col("name", "檔案", "label", 220), Col("src", "現在的位置", "label", 160),
+                          Col("dst", "要搬到", "label", 300, stretch=True), Col("reason", "原因", "label", 230)])
+        self.setTextElideMode(Qt.ElideMiddle)      # 太長時留頭留尾，看得到最後一層資料夾
 
     def load(self, plan):
         self.plan = plan
@@ -278,6 +279,7 @@ class Main(QMainWindow):
         self.engine = None
         self.jobs: list[Job] = []
         self.busy = None
+        self.setMinimumSize(1100, 700)
         self.setWindowTitle(f"{APP_NAME}  v{VERSION}")
         root = QWidget()
         root.setObjectName("root")
@@ -364,6 +366,7 @@ class Main(QMainWindow):
             e = Engine(self.engine_exe, self.model)
             try:
                 e.start(stop=lambda: j.halt)
+                self.agent.warm(e)          # 先讀一次開場白，第一句話才不用等
             except LLMError:
                 e.close()
                 raise

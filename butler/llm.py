@@ -15,8 +15,8 @@ class LLMError(Exception):
 
 
 class Engine:
-    def __init__(self, exe=None, model=None, port=None, key=None, ctx=8192):
-        self.exe, self.model, self.port, self.ctx = exe, model, port, ctx
+    def __init__(self, exe=None, model=None, port=None, key=None, ctx=8192, extra=()):
+        self.exe, self.model, self.port, self.ctx, self.extra = exe, model, port, ctx, list(extra)
         self.key = key or secrets.token_hex(24)
         self.proc = None
         self.log: list[str] = []
@@ -29,7 +29,7 @@ class Engine:
             env = {k: v for k, v in os.environ.items() if not k.upper().endswith("_PROXY") and not k.startswith(("HF_", "LLAMA_ARG"))}
             env["LLAMA_API_KEY"] = self.key       # 鑰匙不放在命令列，免得別的程式看到
             cmd = [self.exe, "-m", self.model, "--host", "127.0.0.1", "--port", str(self.port), "-c", str(self.ctx),
-                   "--parallel", "1", "--jinja", "--offline", "--no-webui"]
+                   "--parallel", "1", "--jinja", "--offline", "--no-webui", *self.extra]
             self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
                                          creationflags=0x08000000 if os.name == "nt" else 0)
             threading.Thread(target=self._drain, daemon=True).start()

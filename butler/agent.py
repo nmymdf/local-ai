@@ -79,6 +79,13 @@ class Agent:
         return SYSTEM.format(name=self.name, today=f"{t.isoformat()} 週{WEEK[t.weekday()]}", dates=today_table(),
                              memory=("他請你記住的事：" + "；".join(reversed(mem))) if mem else "")
 
+    def warm(self, engine):
+        """開程式時先讓 AI 讀過開場白和工具說明，之後每句話就不用重讀。"""
+        try:
+            engine.chat([{"role": "system", "content": self.system()}, {"role": "user", "content": "你好"}], SPECS, max_tokens=1)
+        except LLMError:
+            pass
+
     def ask(self, user, on_text=lambda t: None, on_card=lambda c: None, on_step=lambda s: None, stop=lambda: False):
         clean, hidden = scrub(user.strip())
         self._save("user", clean)

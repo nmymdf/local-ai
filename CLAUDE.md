@@ -1,0 +1,35 @@
+# 小管家（Archie 的本機 AI 助理）— 給 Claude 的專案說明
+
+稱呼使用者「Archie」。一律台灣繁體中文、白話。長輩，字要大。先讀 https://github.com/nmymdf/READFIRST。
+iPhone 版：不需要。只做 Windows（Dell Inspiron 3670、i7-8700、32GB、GTX 1050 Ti 4GB，Windows 在 1TB SSD，6TB 資料碟約用 3.4TB，備用碟 5TB）。
+
+## 他要什麼
+- 一個完全離線、可以放心交付私密資料的個人助理：檔案整理為主，加上行事曆、信件等本機的事；要能聊天討論。
+- **上網的事（比價、訂票、訂位、淘寶）不做**，那些交給 Claude。他已同意「本機助理永遠不上網」。
+- 不求快，求穩：「慢工出細活」，不要粗糙、一直出錯、前後矛盾。安全性最重要。
+- 之後要和他的「離線目錄管理程式」合併（原始碼還沒拿到，等他提供）。
+
+## 絕對規則（有測試把關，不准放寬）
+1. 整個程式沒有刪除檔案的功能；不覆蓋檔案；只在同一顆硬碟內搬。
+2. AI 只能提議計畫。搬檔案必須有畫面按鈕產生的 `plans.Approval`；agent/tools/rules/llm/organize 不得出現 approve/execute。
+3. 只連 127.0.0.1（netguard）＋ Windows 防火牆（firewall）。下載模型由使用者用瀏覽器做，程式本身不下載。
+4. 卡號、身分證號、護照號碼、帳號、密碼先遮再存、再給 AI（sensitive）。
+5. 讀過文件內容的那一輪，不准呼叫會改變東西的工具（tools.CHANGING）；文件內容不留在對話歷史。
+6. 系統檔、程式資料夾、D:\claude 鎖住（guard）。人取的資料夾名稱保留（classify.meaningful_folder）。
+7. 猜的日期要標「推測」，不可以裝作確定。
+
+## 介面規則
+Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下或 Tab 開始輸入；下拉再點或按↓才開，↑↓不換值；Enter 確定跳下一格；滾輪不改值；
+空白列在最下面，填完自動存；錯誤標紅不存；數字靠右、千分位；先勾選再按按鈕；刪除前確認；不跳大視窗。
+右上角斜體金色「作者：ArchieKUO」＋版本。深淺色跟 Windows。改版面前先給他看示意圖。
+
+## 程式
+butler/：guard 路徑保護｜sensitive 遮號碼｜netguard、firewall 擋網路｜db SQLite｜classify 分類｜dates 日期｜scan 掃描與重複｜plans 計畫／同意／搬／復原／斷電修復｜
+organize 產生建議｜reader 讀文件｜tools AI 工具｜llm 連 llama-server｜agent 對話｜rules 沒有模型時的基本對話｜ui/ 畫面
+模型：Qwen3.5-4B-Q4_K_M.gguf（unsloth，Apache-2.0，2,740,937,888 bytes）。引擎：llama.cpp llama-server；GTX 1050 Ti 是 Pascal，**CUDA 13 不支援，要用 CUDA 12 或 Vulkan 版**。
+
+## 測試（每次改完都要跑，全部過才算完成）
+- `python -m pytest -q tests`
+- `python tests/shots.py 輸出資料夾 dark|light 1360x860`：真的操作一遍並截圖，**每張都要自己看過**
+- `python tests/eval_model.py llama-server 模型.gguf [關鍵字]`：真模型考試
+進度與待辦見 docs/TODO.md。
