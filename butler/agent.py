@@ -2,8 +2,9 @@
 from __future__ import annotations
 import datetime as dt
 import json
+import os
 import re
-from . import care, hands, learn, practice, rules
+from . import care, desk, hands, learn, practice, rules
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -254,13 +255,36 @@ class Agent:
                 on_text(msg)
                 return self._finish(clean, msg)
         job, want = None, clean
+        if not self.scene and re.fullmatch(r"(小管家)?[，, ]*(早安|早啊|早|早上好|你早)[啊呀喔，, ]*(小管家)?[。！!~～ ]*", clean):
+            msg, more = think.morning(self.db, self.name)
+            for c in more:
+                on_card(c)
+            on_text(msg)
+            return self._finish(clean, msg)
+        if not self.scene and (steps := desk.steps(clean)):          # 「把照片縮小，再做成一個 PDF，然後打開」
+            msg = self._many(steps, on_card, on_step, stop)
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene:
             if (w := hands.wants_open(clean)) and (msg := self._open_it(w, on_card)):
                 on_text(msg)
                 return self._finish(clean, msg)
+            if (d := desk.wants(clean)):                           # 合併 PDF、縮小照片、比較文件……由程式做
+                try:
+                    msg = desk.do(self.db, self.engine, d, self._last_files(), on_card, on_step, stop)
+                except LLMError as e:
+                    msg = f"讀到一半 AI 引擎出了問題，請再說一次。{e}"
+                if msg:
+                    msg = scrub(tw(msg))[0] if d[0] == "gist" else msg
+                    self.looked = 6
+                    on_text(msg)
+                    return self._finish(clean, msg)
             if (t := self._to_remember(clean)) and not hint:       # 「記住，…」：程式直接記，不靠 AI 記得要記
+                old = self._like(t)
                 res, _ = self.tools.run("remember", {"text": t})
                 msg = f"好，記住了：「{res['已記住']}」。要改或刪，到「記憶與安全」。" if "已記住" in res else res.get("message") or "這句我沒有記成功，請再說一次。"
+                if old and "已記住" in res:
+                    msg += f"\n不過我之前記的是「{old}」，如果那是舊的，請到「記憶與安全」把它刪掉，免得我弄混。"
                 on_text(msg)
                 return self._finish(clean, msg)
             if job := hands.wants_file(clean):
@@ -303,7 +327,48 @@ class Agent:
         return self._finish(clean, text)
 
     # ---------- 動手做：都由程式做，AI 碰不到（見 hands.py）
-    def _open_it(self, what, on_card):
+    def _last_files(self):
+        return next((c["rows"] for c in reversed(self._before[2]) if c["type"] == "files"), [])
+
+    def _many(self, steps, on_card, on_step, stop):
+        """好幾步的事：一步一步做，每一步都核對過才做下一步；有一步沒成就停下來，老實說做到哪裡。"""
+        out, last = [], self._last_files()
+        for i, s in enumerate(steps, 1):
+            if stop():
+                out.append(f"{i}. 還沒做：{s}（你按了停止）")
+                break
+            on_step(f"第 {i} 步，共 {len(steps)} 步")
+            made = []
+
+            def card(c):
+                made.append(c)
+                on_card(c)
+            if w := hands.wants_open(s):
+                msg = self._open_it(w, card, last)
+                good = bool(made) and made[-1]["type"] == "open"
+            else:
+                msg = desk.do(self.db, self.engine, desk.wants(s), last, card, on_step, stop) or "這一步我聽不懂。"
+                good = bool(made) and (made[-1].get("title") in ("做好了", "複製好了") or made[-1]["type"] == "plan")
+            out.append(f"{i}. {msg}")
+            if not good:
+                if i < len(steps):
+                    out.append(f"這一步沒有成功，後面的 {len(steps) - i} 步我先不做。")
+                break
+            if made[-1]["type"] == "files":
+                last = made[-1]["rows"]
+        self.looked = 6
+        return "\n\n".join(out)
+
+    def _open_it(self, what, on_card, last=None):
+        last = self._last_files() if last is None else last
+        if desk._IT.match(what) and last:                          # 「打開它」：剛才那一個
+            if len(last) > 1:
+                on_card(desk._files(last))
+                return f"剛才的有 {len(last)} 個，你要開哪一個？"
+            if os.path.splitext(last[0]["path"])[1].lower() not in hands.SAFE:
+                return f"「{last[0]['name']}」這種檔案，為了安全我不幫你開。"
+            on_card({"type": "open", "path": last[0]["path"], "root": last[0]["root"]})
+            return f"好，打開「{last[0]['name']}」。"
         t = hands.target(self.db, what)
         if "app" in t or "folder" in t or "path" in t:
             on_card({"type": "open", **{k: t[k] for k in ("app", "folder", "path", "root", "dir") if k in t}})
@@ -545,12 +610,21 @@ class Agent:
             text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not think.no_proof(s, e))
         return "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not LIE.search(s) and (self._noted or not self._says_noted(s)) and not re.search(r"說.{0,3}同意|開始搬", s))
 
+    def _like(self, t) -> str:
+        """以前記過、講同一件事但內容不同的那一句。"""
+        g = {x for x in inside.grams(t) if len(x) > 1}
+        for r in self.db.q("SELECT text FROM memory ORDER BY id DESC"):
+            h = {x for x in inside.grams(r["text"]) if len(x) > 1}
+            if r["text"] != t and g and h and len(g & h) >= max(2, 0.5 * min(len(g), len(h))):
+                return r["text"]
+        return ""
+
     @staticmethod
     def _to_remember(user) -> str:
         """明白說「記住」的一般事實。有日期時間的是行程，走別條路。"""
         m = re.match(r"^\s*(小管家)?[，, ]*(請|麻煩)?(你)?(幫我|替我)?(要)?(記住|記得|記一下|記下來?|別忘了?|不要忘記?)(一件事)?[，,：:、 ]*(?P<t>.{4,200}?)[。！!]*\s*$", user, re.S)
         t = m["t"].strip() if m else ""
-        return "" if not t or re.search(r"[嗎呢？?]|\d\s*[月/點:：]|[一二兩三四五六七八九十]點|今天|明天|後天|(週|周|星期|禮拜)[一二三四五六日天]|[號日](?=要|早|晚|上|下|去|$)|提醒|時候要", t) else t
+        return "" if not t or re.search(r"[嗎呢？?]|\d\s*[月/點:：]|[一二兩三四五六七八九十]點|今天|明天|後天|(週|周|星期|禮拜)[一二三四五六日天]|日(?=要|早|晚|上|下|去|$)|提醒|時候要", t) or (re.search(r"\d\s*號", t) and not re.search(r"車位|號[樓房桌櫃]|門牌|[路街巷弄樓]|座位|病歷|鞋|尺寸|電池", t)) else t
 
     @classmethod
     def _says_noted(cls, text):
@@ -594,6 +668,8 @@ class Agent:
                    (rest + "\n（說明一下：我沒有動過任何檔案。）" if len(rest) >= 8 else
                     "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。")
         text = re.sub(r"\s*[（(]編號\s*[:：]?\s*\d+[\d\s和、,，與及~到-]*[）)]", "", text)       # 編號是程式內部用的
+        # 「要我幫你把重複的刪掉嗎」：它不會刪，問這句會讓人誤會
+        text = re.sub(r"[^。！？\n]*(要不要|需要|要|讓|可以)我[^。！？\n]{0,12}(刪掉|刪除|清掉|清除)[^。！？\n]*[？?。]?", "要不要我列個計畫，把多出來的集中到「待確認」？", text)
         text = re.sub(r"(這|上|下)個?週\s*(?=(十[一二]?|[一二三四五六七八九]|\d{1,2})\s*月(初|中|底|份|的))", "", text)       # 「這週十月底」說不通
         text = fix_dates(text)
         if not self.scene:
@@ -601,7 +677,7 @@ class Agent:
             if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆", self._said):
                 text = text.replace("您", "你")          # 跟他講話用「你」；幫他寫給別人的才用「您」
             if re.search(r"[\u4e00-\u9fff]", text):
-                text = think.right_weekend(think.plain_dates(text))
+                text = think.right_day_word(think.right_weekend(think.plain_dates(text)))
             if re.search(r"(回信|回覆|回他|回她|回這封)", self._said) and not re.search(r"說|答應|同意|接受|拒絕|婉拒|推掉|可以|不行|會去|不去|沒空|有空", self._said):
                 text = think.not_for_him(text)             # 他還沒決定的事，草稿不可以替他答應
         if re.search(r"刪", self._said + text):                      # 不可以說成「你授權我就能刪」

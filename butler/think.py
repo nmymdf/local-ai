@@ -110,10 +110,33 @@ def report(found, label, user="") -> str:
     out += f"最要緊的是 {top['日期']}的「{say(top)[:36]}」" + ("，過了期限會比較麻煩，先辦這件。" if dues else "。")
     days = {}
     for f in facts:
-        days.setdefault(f["日期"], []).append(f)
+        if not f["期限"]:                                  # 期限不佔時間，不用說「要排開」
+            days.setdefault(f["日期"], []).append(f)
     if busy := [d for d, x in days.items() if len(x) > 1][:2]:
         out += "還有，" + "、".join(f"{d}有 {len(days[d])} 件" for d in busy) + "，時間要排開。"
     return out + "\n\n" + listed({"要顧的事": facts}) + ("\n" + tail if tail else "")
+
+
+def morning(db, name, today=None) -> tuple[str, list]:
+    """「早安」：今天的事、三天內的期限、等他回的信，由程式說，馬上就有。"""
+    t = today or dt.date.today()
+    found, cards = look_around(db, t, t + dt.timedelta(days=3), t)
+    facts = found["要顧的事"] if isinstance(found["要顧的事"], list) else []
+    now = [f for f in facts if "（今天）" in f["日期"]]
+    soon = [f for f in facts if f not in now and f["期限"]]
+    next_ = [f for f in facts if f not in now and not f["期限"] and "（明天）" in f["日期"]]
+    say = lambda f: re.sub(r"^信裡的期限　", "", f["事情"])
+    out = [f"早安，{name}。今天是 {t.month} 月 {t.day} 日，星期{WEEK[t.weekday()]}。"]
+    out.append("今天要做的：\n" + "\n".join("・" + say(f) + ("（期限就是今天）" if f["期限"] else "") for f in now) if now else "今天沒有安排，可以慢慢來。")
+    if next_:
+        out.append("明天：" + "、".join(say(f) for f in next_[:3]) + "。")
+    if soon:
+        out.append("快到期的：\n" + "\n".join(f"・{f['日期']}　{say(f)}" for f in soon[:4]))
+    if w := found.get("要再看一下的帳單"):
+        out.append("這幾封帳單請再看一下：\n" + "\n".join("・" + x for x in w[:3]))
+    if w := found.get("等你回的信"):
+        out.append(f"有 {len(w)} 封信在等你回：\n" + "\n".join("・" + x for x in w[:3]))
+    return "\n\n".join(out), cards
 
 
 def mixed_up(sentence, found) -> bool:
@@ -329,6 +352,20 @@ def right_weekend(text, today=None) -> str:
         end = f"{b.day} 日" if a.month == b.month else f"{b.month} 月 {b.day} 日"
         return f"{m[1]}{m[2]}{a.month} 月 {a.day} 日{m[3]}{end}"
     return re.sub(r"((?:這個?|本|下個?)?週末)([是為就在（(，, ]{0,4})\d{1,2}\s*月\s*\d{1,2}\s*[日號]?\s*(和|到|、|跟|至|~|-)\s*(?:\d{1,2}\s*月\s*)?\d{1,2}\s*[日號]", fix, text)
+
+
+def right_day_word(text, today=None) -> str:
+    """「明天（1 月 7 日）就到期」（其實還有八天）：日期對、說法錯，把說錯的那個詞拿掉。"""
+    t = today or dt.date.today()
+    n = {"今天": 0, "明天": 1, "後天": 2, "大後天": 3}
+
+    def fix(m):
+        md = next(iter(values(m[3])["dates"]), None)
+        d = t + dt.timedelta(days=n[m[1]])
+        if not md or md == (d.month, d.day):
+            return m[0]
+        return m[3].strip()
+    return re.sub(r"(今天|明天|大後天|後天)([（(，, ]{0,2}|就?是)((?:\d{4}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*[日號]?)[）)]?(?=[^）)]|$)", fix, text)
 
 
 def plain_dates(text, today=None) -> str:

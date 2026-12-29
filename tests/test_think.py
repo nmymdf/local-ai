@@ -162,6 +162,10 @@ def test_days_are_never_mixed_up(db):
     assert th.mixed_up("1 月 7 日那天要看牙醫", w) and th.mixed_up("下週四要同時看牙醫和處理保險", w) and not th.mixed_up("下週三要看牙醫，下週四保險到期", w) and not th.mixed_up("記得去看牙醫", w)
 
 
+def test_wrong_tomorrow_is_dropped():
+    assert th.right_day_word("因為明天（1 月 7 日）就是到期日", T) == "因為1 月 7 日就是到期日" and th.right_day_word("明天（12 月 31 日）要開會", T) == "明天（12 月 31 日）要開會" and th.right_day_word("後天是 1 月 1 日", T) == "後天是 1 月 1 日"
+
+
 def test_weekend_is_saturday_and_sunday():
     assert th.right_weekend("週末就是12月30日和31日。", T) == "週末就是1 月 2 日和3 日。" and th.right_weekend("下週末（1月5日到1月6日）", T) == "下週末（1 月 9 日到10 日）" and th.right_weekend("週末去玩，1月5日回來", T) == "週末去玩，1月5日回來"
 
@@ -246,3 +250,17 @@ def test_weather_gets_an_honest_answer(soon):
 def test_simplified_words():
     from butler.agent import tw
     assert tw("住在這台電腦里，怎么整理？幫你找重復的照片，列出計划，里面有什么") == "住在這台電腦裡，怎麼整理？幫你找重複的照片，列出計畫，裡面有什麼" and tw("公里、里長、划算、恢復、重復健康") == "公里、里長、划算、恢復、重復健康"
+
+
+def test_good_morning(soon):
+    db, t, D = soon; db.run("INSERT INTO events(day,time,title,note) VALUES(?,'14:00','開會','')", (D(0),)); db.run("UPDATE mails SET due=? WHERE subject='信用卡帳單'", (D(2),))
+    r, e, *_ = ask(db, "早安！"); assert not e.saw and r.startswith("早安，A。") and "14:00 開會" in r and "快到期的" in r and "信用卡帳單" in r and "等你回" in r and "看牙醫" not in r
+    db.run("DELETE FROM events"); db.run("DELETE FROM mails"); assert "今天沒有安排" in ask(db, "早")[0]
+
+
+def test_never_offers_to_delete(soon):
+    r, *_ = ask(soon[0], "有沒有重複的檔案", "有兩組。要不要我幫你列個計畫，把重複的刪掉？"); assert "刪掉" not in r.split("（")[0] and "待確認" in r
+
+
+def test_tells_when_memory_disagrees(soon):
+    ask(soon[0], "記住，我的車位是 B2 的 38 號"); r, *_ = ask(soon[0], "記住，我的車位是 B1 的 12 號"); assert "之前記的是「我的車位是 B2 的 38 號」" in r; r, *_ = ask(soon[0], "記住，我太太不吃香菜"); assert "之前記的" not in r

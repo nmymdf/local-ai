@@ -11,8 +11,8 @@ from . import guard
 from .sensitive import scrub
 
 # ---------------------------------------------------------------- 存成新檔案
-_KIND = (("xlsx", r"excel|試算表|xlsx|表格檔"), ("docx", r"word|docx|文書檔|文件檔"), ("txt", r"文字檔|記事本|txt|純文字"))
-_SAVE = re.compile(r"[，,。；;、\s]*(然後|再|並且?|順便|請|麻煩)?\s*(幫我|替我)?\s*(把|將)?\s*(?P<what>[^，,。；;]{0,24}?)\s*(存|另存|儲存|做|弄|轉|變|匯出|輸出|寫)(成|到|進|為|在)?\s*(一?[個份張])?\s*(新的)?\s*(?P<kind>excel|word|試算表|文字檔|記事本|文件檔|表格檔|文書檔|docx|xlsx|txt|純文字)\s*(檔案?|表格?|文件)?(給我|裡面?|就好|下來|存檔|吧|好嗎|可以嗎|嗎)?[。！!？?\s]*$", re.I)
+_KIND = (("pdf", r"pdf"), ("xlsx", r"excel|試算表|xlsx|表格檔"), ("docx", r"word|docx|文書檔|文件檔"), ("txt", r"文字檔|記事本|txt|純文字"))
+_SAVE = re.compile(r"[，,。；;、\s]*(然後|再|並且?|順便|請|麻煩)?\s*(幫我|替我)?\s*(把|將)?\s*(?P<what>[^，,。；;]{0,24}?)\s*(存|另存|儲存|做|弄|轉|變|匯出|輸出|寫)(成|到|進|為|在)?\s*(一?[個份張])?\s*(新的)?\s*(?P<kind>excel|word|試算表|文字檔|記事本|文件檔|表格檔|文書檔|docx|xlsx|txt|純文字|pdf)\s*(檔案?|表格?|文件)?(給我|裡面?|就好|下來|存檔|吧|好嗎|可以嗎|嗎)?[。！!？?\s]*$", re.I)
 _REF = re.compile(r"^(剛剛?|剛才|上面|前面|這|那|它|以上|你(剛剛?|剛才)?(說|寫|列|講)|回答|內容|清單|結果|全部|都)?(剛剛?|剛才|上面|你|說|寫|列|講|出來|的|這|那|些|個|段|封|份|篇|張|內容|清單|結果|回答|東西|話|信|文章|表|全部|都|找到|查到|檔案|照片|行程|信件|名單)*$")
 
 
@@ -95,7 +95,7 @@ def _cell(s):
 def save(kind, title, text="", rows=None, where=None) -> Path:
     """先在記憶體裡做好、打開核對過，才寫成新檔案。寫完再讀一次，確定一模一樣。"""
     title, text = scrub(title)[0], scrub(text)[0]
-    data = {"xlsx": _xlsx, "docx": _docx, "txt": _txt}[kind](title, text, rows)
+    data = {"xlsx": _xlsx, "docx": _docx, "txt": _txt, "pdf": _pdf}[kind](title, text, rows)
     _look(data, kind)
     return _put(Path(where) if where else folder(), title, kind, data)
 
@@ -104,6 +104,37 @@ def _txt(title, text, rows):
     if rows:
         text = "\n".join("\t".join(str(c) for c in r) for r in rows)
     return b"\xef\xbb\xbf" + (text.strip().replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n").encode()
+
+
+def _pdf(title, text, rows):
+    """用 Qt 內建的排版做 PDF，字型用電腦裡的正黑體。"""
+    import html
+    from PySide6.QtCore import QBuffer, QIODevice, QMarginsF
+    from PySide6.QtGui import QFont, QGuiApplication, QPageLayout, QPageSize, QPdfWriter, QTextDocument
+    if QGuiApplication.instance() is None:
+        raise ValueError("要開著小管家的畫面才能做 PDF")
+    rows = rows or (table(text) if re.search(r"[｜|]", text) else None)
+    e = lambda s: html.escape(str(s))
+    if rows and len(rows[0]) > 1:
+        n = max(map(len, rows))
+        body = '<table border="1" cellspacing="0" cellpadding="6" width="100%">' + "".join("<tr>" + "".join(f"<{'th' if i == 0 else 'td'}>{e(c)}</{'th' if i == 0 else 'td'}>" for c in [*r, *[""] * (n - len(r))]) + "</tr>" for i, r in enumerate(rows)) + "</table>"
+    else:
+        body = "".join(f"<p style='line-height:160%;margin:0 0 8px 0'>{e(s) or '&nbsp;'}</p>" for s in text.strip().split("\n"))
+    b = QBuffer()
+    b.open(QIODevice.OpenModeFlag.WriteOnly)
+    w = QPdfWriter(b)
+    w.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    w.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout.Unit.Millimeter)
+    w.setTitle(title)
+    d = QTextDocument()
+    f = QFont()
+    f.setFamilies(["Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC"])
+    f.setPointSize(13)
+    d.setDefaultFont(f)
+    d.setHtml(f"<h2>{e(title)}</h2>{body}")
+    d.print_(w)
+    del w                                      # 收尾才會把檔案寫完整
+    return bytes(b.data())
 
 
 def _docx(title, text, rows):
@@ -174,6 +205,10 @@ def _look(data, kind):
     if kind == "docx":
         import docx
         docx.Document(io.BytesIO(data))
+    elif kind == "pdf":
+        from pypdf import PdfReader
+        if not PdfReader(io.BytesIO(data)).pages:
+            raise ValueError("PDF 沒有內容")
     elif kind == "xlsx":
         import openpyxl
         openpyxl.load_workbook(io.BytesIO(data), read_only=True).close()
