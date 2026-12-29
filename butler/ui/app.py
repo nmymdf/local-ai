@@ -555,6 +555,7 @@ class Main(QMainWindow):
         h.addWidget(self.ask, 1)
         h.addWidget(self.send)
         v.addLayout(self._center(box))
+        v.addWidget(lab("小管家是離線的小型 AI，會說錯。重要的事請再查證。", "tiny", False, Qt.AlignCenter))
         return w
 
     @staticmethod

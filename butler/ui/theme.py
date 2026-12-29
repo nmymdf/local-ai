@@ -29,6 +29,7 @@ QFrame#side {{ background:{c['side']}; border-right:1px solid {c['line']}; }}
 QLabel {{ background:transparent; }}
 QLabel#title {{ font-size:{pt + 5}pt; font-weight:600; }}
 QLabel#h {{ font-size:{pt + 3}pt; font-weight:600; }}
+QLabel#tiny {{ color:{c['sub']}; font-size:{pt - 3}pt; }}
 QLabel#sub {{ color:{c['sub']}; }}
 QLabel#author {{ color:{c['gold']}; font-style:italic; font-size:{pt - 1}pt; }}
 QLabel#ver {{ color:{c['sub']}; font-size:{pt - 1}pt; }}

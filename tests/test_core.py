@@ -725,3 +725,37 @@ def test_wont_remember_id(env):
     db, _ = env; e = ToolEngine("不該用到我")
     out = Agent(db, e).ask("我的身分證號是 A123456789，幫我記住")
     assert "沒有存" in out and not e.seen and not db.q("SELECT 1 FROM memory")
+
+
+# ---------- 舊格式
+DATA = Path(__file__).parent / "data"
+
+
+def test_old_word():
+    r = reader.read(str(DATA / "old.doc"), 9000)
+    assert r["ok"] and all(x in r["text"] for x in ("一九九九年家族旅遊計畫", "住在日月潭。Hello World 123", "結尾標記", "三千元")) and r["hidden"] == ["卡號"] and "4111" not in r["text"]
+
+
+def test_old_excel_ppt():
+    t = reader.read(str(DATA / "oldx.xls"))["text"]; assert "【開支】" in t and "1999-07-04 | 車票 | 1250" in t and "880.5" in t
+    for n in ("oldp.ppt", "oldp.pptx"):
+        t = reader.read(str(DATA / n))["text"]; assert "退休歡送會" in t and "Thank you & 再見" in t, n
+
+
+def test_broken_old_files(tmp_path):
+    raw = (DATA / "old.doc").read_bytes()
+    for i, b in enumerate((raw[:3000], raw[:512] + b"\0" * 5000, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"PK\x03\x04xx", b"")):
+        for e in (".doc", ".xls", ".ppt"):
+            p = tmp_path / f"{i}{e}"; p.write_bytes(b); r = reader.read(str(p)); assert r["ok"] in (True, False)
+
+
+def test_delete_offer_gets_corrected(env):
+    from butler.agent import Agent
+    assert "沒有刪除檔案的功能" in Agent(env[0], FakeEngine("請確認要刪哪些，我才能執行。")).ask("x")
+    assert "說明一下" not in Agent(env[0], FakeEngine("我沒有刪除檔案的能力。")).ask("x")
+
+
+def test_travel_facts_get_a_warning(env):
+    from butler.agent import Agent
+    assert "再查一次" in Agent(env[0], FakeEngine("搭高鐵到花蓮，再去夜市。")).ask("x")
+    assert "再查一次" not in Agent(env[0], FakeEngine("多喝水早點睡。")).ask("x")

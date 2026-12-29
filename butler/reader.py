@@ -79,6 +79,24 @@ def read(path, limit=6000) -> dict:
                     if len(t) > limit * 2:
                         break
             wb.close()
+        elif ext in (".doc", ".xls", ".ppt", ".pps"):
+            from . import oldoffice
+            with open(path, "rb") as f:
+                head = f.read(8)
+            if head[:4] == b"PK\x03\x04":
+                return {"ok": False, "why": "這個檔案的副檔名和內容不符"}
+            if head != b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+                t = _text(path)                     # 有些舊檔其實是純文字或 HTML
+            else:
+                t = {".doc": oldoffice.doc, ".xls": oldoffice.xls}.get(ext, oldoffice.ppt)(path)
+        elif ext == ".pptx":
+            _safe_zip(path)
+            import re
+            from xml.sax.saxutils import unescape
+            with zipfile.ZipFile(path) as z:
+                pages = sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=lambda n: int(re.search(r"\d+", n)[0]))
+                t = "\n".join(f"【第 {i} 頁】\n" + "\n".join("".join(map(unescape, re.findall(r"<a:t>([^<]*)</a:t>", p))) for p in z.read(n).decode("utf-8", "replace").split("</a:p>"))
+                              for i, n in enumerate(pages, 1))
         else:
             return {"ok": False, "why": f"還不會讀 {ext or '這種'} 檔案"}
     except Exception as e:
