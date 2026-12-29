@@ -20,8 +20,14 @@ _AGAIN = re.compile(r"(.{6,80}?)\1{3,}\Z", re.S)
 
 def going_round(text) -> int:
     """小模型有時會卡住，同樣幾行一直重複。發現了就回傳要切掉的位置，沒有就回傳 -1。"""
-    lines, at, seen, run = [], 0, set(), []
+    at, seen, run, first = 0, set(), [], []
     for s in text.split("\n")[:-1]:                        # 只看已經寫完的行
+        c = [x.strip() for x in re.split(r"[|｜]", s.strip().strip("|｜"))]
+        if len(c) > 1 and c[0]:                            # 表格一直列同一樣東西（防水袋、防水袋、防水袋……）
+            first = [*first, at] if first and c[0] == last else [at]
+            last = c[0]
+            if len(first) >= 3 and not re.search(r"\d", c[0]):
+                return first[1]
         k = re.sub(r"^\s*(?:\d+[.、)]|[・•\-*])\s*|\s", "", s)
         if len(k) >= 4 and not re.fullmatch(r"[-|:｜]+", k):
             if k in seen:

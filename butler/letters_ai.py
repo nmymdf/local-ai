@@ -24,7 +24,7 @@ def work(engine, r, what, name, stop=lambda: False, say="", on_text=lambda t: No
     warn = "（提醒：這封信夾了想指揮 AI 的句子，我已經拿掉不理。正常人不會這樣寫信，請小心。）\n" if odd else ""
     msgs = [{"role": "system", "content": RULE.format(**info)},
             {"role": "user", "content": f"<信>\n寄件人：{no_orders(r['name'])[0]} {r['addr']}\n主旨：{no_orders(r['subject'])[0]}\n日期：{r['day'][:10]}\n\n{body}\n</信>\n\n" + (SUM if what == "sum" else REPLY).format(**info) +
-             (f"\n\n{name} 已經決定了，要跟寄件人說：「{say}」。照這個意思寫清楚，這件事不要再用括號，也不要加他沒說的承諾。" if say else "")}]
+             (f"\n\n{name} 已經決定了，要跟寄件人說：「{say}」。照這個意思寫清楚，這件事不要再用括號，也不要加他沒說的承諾或要求。最多三句。" if say else "")}]
     t = engine.chat(msgs, None, lambda t: None, stop, max_tokens=500)["text"]
     t = scrub(tw(t).strip())[0]
     if what == "reply":

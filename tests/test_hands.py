@@ -85,6 +85,15 @@ def test_only_the_letter_is_saved():
     assert H.body("這封信寫給你女兒：\n\n親愛的女兒：\n想你。\n\n（請你根據實際情況調整稱呼）") == "親愛的女兒：\n想你。" and H.body("爸爸\n\n需要我幫你把這封信存檔，或是改成其他格式嗎？") == "爸爸" and H.body("親愛的：\n你要回來嗎？") == "親愛的：\n你要回來嗎？" and H.body("去（請準時）") == "去（請準時）"
 
 
+def test_table_from_ai_is_cleaned(db, home):
+    say = "東西｜用途\n" + "\n".join(f"第{i}樣｜用途{i}" for i in range(40)); r, _ = talk(db, say)("幫我列旅行要帶的東西，做成 Excel"); import openpyxl; s = openpyxl.load_workbook(next(home.glob("*.xlsx"))).active; assert s.max_row == 31 and "第29樣" in r and "第30樣" not in r
+    assert len(H.table("東西｜用\n" + "\n".join(f"防水袋｜保護{i}" for i in range(5)))) == 2 and len(H.table("日期｜事\n" + "\n".join(f"1/5｜事{i}" for i in range(5)))) == 6
+
+
+def test_letter_date_is_today(db):
+    import datetime as dt; t = dt.date.today(); r, _ = talk(db, "親愛的女兒：\n想你。\n爸爸\n2031年1月1日")("幫我寫一封信給女兒"); assert r.endswith(f"{t.year} 年 {t.month} 月 {t.day} 日")
+
+
 def test_nothing_to_save(db, home): assert "還沒有可以存" in talk(db)("存成 Word")[0] and not home.exists()
 
 

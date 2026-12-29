@@ -78,6 +78,11 @@ def table(text) -> list[list[str]]:
             if not all(re.fullmatch(r"[-:： ]*", x) for x in c):
                 rows.append(c)
     rows = [r for i, r in enumerate(rows) if r not in rows[:i]]          # 一模一樣的列只留一次
+    n = {}
+    for r in rows:
+        n[r[0]] = n.get(r[0], 0) + 1
+    if rows and not re.search(r"日|時|天|人|誰|類|分|地", rows[0][0]):            # 同一樣東西列三次以上，是小模型在打轉，只留第一次
+        rows = [r for i, r in enumerate(rows) if n[r[0]] < 3 or r[0] not in [x[0] for x in rows[:i]]]
     if len(rows) >= 2:
         return rows
     return [[re.sub(r"^\s*(?:[・•\-*]|\d+[.、)])\s*", "", s)] for s in text.splitlines() if s.strip()]

@@ -164,7 +164,7 @@ class Agent:
     def __init__(self, db, engine=None):
         self.db, self.engine, self.conv, self.scene, self.aloud = db, engine, None, "", False
         self._hint, self._docs, self._mail, self._proof, self._said, self._sys = "", False, False, [], "", ""
-        self._asking, self._tail, self._doubt, self._advice, self._before = False, "", False, False, ("", "", [])
+        self._asking, self._tail, self._doubt, self._advice, self._letter, self._before = False, "", False, False, False, ("", "", [])
         self.tools = Toolbox(db)
         self.history: list[dict] = []
         self.looked = 0            # 最近幾輪有沒有真的用過工具
@@ -322,6 +322,10 @@ class Agent:
             on_text(text)
         if job and not stop():
             text = hands.body(text) or text
+            if job[0] == "xlsx" and len(t := hands.table(text)) > 2 and len(t[0]) > 1:
+                if len(t) > 31 and not re.search(r"\d{2,}\s*[個項樣列筆種]|[三四五六七八九]十", want):
+                    t = t[:31]                               # 沒說要幾樣的，三十樣就很多了
+                text = "\n".join("｜".join(r) for r in t)     # 畫面上看到的跟存進檔案的一樣
             text += "\n\n" + self._store(job[0], want, text, cards, on_card)
             on_text(text)
         return self._finish(clean, text)
@@ -549,10 +553,11 @@ class Agent:
     def _manner(self, user, worry=False):
         """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
         en = bool(re.search(r"[A-Za-z]{2,}[ ,.!?']+[A-Za-z]|^\W*(hi|hello|hey|yes|no|ok|okay|thanks?|bye|please|sorry|why|what|how|who|when|where)\b", user, re.I)) and not re.search(r"[\u4e00-\u9fff]", user)
-        self._hint, self._docs, self._mail, self._advice = "", False, False, False
+        self._hint, self._docs, self._mail, self._advice, self._letter = "", False, False, False, False
         if self.scene and not worry:
             return practice.HELP if re.search(r"[\u4e00-\u9fff]", user) else ""
         said = [m["content"] for m in self.history if m["role"] == "user"]
+        self._letter = not worry and re.search(r"(寫|擬|草擬).{0,14}(信|祝福|賀詞|訊息|簡訊|公告|邀請|致詞|卡片|便條)", user) is not None
         self._advice = not worry and wisdom.about(user, said) is not None and not re.search(r"文件|檔案|合約|保單|信裡|電腦裡|寫什麼|多少錢", user)
         hint = self._look_hint(user, worry)
         if self._advice:                             # 請他給意見：講道理，不要去翻文件湊話
@@ -560,6 +565,8 @@ class Agent:
         self._tail = self._style(en)
         if not worry and not self._hint:
             hint += wisdom.hint(user, said)
+        if self._letter:
+            hint += "\n\n（提示：直接寫內容。他沒告訴你的事不要編，例如做了什麼、要帶什麼、送什麼；不確定的地方用〔〕留空。）"
         return hint + self._tail
 
     def _style(self, en):
@@ -676,6 +683,9 @@ class Agent:
             text = think.cannot(think.right_age(text, self._known()))
             if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆", self._said):
                 text = text.replace("您", "你")          # 跟他講話用「你」；幫他寫給別人的才用「您」
+            if self._letter:                                   # 信尾的日期用今天，不可以亂寫
+                t = dt.date.today()
+                text = re.sub(r"(?m)^(\s*)(?:西元)?20\d\d\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*$", lambda m: f"{m[1]}{t.year} 年 {t.month} 月 {t.day} 日", text)
             if re.search(r"[\u4e00-\u9fff]", text):
                 text = think.right_day_word(think.right_weekend(think.plain_dates(text)))
             if re.search(r"(回信|回覆|回他|回她|回這封)", self._said) and not re.search(r"說|答應|同意|接受|拒絕|婉拒|推掉|可以|不行|會去|不去|沒空|有空", self._said):

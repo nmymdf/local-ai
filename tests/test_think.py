@@ -77,6 +77,7 @@ def test_engine_stops_going_round():
     from butler.llm import going_round as g
     t = "| 東西 | 數量 |\n|---|---|\n" + "".join(f"| 第{i}樣 | 1 個 |\n" for i in range(20)); assert g(t) == -1
     bad = t + "| 髮梳 | 1 把 |\n| 髮蠟 | 1 支 |\n| 髮膠 | 1 瓶 |\n" * 2; assert bad[:g(bad)].count("髮梳") == 1 and bad[:g(bad)].endswith("| 髮膠 | 1 瓶 |\n")
+    w = "| 東西 | 用途 |\n| 手機 | 聯絡 |\n" + "".join(f"| 防水袋 | 保護第{i}樣 |\n" for i in range(3)); assert w[:g(w)].count("防水袋") == 1 and g("| 1月5日 | 甲 |\n| 1月5日 | 乙 |\n| 1月5日 | 丙 |\n") == -1
     assert g("好的好的，我知道了，沒問題。") == -1 and g("哈哈哈哈哈哈哈哈") == -1 and g("一樣一樣\n一樣一樣\n不同的一行\n一樣一樣\n") == -1
     s = "先說結論。" + "我建議你先停開兩個月。" * 6; assert s[:g(s)] == "先說結論。我建議你先停開兩個月。"
 
