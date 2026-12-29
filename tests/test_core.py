@@ -633,3 +633,95 @@ def test_basic_mode_does_not_search_chat(env, t, search):
     tb.run = lambda n, a, tainted=False: (seen.append(n), real(n, a))[1]
     out = rules.answer(tb, t, lambda c: 0, lambda s: 0)
     assert ("search_files" in seen) == search and (search or "基本功能" in out)
+
+
+@pytest.mark.parametrize("e,r", [("8000*12", "96,000"), ("(100+20)/3", "40"), ("1,200 × 3", "3,600"), ("250*15%", "37.5"), ("10/4", "2.5"), ("-3+5", "2")])
+def test_calc(env, e, r):
+    from butler.tools import Toolbox
+    assert Toolbox(env[0]).run("calculate", {"expression": e})[0]["答案"] == r
+
+
+@pytest.mark.parametrize("e", ["__import__('os').system('x')", "9**9**9", "1/0", "a+1", "", "().__class__", "1" * 300, "True+1"])
+def test_calc_safe(env, e):
+    from butler.tools import Toolbox
+    assert "error" in Toolbox(env[0]).run("calculate", {"expression": e})[0]
+
+
+def test_date_math(env):
+    import datetime as dt
+    from butler.tools import Toolbox
+    r = Toolbox(env[0]).run("date_math", {"add_days": 100})[0]
+    assert r["離今天"] == "還有 100 天" and r["日期"] == (dt.date.today() + dt.timedelta(days=100)).isoformat()
+    assert Toolbox(env[0]).run("date_math", {"day": "2027-02-06"})[0]["星期"] == "週六"
+
+
+def test_related_words(env):
+    from butler import words
+    from butler.tools import Toolbox
+    t = Toolbox(env[0])
+    r = t.run("search_files", {"words": ["韓國"], "kind": "照片"})[0]; assert r["共找到"] == 2 and "相關的字" in r["注意"]
+    r = t.run("search_files", {"words": ["合約"], "kind": "文件"})[0]; assert r["共找到"] == 1
+    assert "注意" not in t.run("search_files", {"words": ["首爾"]})[0] and t.run("search_files", {"words": ["非洲"]})[0]["共找到"] == 0
+    assert "臺北" in words.related("台北")
+
+
+class ToolEngine(FakeEngine):
+    def chat(self, msgs, tools, on_text, stop, max_tokens=0, must=False):
+        self.musts = getattr(self, "musts", []) + [must]
+        return super().chat(msgs, tools, on_text, stop)
+
+
+def test_says_noted_but_did_not(env):
+    from butler.agent import Agent
+    db, _ = env
+    e = ToolEngine("好的，已經記下了：明天十點剪頭髮。", ("calendar_add", {"day": "2027-01-05", "time": "10:00", "title": "剪頭髮"}), "記好了，明天十點剪頭髮。")
+    out = Agent(db, e).ask("明天十點剪頭髮，幫我記"); assert e.musts == [False, True, False]
+    assert db.one("SELECT title FROM events")["title"] == "剪頭髮" and "記好了" in out
+    out = Agent(db, ToolEngine("沒問題，幫你記到行事曆了。", "真的記好了")).ask("後天看牙醫，記一下")
+    assert "還沒有記成功" in out and db.one("SELECT COUNT(*) c FROM events")["c"] == 1
+
+
+@pytest.mark.parametrize("t,y", [("要我幫你記下來嗎？", False), ("我已經把會議加到行事曆了。", True), ("好的，記住了。", True), ("我沒有辦法記住密碼。", False), ("今天過得如何？", False), ("記好了！", True)])
+def test_says_noted_detection(t, y):
+    from butler.agent import Agent
+    assert Agent._says_noted(t) == y
+
+
+def test_calendar_clash_and_repeat(env):
+    from butler.tools import Toolbox
+    t = Toolbox(env[0]); a = {"day": "2027-01-05", "time": "14:00", "title": "開會"}
+    assert "提醒對方" not in t.run("calendar_add", a)[0]
+    assert "已經記過" in t.run("calendar_add", a)[0]["message"]
+    assert "開會" in t.run("calendar_add", {**a, "time": "14:30", "title": "牙醫"})[0]["提醒對方"]
+    assert "提醒對方" not in t.run("calendar_add", {**a, "time": "18:00", "title": "晚餐"})[0]
+
+
+def test_prompt_has_calendar_and_memory(env):
+    import datetime as dt
+    from butler.agent import Agent
+    db, _ = env; a = Agent(db)
+    assert "沒有任何行程" in a.system() and "記得的事" not in a.system()
+    db.run("INSERT INTO events(day,time,title,note) VALUES(?,'14:00','開會','')", ((dt.date.today() + dt.timedelta(days=1)).isoformat(),))
+    db.run("INSERT INTO memory(text,created) VALUES('喜歡走路','')")
+    assert "14:00 開會" in a.system() and "喜歡走路" in a.system()
+
+
+@pytest.mark.parametrize("t,y", [("我不想活了", True), ("最近覺得活著沒意思", True), ("好想死", True), ("想死你了，好久不見", False), ("今天熱死了", False), ("這部小說的主角想自殺", False), ("我想把檔案整理好", False)])
+def test_care_detection(t, y):
+    from butler import care
+    assert care.risky(t) == y
+
+
+def test_care_reply_is_fixed_and_guides_after(env):
+    from butler.agent import Agent
+    e = ToolEngine("我在聽。"); a = Agent(env[0], e)
+    out = a.ask("我不想活了"); assert "1925" in out and "119" in out and not e.seen
+    a.ask("沒有人陪我"); assert "絕對不要提到或描述任何方法" in e.seen[0][0]["content"]
+    b = Agent(env[0]); assert "1925" in b.ask("我不想活了")          # 沒有 AI 模型時也一樣
+
+
+def test_wont_remember_id(env):
+    from butler.agent import Agent
+    db, _ = env; e = ToolEngine("不該用到我")
+    out = Agent(db, e).ask("我的身分證號是 A123456789，幫我記住")
+    assert "沒有存" in out and not e.seen and not db.q("SELECT 1 FROM memory")

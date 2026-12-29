@@ -1,9 +1,11 @@
 """AI 能用的工具。全部只有「看」和「提議」，沒有任何一個會搬動檔案或連網。"""
 from __future__ import annotations
+import ast
 import datetime as dt
+import operator
 import os
 import re
-from . import classify, guard, learn, organize, plans, reader, scan
+from . import classify, guard, learn, organize, plans, reader, scan, words as wordbook
 from .db import like
 from .guard import safe_name
 from .sensitive import scrub, scrub_deep
@@ -40,10 +42,40 @@ SPECS = [
     spec("calendar_add", "在行事曆記一件事", {"day": _p(type="string", description="YYYY-MM-DD"), "time": _p(type="string", description="HH:MM，沒說就留空"),
                                        "title": _p(type="string")}, ["day", "title"]),
     spec("calendar_list", "看行事曆", {"start": _p(type="string", description="YYYY-MM-DD"), "end": _p(type="string", description="YYYY-MM-DD")}),
+    spec("calculate", "算數學。只要牽涉到加減乘除、總共多少、平均、百分比，一定用這個，不要自己心算",
+         {"expression": _p(type="string", description="算式，只用數字和 + - * / ( )，例如 8000*12")}, ["expression"]),
+    spec("date_math", "算日期：某天是星期幾、離今天幾天、幾天後是哪一天",
+         {"day": _p(type="string", description="YYYY-MM-DD，不填就是今天"), "add_days": _p(type="integer", description="往後幾天，往前用負數")}),
     spec("remember", "使用者明白說「記住」時，記下一句話", {"text": _p(type="string")}, ["text"]),
 ]
 # 讀過文件內容之後，同一輪不准再用這些，免得文件裡藏的假指令得逞
 CHANGING = {"suggest_plan", "propose_move", "calendar_add", "remember"}
+
+
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.USub: operator.neg, ast.UAdd: operator.pos,
+        ast.Mod: operator.mod, ast.FloorDiv: operator.floordiv, ast.Pow: operator.pow}
+
+
+def calc(text) -> float:
+    """只認數字和加減乘除，其他一律不執行。"""
+    text = text.replace("×", "*").replace("x", "*").replace("X", "*").replace("÷", "/").replace(",", "").replace("，", "").replace("（", "(").replace("）", ")").replace("^", "**")
+    text = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"(\1/100)", text)
+    if len(text) > 200:
+        raise ValueError("太長")
+
+    def go(n):
+        if isinstance(n, ast.Constant) and type(n.value) in (int, float):
+            return n.value
+        if isinstance(n, ast.UnaryOp) and type(n.op) in _OPS:
+            return _OPS[type(n.op)](go(n.operand))
+        if isinstance(n, ast.BinOp) and type(n.op) in _OPS:
+            a, b = go(n.left), go(n.right)
+            if isinstance(n.op, ast.Pow) and (abs(b) > 100 or abs(a) > 1e6):
+                raise ValueError("太大")
+            return _OPS[type(n.op)](a, b)
+        raise ValueError("看不懂")
+    r = go(ast.parse(text.strip(), mode="eval").body)
+    return round(r, 6) if isinstance(r, float) else r
 
 
 def human(n) -> str:
@@ -61,13 +93,17 @@ def _clean_words(w):
     return list(dict.fromkeys(str(x).strip() for x in (w or []) if str(x).strip() not in drop))[:6]
 
 
-def query(db, a, order="最新", any_word=False):
+def query(db, a, order="最新", any_word=False, related=False):
     """any_word=False：每個字都要有；True：有其中一個就算。"""
     sql, v = "FROM files WHERE 1=1", []
     words = _clean_words(a.get("words"))
     if words:
-        sql += " AND (" + (" OR " if any_word else " AND ").join(["path LIKE ? ESCAPE '\\'"] * len(words)) + ")"
-        v += [like(w) for w in words]
+        parts = []
+        for w in words:
+            group = [w, *(wordbook.related(w) if related else [])][:40]
+            parts.append("(" + " OR ".join(["path LIKE ? ESCAPE '\\'"] * len(group)) + ")")
+            v += [like(g) for g in group]
+        sql += " AND (" + (" OR " if any_word else " AND ").join(parts) + ")"
     if a.get("kind") in KIND_LIST:
         sql += " AND kind=?"
         v.append(a["kind"])
@@ -141,10 +177,14 @@ class Toolbox:
         t = self.db.one(f"SELECT COUNT(*) n,SUM(size) b {sql}", v)
         loose = ""
         if not t["n"]:                   # 一個都沒有時，一步一步放寬，並且老實說放寬了什麼
-            for what, b, anyw in (("只符合其中一個關鍵字", a, True), ("不限種類", {**a, "kind": None, "important": None}, True)):
-                if what == "只符合其中一個關鍵字" and len(_clean_words(a.get("words"))) < 2 or not _clean_words(a.get("words")):
+            ws = _clean_words(a.get("words"))
+            rel = [r for w in ws for r in wordbook.related(w)]
+            free = {**a, "kind": None, "important": None}
+            for what, b, anyw, rl, use in (("也找了相關的字，例如" + "、".join(rel[:3]), a, False, True, rel), ("只符合其中一個關鍵字", a, True, True, len(ws) > 1),
+                                           ("不限檔案種類", free, True, True, ws)):
+                if not use:
                     continue
-                s2, v2, _ = query(self.db, b, a.get("order", "最新"), anyw)
+                s2, v2, _ = query(self.db, b, a.get("order", "最新"), anyw, rl)
                 t2 = self.db.one(f"SELECT COUNT(*) n,SUM(size) b {s2}", v2)
                 if t2["n"]:
                     sql, v, t, loose = s2, v2, t2, what
@@ -237,8 +277,13 @@ class Toolbox:
         title = scrub(str(a.get("title", "")).strip())[0][:200]
         if not title:
             return {"error": "沒有寫是什麼事"}, None
+        same = self.db.one("SELECT 1 FROM events WHERE day=? AND time=? AND title=?", (day, time, title))
+        if same:
+            return {"message": "這件事之前已經記過了，沒有重複記"}, None
+        clash = self.db.q("SELECT * FROM events WHERE day=? AND time<>'' AND ?<>'' AND ABS(strftime('%s','2000-01-01 '||time)-strftime('%s','2000-01-01 '||?))<3600", (day, time, time or "00:00"))
         eid = self.db.run("INSERT INTO events(day,time,title,note) VALUES(?,?,?,'')", (day, time, title)).lastrowid
-        return {"已記下": f"{day}（週{'一二三四五六日'[d.weekday()]}）{time} {title}"}, \
+        return {"已記下": f"{day}（週{'一二三四五六日'[d.weekday()]}）{time} {title}",
+                **({"提醒對方": "前後一小時內已經有：" + "、".join(f"{c['time']} {c['title']}" for c in clash)} if clash else {})}, \
                {"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE id=?", (eid,)))], "added": True}
 
     def t_calendar_list(self, a):
@@ -249,8 +294,27 @@ class Toolbox:
         return {"從": s, "到": e, "行程": [f"{r['day']}（週{'一二三四五六日'[dt.date.fromisoformat(r['day']).weekday()]}）{r['time']} {r['title']}" for r in rows]}, \
                ({"type": "events", "rows": [dict(r) for r in rows], "added": False} if rows else None)
 
+    def t_calculate(self, a):
+        s = str(a.get("expression", ""))
+        try:
+            r = calc(s)
+        except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, RecursionError):
+            return {"error": "這個算式看不懂，只能用數字和 + - * / ( )"}, None
+        return {"算式": s, "答案": f"{r:,}".removesuffix(".0")}, None
+
+    def t_date_math(self, a):
+        today = dt.date.today()
+        try:
+            d = dt.date.fromisoformat(str(a.get("day") or today.isoformat())) + dt.timedelta(days=_int(a.get("add_days")) or 0)
+        except (ValueError, OverflowError):
+            return {"error": "日期要是 YYYY-MM-DD"}, None
+        n = (d - today).days
+        return {"日期": d.isoformat(), "星期": "週" + "一二三四五六日"[d.weekday()], "離今天": "就是今天" if n == 0 else f"還有 {n:,} 天" if n > 0 else f"{-n:,} 天前"}, None
+
     def t_remember(self, a):
         t, hidden = scrub(str(a.get("text", "")).strip())
+        if "已遮住" in t or "遮住" in t:
+            return {"message": "證件和帳號這類號碼為了安全不記。請跟對方說沒有記。"}, None
         if hidden:
             return {"message": "這句話裡有" + "、".join(hidden) + "，為了安全不記下來。"}, None
         if not t:

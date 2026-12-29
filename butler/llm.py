@@ -66,12 +66,14 @@ class Engine:
                 self.proc.kill()
         self.proc = None
 
-    def chat(self, messages, tools=None, on_text=lambda t: None, stop=lambda: False, max_tokens=700):
+    def chat(self, messages, tools=None, on_text=lambda t: None, stop=lambda: False, max_tokens=700, must=False):
         """回傳 {"text":..., "calls":[{"id","name","args"}]}。on_text 會一直收到目前為止的整段文字。"""
         body = {"model": "local", "messages": messages, "stream": True, "temperature": 0.3, "top_p": 0.9,
                 "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}}
         if tools:
             body["tools"] = tools
+            if must:
+                body["tool_choice"] = "required"
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
         text, calls = "", {}
         try:
