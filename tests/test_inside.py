@@ -89,7 +89,7 @@ def test_not_scanned_yet(tmp_path):
 def test_big_is_fast(tmp_path):
     import random; r = random.Random(1); db = DB(tmp_path / "x.db"); con = db.con; ch = "的一是在不了有和人這中大為上個國我以要他時來用們生到作地於出就分對成會可主發年動"
     for f in range(4000):
-        con.execute("INSERT INTO files(id,path,root,folder,name,ext,size,mtime,kind,scan) VALUES(?,?,'r','r',?,'.txt',1,1,'文件',1)", (f, f"p{f}", f"{f}.txt")); con.execute("INSERT INTO docs VALUES(?,1,1,'',0)", (f,))
+        con.execute("INSERT INTO files(id,path,root,folder,name,ext,size,mtime,kind,scan) VALUES(?,?,'r','r',?,'.txt',1,1,'文件',1)", (f, f"p{f}", f"{f}.txt")); con.execute("INSERT INTO docs(file,size,mtime) VALUES(?,1,1)", (f,))
         for k in range(10):
             t = "".join(r.choice(ch) for _ in range(300)) + ("極光旅行" if f == 1234 and k == 5 else ""); x = con.execute("INSERT INTO pieces(file,seq,text) VALUES(?,?,?)", (f, k, t)).lastrowid; con.execute("INSERT INTO grams(rowid,g) VALUES(?,?)", (x, " ".join(I.grams(t))))
     con.commit(); t = time.time(); assert names(db, "極光") == ["1234.txt"]; names(db, "我們", "時"); assert time.time() - t < 3

@@ -98,12 +98,12 @@ class Eyes(Reader):
         return self.send({"path": path, "page": page})
 
 
-def read(path, stop=lambda: False, tell=lambda i, n: None, eyes=None) -> dict:
+def read(path, stop=lambda: False, tell=lambda i, n: None, eyes=None, most=PAGES) -> dict:
     """讀一張照片或一份掃描 PDF。{"ok","text","sure","pages","cut"}；號碼先遮再往外給。"""
     e = eyes or Eyes()
     text, sure, i, n = [], [], 0, 1
     try:
-        while i < min(n, PAGES) and not stop():
+        while i < min(n, most) and not stop():
             r = e.look(path, i)
             if not r["ok"]:
                 if i == 0:
@@ -115,7 +115,7 @@ def read(path, stop=lambda: False, tell=lambda i, n: None, eyes=None) -> dict:
                     text.append((f"【第 {i + 1} 頁】\n" if n > 1 else "") + r["text"])
                     sure += [r["sure"]] * max(1, len(r["text"]) // 50)
             i += 1
-            tell(i, min(n, PAGES))
+            tell(i, min(n, most))
     finally:
         if not eyes:
             e.close()

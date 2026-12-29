@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
 import queue
 from pathlib import Path
@@ -15,11 +16,14 @@ from .scan import Stopped
 
 KINDS = (".txt", ".md", ".csv", ".pdf", ".docx", ".xlsx", ".xlsm", ".doc", ".xls", ".ppt", ".pps", ".pptx", ".eml")
 BIG = 60 << 20
+# 一般的照片不看（太多、太慢），只看名字或資料夾像是「紙張」的
+PAPER = "收據 發票 掃描 證件 證書 證明 名片 帳單 保單 保固 契約 合約 租約 診斷 處方 藥袋 病歷 報告 成績 執照 駕照 護照 存摺 權狀 公文 通知 說明書 菜單 scan receipt invoice".split()
+LOOK_PAGES, LOOK_TIME = 10, 15 * 60       # 每份最多看幾頁；一次最多花多久，剩下的下次掃描接著看
 MOST = 60000                 # 每份最多看前面這麼多字
 PIECE = 420
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS docs(file INTEGER PRIMARY KEY, size INTEGER, mtime REAL, why TEXT NOT NULL DEFAULT '', cut INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS docs(file INTEGER PRIMARY KEY, size INTEGER, mtime REAL, why TEXT NOT NULL DEFAULT '', cut INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pieces(id INTEGER PRIMARY KEY, file INTEGER NOT NULL, seq INTEGER NOT NULL, text TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS i_piece ON pieces(file);
 CREATE VIRTUAL TABLE IF NOT EXISTS grams USING fts5(g, content='', contentless_delete=1);
@@ -115,13 +119,57 @@ class Reader:
 
 
 # ---------------------------------------------------------------- 建立
+def _keep(con, fid, text):
+    for k, t in enumerate(cut(text)):
+        x = con.execute("INSERT INTO pieces(file,seq,text) VALUES(?,?,?)", (fid, k, t)).lastrowid
+        con.execute("INSERT INTO grams(rowid,g) VALUES(?,?)", (x, " ".join(grams(t))))
+
+
+def _paper() -> str:
+    from .eyes import IMG
+    return "(f.ext IN (" + ",".join(f"'{x}'" for x in sorted(IMG)) + ") AND f.size>20000 AND (" + " OR ".join(f"f.path LIKE '%{w}%'" for w in PAPER) + "))"
+
+
+def look(db, progress=lambda i, n: None, stop=lambda: False, eyes=None, limit=LOOK_TIME) -> dict:
+    """掃描的 PDF、收據和證件的照片：看上面的字，之後也搜得到。比較慢，所以有時間上限，沒看完的下次接著看。"""
+    from . import eyes as E
+    con, t0 = db.con, time.monotonic()
+    todo = con.execute(f"SELECT f.id,f.path,f.size,f.mtime FROM files f LEFT JOIN docs d ON d.file=f.id WHERE f.locked='' AND f.size BETWEEN 1 AND {BIG} AND ((d.seen=0 AND d.why LIKE '%掃描圖片%') OR (d.file IS NULL AND {_paper()})) ORDER BY f.important='', f.mtime DESC").fetchall()
+    own, done = eyes or E.Eyes(), 0
+    try:
+        for i, f in enumerate(todo):
+            if stop():
+                raise Stopped()
+            if time.monotonic() - t0 > limit:
+                return {"read": done, "left": len(todo) - i}
+            progress(i, len(todo))
+            if not os.path.isfile(f["path"]):
+                continue
+            got = E.read(f["path"], stop, eyes=own, most=LOOK_PAGES)
+            if stop():
+                raise Stopped()                       # 看到一半停下來的不算，下次重看
+            con.execute("DELETE FROM docs WHERE file=?", (f["id"],))
+            con.execute("INSERT INTO docs(file,size,mtime,why,cut,seen) VALUES(?,?,?,?,?,1)", (f["id"], f["size"], f["mtime"], "" if got["ok"] else got["why"], int(got.get("cut", False))))
+            if got["ok"]:
+                _keep(con, f["id"], got["text"][:MOST])
+                done += 1
+            con.commit()
+    finally:
+        con.commit()
+        if eyes is None:
+            own.close()
+    progress(len(todo), len(todo))
+    return {"read": done, "left": 0}
+
+
 def build(db, progress=lambda i, n: None, stop=lambda: False, read=None) -> dict:
     """只看新的和改過的。中途停下來也沒關係，下次接著做。"""
     con = db.con
     marks = ",".join("?" * len(KINDS))
     ok = f"f.locked='' AND f.size BETWEEN 1 AND {BIG} AND f.ext IN ({marks})"
+    keep = f"f.locked='' AND f.size BETWEEN 1 AND {BIG} AND (f.ext IN ({marks}) OR {_paper()})"
     # 改過的、鎖起來的、不該看的，舊內容先拿掉
-    con.execute(f"DELETE FROM docs WHERE file NOT IN (SELECT f.id FROM files f JOIN docs d ON d.file=f.id WHERE {ok} AND d.size=f.size AND ABS(d.mtime-f.mtime)<0.001)", KINDS)
+    con.execute(f"DELETE FROM docs WHERE file NOT IN (SELECT f.id FROM files f JOIN docs d ON d.file=f.id WHERE {keep} AND d.size=f.size AND ABS(d.mtime-f.mtime)<0.001)", KINDS)
     con.commit()
     todo = con.execute(f"SELECT f.id,f.path,f.size,f.mtime FROM files f WHERE {ok} AND f.id NOT IN (SELECT file FROM docs) ORDER BY f.important='', f.mtime DESC", KINDS).fetchall()
     r = read or Reader()
@@ -138,11 +186,9 @@ def build(db, progress=lambda i, n: None, stop=lambda: False, read=None) -> dict
             except OSError:
                 continue
             got = r.read(f["path"])
-            con.execute("INSERT INTO docs VALUES(?,?,?,?,?)", (f["id"], f["size"], f["mtime"], "" if got["ok"] else got["why"], int(got.get("cut", False))))
+            con.execute("INSERT INTO docs(file,size,mtime,why,cut) VALUES(?,?,?,?,?)", (f["id"], f["size"], f["mtime"], "" if got["ok"] else got["why"], int(got.get("cut", False))))
             if got["ok"]:
-                for k, t in enumerate(cut(got["text"])):
-                    x = con.execute("INSERT INTO pieces(file,seq,text) VALUES(?,?,?)", (f["id"], k, t)).lastrowid
-                    con.execute("INSERT INTO grams(rowid,g) VALUES(?,?)", (x, " ".join(grams(t))))
+                _keep(con, f["id"], got["text"])
                 done += 1
             else:
                 bad += 1
@@ -206,7 +252,7 @@ def find(db, ws, top=6) -> list[dict]:
             continue
         if len(out) >= top:
             break
-        seen[key] = x = {"row": f, "same": 0, "hit": [w for w in ws if w in d["hit"]], "parts": [_around(p["text"], p["say"]) for p in d["best"][:2]]}
+        seen[key] = x = {"row": f, "same": 0, "hit": [w for w in ws if w in d["hit"]], "seen": bool((db.one("SELECT seen FROM docs WHERE file=?", (d["file"],)) or {"seen": 0})["seen"]), "parts": [_around(p["text"], p["say"]) for p in d["best"][:2]]}
         out.append(x)
     return out
 

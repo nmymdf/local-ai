@@ -1178,6 +1178,7 @@ class Main(QMainWindow):
             r = scan.scan(self.db, p, lambda n, b, f: j.progress.emit(("scan", n, b, f)), lambda: j.halt)
             scan.hash_duplicates(self.db, lambda i, n: j.progress.emit(("dup", i, n, "")), lambda: j.halt)
             inside.build(self.db, lambda i, n: j.progress.emit(("doc", i, n, "")), lambda: j.halt)
+            inside.look(self.db, lambda i, n: j.progress.emit(("look", i, n, "")), lambda: j.halt)
             return r
         def prog(x):
             if x[0] == "scan":
@@ -1185,7 +1186,7 @@ class Main(QMainWindow):
             else:
                 self.bar.setRange(0, max(1, x[2]))
                 self.bar.setValue(x[1])
-                self.scan_msg.setText(f"{'看文件內容' if x[0] == 'doc' else '比對重複'}：{x[1]:,} / {x[2]:,}")
+                self.scan_msg.setText(f"{ {'doc': '看文件內容', 'look': '看掃描件和收據上的字（可以停止，下次接著看）'}.get(x[0], '比對重複') }：{x[1]:,} / {x[2]:,}")
         end = self._scan_end
         self.scanning = self.job(work, lambda r: end(f"掃描完成：{r['files']:,} 個檔案，{human(r['bytes'])}。按「新對話」就可以問我了。"), prog, end)
 
