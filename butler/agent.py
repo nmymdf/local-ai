@@ -6,7 +6,7 @@ import re
 from . import care, learn, practice, rules
 from .llm import LLMError
 from .sensitive import scrub
-from . import inside, post
+from . import inside, post, think, wisdom
 from .tools import READING, SPECS, specs, Toolbox, _clean_words as tools_words
 
 WEEK = "一二三四五六日"
@@ -152,7 +152,8 @@ class Agent:
 
     def __init__(self, db, engine=None):
         self.db, self.engine, self.conv, self.scene, self.aloud = db, engine, None, "", False
-        self._hint, self._docs, self._mail = "", False, False
+        self._hint, self._docs, self._mail, self._proof, self._said, self._sys = "", False, False, [], "", ""
+        self._asking, self._tail, self._doubt = False, "", False
         self.tools = Toolbox(db)
         self.history: list[dict] = []
         self.looked = 0            # 最近幾輪有沒有真的用過工具
@@ -276,11 +277,39 @@ class Agent:
     def _loop(self, user, on_text, on_card, on_step, stop):
         worry = self._worry = care.risky(user) or any(care.risky(m["content"]) for m in self.history if m["role"] == "user")
         msgs = [{"role": "system", "content": self.system() + (care.GUIDE if worry else "")}, *self.history, {"role": "user", "content": user + self._manner(user, worry)}]
+        self._sys = msgs[0]["content"]
         play = bool(self.scene) and not worry          # 練英文：只扮演角色，不碰電腦裡的東西
         if play:
             msgs[0]["content"] = practice.guide(self.scene, self.db)
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
         self._noted, checked, asked = False, False, False
+        self._proof, found, fixed, self._doubt = [], None, False, False                       # 這一輪查到的資料：回答裡的數字、日期都要對得到
+        if not play and not worry and (when := think.asks_ahead(user)):    # 問接下來有什麼事：行事曆、信、文件都先由程式看過，不靠模型記得要看
+            on_step("看行事曆、信和文件")
+            found, more = think.look_around(self.db, *when[:2])
+            if think.only_agenda(user):              # 單純問有什麼事：由程式回答，不會把日子弄混，也不用等
+                for c in more:
+                    on_card(c)
+                self.looked = 6
+                text = scrub(think.report(found, when[2], user))[0]
+                on_text(text)
+                return text
+            data, how = found, "（清單程式會列在你的話後面，你不要逐件重複。只用一到三句，回答他問的、還有跟他的打算有沒有撞到。）"
+        elif not play and not worry and self._asking and not wisdom.about(user) and (got := think.look_up(self.db, user)):
+            on_step("翻文件和信")
+            (data, more), how = got, ""
+        else:
+            data = None
+        if data:
+            for c in more:
+                on_card(c)
+            looked = tainted = True
+            self._proof.append(json.dumps(data, ensure_ascii=False))
+            self._hint, self._mail, self._doubt = "", False, not found
+            msgs[-1]["content"] = user + how + self._tail
+            msgs += [{"role": "assistant", "content": "", "tool_calls": [{"id": "look", "type": "function", "function": {"name": "search_inside", "arguments": json.dumps({"words": [user[:40]]}, ensure_ascii=False)}}]},
+                     {"role": "tool", "tool_call_id": "look", "content": self._proof[0]}]
+        known = self._known()
         def show(t):
             on_text(self._live(scrub(tw(t))[0], looked))
         for step in range(self.MAX_STEPS):
@@ -312,7 +341,26 @@ class Agent:
                 self.looked = 6 if looked else max(0, self.looked - 1)
                 if not self.looked:
                     r["text"] = self._no_made_up(r["text"])
-                return self._check(scrub(tw(r["text"].strip()))[0], planned, show, last)
+                text = scrub(tw(r["text"].strip()))[0]
+                if data and not found and not fixed and step < self.MAX_STEPS - 2 and self.EMPTY.search(text):
+                    fixed, self._doubt = True, False     # 資料明明在上面卻說沒有：再仔細看一次
+                    msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：資料已經翻出來在上面了，請一段一段再看一次，照裡面寫的回答我剛才的問題，並說是哪一份文件或哪一封信。真的沒寫到，才說沒有。不要提到這次檢查。）"}]
+                    continue
+                bad = think.no_proof(fix_dates(text), "\n".join([known, *self._proof])) if self._proof else []
+                if bad and not fixed and step < self.MAX_STEPS - 2:
+                    fixed = True                 # 說了資料裡沒有的數字：要它照資料重寫一次
+                    msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": f"（系統檢查：「{'」「'.join(bad[:4])}」在查到的資料裡沒有。請照資料重寫一次回答，資料沒有的就不要說；要加總請用 calculate。不要提到這次檢查。）"}]
+                    continue
+                if bad:
+                    text += f"\n（「{'」「'.join(bad[:4])}」我在資料裡對不到，請自己再核對一次。）"
+                if found:
+                    text = think.right_week(text, found)
+                    text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not think.mixed_up(s, found)).strip()
+                    text = self._check(text or "我查到這些：", planned, lambda t: None, last)
+                    text = "\n\n".join(x for x in (text, think.listed(found)) if x)
+                    on_text(text)
+                    return text
+                return self._check(text, planned, show, last)
             msgs.append({"role": "assistant", "content": r["text"] or "", "tool_calls": [
                 {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["raw"] if c["args"] is not None else "{}"}}
                 for c in r["calls"]]})
@@ -341,8 +389,15 @@ class Agent:
                     planned |= card["type"] == "plan"
                     on_card(card)
                 last = res
+                if c["name"] != "date_math" or self._proof:
+                    self._proof.append(json.dumps(res, ensure_ascii=False))
                 msgs.append({"role": "tool", "tool_call_id": c["id"], "content": json.dumps(res, ensure_ascii=False)})
         return "這個問題我想太久了，換個說法再問我一次好嗎？"
+
+    def _known(self) -> str:
+        """不用查就有依據的：他說的話、前面聊過的、已經告訴 AI 的行程和記憶、今天的日期。日期對照表不算，不然隨便一天都有依據。"""
+        s = re.sub(r"(?m)^日期對照：.*$", "", self._sys if self._sys else "")
+        return "\n".join([self._said, s, *(m["content"] for m in self.history)])
 
     def _manner(self, user, worry=False):
         """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
@@ -351,10 +406,16 @@ class Agent:
         if self.scene and not worry:
             return practice.HELP if re.search(r"[\u4e00-\u9fff]", user) else ""
         hint = self._look_hint(user, worry)
+        self._tail = self._style(en)
+        if not worry and not self._hint:
+            hint += wisdom.hint(user, [m["content"] for m in self.history if m["role"] == "user"])
+        return hint + self._tail
+
+    def _style(self, en):
         if self.aloud:
-            return hint + ("\n\n(We are speaking aloud. Reply in natural spoken English, one to three short sentences, no lists.)" if en else \
+            return ("\n\n(We are speaking aloud. Reply in natural spoken English, one to three short sentences, no lists.)" if en else \
                    "\n\n（現在是用講的。像講電話一樣回答，一到三句，先講重點，不要列點，不要用符號。）")
-        return hint + ("\n\n(Reply in English.)" if en else "")
+        return "\n\n(Reply in English.)" if en else ""
 
     @staticmethod
     def _wants_note(user):
@@ -368,6 +429,7 @@ class Agent:
 
     def _look_hint(self, user, worry):
         self._hint, self._docs = "", not worry and inside.ready(self.db)
+        self._asking = bool(re.search(r"多少|幾|什麼|哪|誰|怎麼|嗎|有沒有|是不是|何時|[？?]|\b(what|when|where|who|how|which)\b", user, re.I))
         if not worry and re.search(r"多少|幾|什麼|哪|誰|怎麼|嗎|有沒有|是不是|何時|[？?]|查|找|\b(what|when|where|who|how|which)\b", user, re.I) and (ws := inside.mentioned(self.db, user)):
             self._hint = "\n\n（提示：這台電腦的文件裡有寫到「" + "」「".join(ws) + "」。如果跟問題有關，先用 search_inside 翻過再回答，不要憑印象。）"
         self._mail = not worry and bool(re.search(r"(?<![相自迷誠威守通電中微書])信(?![用任心念義仰託徒號])|郵件|e-?mail|寄來|\bmail|帳單|要繳|繳費|繳款", user, re.I)) and not re.search(r"寫.{0,8}信(?!.{0,6}(寫|說|講)?什麼)", user) and self.db.one("SELECT 1 FROM boxes") is not None
@@ -390,6 +452,11 @@ class Agent:
             text = text[:max(text.rfind(x) for x in "。！？!?\n") + 1]
         if not used and not self.looked and self.CLAIM.search(text):
             text = "\n".join(p for p in text.split("\n") if not self.CLAIM.search(p))
+        if self._doubt and (m := self.EMPTY.search(text)):    # 還沒看第二遍，先不說「沒有」
+            text = text[:max(text[:m.start()].rfind(x) for x in "。！？!?\n") + 1]
+        if self._proof:                                  # 對不到依據的句子，先不顯示
+            e = "\n".join([self._known(), *self._proof])
+            text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not think.no_proof(s, e))
         return "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not LIE.search(s) and (self._noted or not self._says_noted(s)) and not re.search(r"說.{0,3}同意|開始搬", s))
 
     @staticmethod
@@ -413,7 +480,7 @@ class Agent:
         if len(self.FACTS.findall(text)) >= 2 and not self.looked and "再查" not in text:
             text += "\n（地點和交通是我離線記得的，可能有錯或過時，出門前請再查一次。）"
         if re.search(r"股票|基金|ETF|債券|年金|投資|定存", text) and not re.search(r"可疑|詐騙|想騙|騙你", text) and len(text) > 60 and not re.search(r"(理財|財務)?(顧問|專業的?人|專家)", text):
-            text += "\n（這只是一般觀念，我不是理財專家。跟退休金有關的決定，請先問過銀行或專業顧問。）"
+            text += "\n（這只是一般觀念，我不是理財專家。要動用大筆的錢以前，請先問過銀行或專業顧問。）"
         if re.search(r"(吃藥|服藥|劑量|藥量|停藥|血壓|血糖|手術)", text) and not re.search(r"醫|藥師|藥局", text):
             text += "\n（用藥和身體的事，請一定要問醫師或藥師。）"
         return self._check2(text, planned, show, last)
@@ -428,6 +495,12 @@ class Agent:
                     "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。")
         text = re.sub(r"\s*[（(]編號\s*[:：]?\s*\d+[）)]", "", text)       # 編號是程式內部用的
         text = fix_dates(text)
+        if not self.scene:
+            text = think.cannot(think.right_age(text, self._known()))
+            if re.search(r"[\u4e00-\u9fff]", text):
+                text = think.plain_dates(text)
+            if re.search(r"(回信|回覆|回他|回她|回這封)", self._said) and not re.search(r"說|答應|同意|接受|拒絕|婉拒|推掉|可以|不行|會去|不去|沒空|有空", self._said):
+                text = think.not_for_him(text)             # 他還沒決定的事，草稿不可以替他答應
         if self.scene:
             text = practice.no_better(text)          # 角色自己寫的糾正不算，由 practice.correct 另外檢查
         if re.search(r"(我(可以|能|就|會|才能|來)?(幫你|直接)?(刪|執行刪|清除|移除)|刪(哪些|掉哪)|要刪除的話|幫你[^。！？\n]{0,30}刪(掉|除))", text) and not re.search(r"(沒有|不能|無法|不會)[^。]{0,6}刪", text):

@@ -104,7 +104,8 @@ def test_must_look_before_saying_no(box):
     from butler.agent import Agent
     from test_core import ToolEngine
     db = box[1]
-    e = ToolEngine("你的電腦裡沒有關於水電行的文件。", ("search_inside", {"words": ["水電"]}), "是筆記.txt 寫的，陳師傅 02-2222-3333。"); seen = []; assert "2222" in Agent(db, e).ask("修馬桶的師傅是誰", seen.append) and e.musts == [False, True, False] and not any("沒有" in t for t in seen), seen
-    e = ToolEngine("E5 是壓縮機壞了。", ("search_inside", {"words": ["濾網"]}), "每兩週洗一次。"); assert "兩週" in Agent(db, e).ask("濾網多久洗一次？"), "文件有寫就不可以憑印象"
+    e = ToolEngine("你的電腦裡沒有關於水電行的文件。", "是筆記.txt 寫的，陳師傅 02-2222-3333。"); seen = []; assert "2222" in Agent(db, e).ask("修馬桶的師傅是誰", seen.append) and e.musts == [False, False] and not any("沒有" in t for t in seen), seen
+    saw = []; e = ToolEngine("每兩週洗一次。"); real = e.chat; e.chat = lambda msgs, *k, **w: (saw.append(str(msgs)), real(msgs, *k, **w))[1]
+    Agent(db, e).ask("濾網多久洗一次？"); assert "每兩週" in saw[0], "文件有寫的，要先翻好放在 AI 面前，不可以讓它憑印象"
     e = ToolEngine("要多休息，少喝咖啡。"); assert "休息" in Agent(db, e).ask("最近好累怎麼辦？") and e.musts == [False]
     e = ToolEngine("你的電腦裡沒有這份文件。", "還是沒有。"); Agent(db, e).ask("我有寫過小說嗎"); assert len(e.musts) == 2, "只提醒一次，不可以一直繞"

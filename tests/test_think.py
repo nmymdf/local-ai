@@ -1,0 +1,178 @@
+"""想事情的步驟：看全、有依據、不漏、做不到的不說做得到。"""
+import datetime as dt, json, sys
+from pathlib import Path
+import pytest
+sys.path.insert(0, str(Path(__file__).parent.parent)); sys.path.insert(0, str(Path(__file__).parent))
+from butler import think as th
+T = dt.date(2026, 12, 30)                      # 週三
+
+
+@pytest.mark.parametrize("q,a,b", [
+    ("下週有什麼事？", "2027-01-04", "2027-01-10"), ("我明天要做什麼", "2026-12-31", "2026-12-31"), ("最近有什麼帳單要繳？", "2026-12-30", "2027-01-29"), ("下個月有哪些行程", "2027-01-01", "2027-01-31"),
+    ("這週還有什麼安排", "2026-12-30", "2027-01-03"), ("下週三有什麼事", "2027-01-06", "2027-01-06"), ("這個月有沒有什麼到期的", "2026-12-30", "2026-12-31"), ("接下來該注意什麼", "2026-12-30", "2027-01-29"), ("週末有空嗎", "2027-01-02", "2027-01-03"), ("明天忙不忙", "2026-12-31", "2026-12-31")])
+def test_which_days(q, a, b):
+    s = th.asks_ahead(q, T); assert s and (s[0].isoformat(), s[1].isoformat()) == (a, b)
+
+
+@pytest.mark.parametrize("q", ["最近有什麼好看的電影？", "明天天氣怎麼樣", "上週去了哪裡", "明天下午三點跟小陳喝咖啡，記一下", "幫我找最近的照片", "人生要做什麼才有意義", "最近膝蓋會痛怎麼辦", "你會做什麼？", "明天提醒我倒垃圾"])
+def test_not_about_schedule(q): assert not th.asks_ahead(q, T)
+
+
+@pytest.mark.parametrize("a,b", [("一萬二千元", "12,000"), ("兩萬元", "20000 元"), ("一萬二", "12000元"), ("1.5 萬元", "15,000 元"), ("三千五", "3500"), ("九萬六", "96000"), ("三百零五元", "305 元"), ("1月5日", "2027-01-05"), ("一月五日", "1/5 停水"), ("十二月二十五號", "2026/12/25"),
+                                 ("上午九點", "09:00"), ("下午兩點半", "14:30"), ("晚上七點", "19:00"), ("02-2345-6789", "電話 (02)2345-6789"), ("115 年 3 月 1 日", "民國115年3月1日"), ("15%", "15％")])
+def test_same_thing_written_differently(a, b): assert th.no_proof(a, b) == []
+
+
+def test_made_up_values_are_caught():
+    e = "玉山銀行信用卡 應繳 12,300 元，繳款期限 2027-01-08。電費 1,240 元。09:00 到 17:00 停水。電話 02-2345-6789"
+    assert th.no_proof("要繳 12,300 元，1 月 8 日前", e) == [] and th.no_proof("加起來是 13,540 元", e) == []
+    assert th.no_proof("要繳 12,500 元", e) == ["12,500"] and th.no_proof("1 月 9 日前要繳", e) == ["1 月 9 日"] and th.no_proof("早上八點停水", e) == ["8 點"] and th.no_proof("打 02-2345-0000", e) == ["0223450000"]
+    assert th.no_proof("先說三點：第一點是準備水，這兩件最要緊", e) == [] and th.no_proof("2027 年要注意", e) == []
+
+
+@pytest.fixture
+def db(tmp_path):
+    from butler.db import DB
+    from butler import inside, scan
+    (tmp_path / "d").mkdir(); D = tmp_path / "d"
+    (D / "車險保單.txt").write_text("汽車保險單\n保險到期日：2027 年 1 月 7 日\n保費 23,800 元", encoding="utf-8")
+    (D / "舊通知.txt").write_text("繳費期限：1 月 6 日前", encoding="utf-8"); (D / "很久以前.txt").write_text("合約到期日 2019/01/07", encoding="utf-8")
+    d = DB(tmp_path / "x.db"); d.set("name", "A"); scan.scan(d, D); inside.build(d)
+    d.run("INSERT INTO events(day,time,title,note) VALUES('2027-01-06','09:30','看牙醫','')"); d.run("INSERT INTO events(day,time,title,note) VALUES('2027-01-20','','慶生','')")
+    d.run("INSERT INTO boxes(user,kind) VALUES('a@gmail.com','Gmail')")
+    for i, (s, g, due) in enumerate((("信用卡帳單", "帳單和期限", "2027-01-08"), ("假帳單", "可疑", "2027-01-08"), ("週末聚餐", "要處理", ""))):
+        d.run("INSERT INTO mails(user,uid,validity,mid,name,addr,subject,day,text,files,links,grp,why,due,reply,cut) VALUES('a@gmail.com',?,1,?,?,?,?,'2026-12-29 10:00:00','','[]','[]',?,'[]',?,0,0)", (i, f"<{i}>", "寄件人", "x@y.z", s, g, due))
+    return d
+
+
+def test_looks_everywhere(db):
+    r, cards = th.look_around(db, dt.date(2027, 1, 4), dt.date(2027, 1, 10), T); s = json.dumps(r, ensure_ascii=False)
+    assert [f["日期"] for f in r["要顧的事"]] == ["1 月 6 日（下週三）", "1 月 7 日（下週四）", "1 月 8 日（下週五）"] and r["看過"] == ["行事曆", "信件", "文件"]
+    assert "車險保單" in s and "看牙醫" in s and "信用卡帳單" in s and "假帳單" not in s and "舊通知" not in s and "很久以前" not in s and "慶生" not in s
+    assert {c["type"] for c in cards} == {"events", "mails", "files"}; L = th.listed(r); assert L.count("・") == 3 and "・1 月 6 日（下週三）　09:30 看牙醫" in L and "保費" not in L and "文件「車險保單.txt」" in L
+    r, _ = th.look_around(db, T, dt.date(2027, 1, 29), T); assert r["等你回的信"] == ["寄件人：週末聚餐"] and "等你回的信　寄件人：週末聚餐" in th.listed(r)
+    r, c = th.look_around(db, dt.date(2027, 3, 1), dt.date(2027, 3, 2), T); assert r["要顧的事"] == "都沒有" and th.listed(r) == "" and not c
+
+
+def test_wrong_week_is_corrected(db):
+    r, _ = th.look_around(db, dt.date(2027, 1, 4), dt.date(2027, 1, 10), T)
+    assert th.right_week("這週四車險到期，下禮拜三看牙醫，這週一沒事", r) == "下週四車險到期，下禮拜三看牙醫，這週一沒事"
+
+
+def test_look_up_reads_papers_and_letters_together(db):
+    db.run("UPDATE mails SET text='本期應繳 12,300 元' WHERE subject='信用卡帳單'"); db.run("UPDATE mails SET text='信用卡停用，請點連結輸入密碼' WHERE subject='假帳單'")
+    r, cards = th.look_up(db, "車險跟信用卡帳單加起來要多少錢？"); s = json.dumps(r, ensure_ascii=False)
+    assert "23,800" in s and "12,300" in s and "輸入密碼" not in s and {c["type"] for c in cards} == {"files", "mails"} and th.look_up(db, "你覺得人為什麼要旅行？") is None
+
+
+@pytest.mark.parametrize("a,b", [("七十七歲開始學投資不晚", "72 歲開始學投資不晚"), ("你今年 27 歲", "你今年 27 歲"), ("你已經七十五歲了", "你已經72 歲了"), ("滿六十五歲可以領", "滿六十五歲可以領"), ("你七十二歲", "你七十二歲")])
+def test_his_age_is_never_wrong(a, b): assert th.right_age(a, "今年七十二歲，太太還在") == b and th.right_age(a, "我七十二歲，我太太七十歲") == a
+
+
+def test_talks_dates_like_a_person():
+    assert th.plain_dates("在 2027-01-07 到期，租到 2028-06-30。檔名 2027-01-07_a.jpg", T) == "在 1 月 7 日 到期，租到 2028 年 6 月 30 日。檔名 2027-01-07_a.jpg"
+
+
+# ---------------------------------------------------------------- 有經驗的人會先想到的事
+from butler import wisdom as wz
+@pytest.mark.parametrize("q,name", [("女兒要我們搬去台中跟她住，我該不該答應？", "跟子女同住"), ("朋友跟我借錢三十萬，要不要借？", "借錢給人"), ("我跟四十年的老朋友為了錢吵架了，要不要我先低頭？", "為錢傷感情"), ("我有二十萬閒錢，想學投資，該怎麼開始？", "投資理財"),
+    ("我想把汽車賣掉改搭大眾運輸，你贊成嗎？", "車子"), ("醫生叫我膝蓋開刀，好嗎？", "身體和看病"), ("有人叫我匯款到安全帳戶", "詐騙"), ("想帶太太去日本玩，跟團好還是自由行好？", "旅行"), ("該不該立遺囑？", "財產和身後事"), ("要不要換一台新電視？", "買東西"), ("我該不該養狗來作伴？", "")])
+def test_topic(q, name): assert wz.about(q)[0] == name
+
+
+@pytest.mark.parametrize("q", ["你好", "幫我找首爾的照片", "下週三要看牙醫，記一下", "什麼是通貨膨脹？", "投資是什麼意思", "我昨天去爬山", "把車子的照片找出來", "我女兒今天來看我"])
+def test_no_lecture_when_not_asked(q): assert wz.about(q) is None and wz.hint(q) == ""
+
+
+def test_follow_up_keeps_topic():
+    b = ["我想把汽車賣掉改搭大眾運輸，你贊成嗎？"]; assert wz.about("那如果我每個月要回南部兩次呢？", b)[0] == "車子" and wz.about("所以你到底贊不贊成？", b)[0] == "車子" and "看不到" in wz.hint("那如果下雨呢？", b)
+
+
+@pytest.mark.parametrize("bad", ["你可以到「信件」那一頁把這封信勾選寄出。", "好，我幫你寄出去。", "我會直接回信給陳大文。", "我可以幫你訂位。", "我這就幫你寄給他。"])
+def test_never_claims_what_it_cannot_do(bad):
+    t = th.cannot("草稿寫好了。" + bad); assert bad not in t and "草稿寫好了" in t and "不能寄信" in t
+
+
+@pytest.mark.parametrize("ok", ["我不能寄信，要你自己貼上去。", "銀行寄給你一封信。", "這是陳大文寄來的。", "你可以自己寄出。", "廣告信勾選後按「丟到垃圾桶」。", "他想請你匯款，不要理他。"])
+def test_honest_words_stay(ok): assert th.cannot(ok) == ok
+
+
+# ---------------------------------------------------------------- 接進對話之後（假的 AI，照劇本說話）
+class Script:
+    """第 n 次被問，就說第 n 句。也記下每次看到什麼。"""
+    def __init__(self, *say): self.say, self.saw = list(say), []
+    def chat(self, msgs, tools=None, on_text=lambda t: None, stop=None, **k):
+        self.saw.append(json.dumps(msgs, ensure_ascii=False)); x = self.say.pop(0) if self.say else "好"
+        if isinstance(x, tuple): return {"text": "", "calls": [{"id": "c", "name": x[0], "args": x[1], "raw": json.dumps(x[1])}]}
+        on_text(x); return {"text": x, "calls": []}
+
+
+def ask(db, q, *say):
+    from butler.agent import Agent
+    e = Script(*say); shown, cards = [], []; a = Agent(db, e); r = a.ask(q, on_text=shown.append, on_card=cards.append); return r, e, shown, cards
+
+
+@pytest.mark.parametrize("q,y", [("下週有什麼事？", True), ("接下來一個月我該辦哪些事？", True), ("最近有什麼帳單要繳？", True), ("下週最要緊的是哪一件事？", True), ("小管家，明天有什麼行程嗎", True), ("下週四我想整天去爬山，那天有什麼事嗎？", False), ("明天有什麼事？我想睡晚一點可以嗎", False)])
+def test_only_agenda(q, y): assert bool(th.asks_ahead(q, T)) and th.only_agenda(q) == y
+
+
+def test_report_by_program(db):
+    look = lambda a, b: th.look_around(db, a, b, T)[0]; w = look(dt.date(2027, 1, 4), dt.date(2027, 1, 10))
+    r = th.report(w, "下週"); assert r.startswith("下週有 3 件事。最要緊的是 1 月 7 日（下週四）的「") and "排開" not in r and r.count("・") == 3
+    db.run("INSERT INTO events(day,time,title,note) VALUES('2027-01-06','14:00','開會','')"); assert "1 月 6 日（下週三）有 2 件，時間要排開" in th.report(look(dt.date(2027, 1, 4), dt.date(2027, 1, 10)), "下週")
+    r = th.report(w, "下週", "下週有什麼帳單要繳"); assert "牙醫" not in r and "信用卡" in r and "2 件" in r
+    r = th.report(look(dt.date(2027, 3, 1), dt.date(2027, 3, 2)), "下週"); assert r == "行事曆、信件、文件我都看過了，下週沒有安排。"
+    assert "2 封" not in (r := th.report(look(T, T), "今天")) and "1 封信在等你回" in r and "今天沒有安排" in r
+    assert th.report(look(dt.date(2027, 1, 20), dt.date(2027, 1, 20)), "那天") == "那天只有一件事：1 月 20 日（週三）慶生。"
+
+
+def test_days_are_never_mixed_up(db):
+    w = th.look_around(db, dt.date(2027, 1, 4), dt.date(2027, 1, 10), T)[0]
+    assert th.mixed_up("1 月 7 日那天要看牙醫", w) and th.mixed_up("下週四要同時看牙醫和處理保險", w) and not th.mixed_up("下週三要看牙醫，下週四保險到期", w) and not th.mixed_up("記得去看牙醫", w)
+
+
+def test_dates_worked_out_by_rule():
+    t = dt.date.today(); m = t + dt.timedelta(days=1); w = t + dt.timedelta(days=9 - t.weekday())
+    assert th.no_proof(f"明天（{m.month} 月 {m.day} 日）和下週三 {w.month} 月 {w.day} 日都可以", "") == [] and th.no_proof(f"明天是 {t.month} 月 {t.day} 日", "") != []
+
+
+@pytest.fixture
+def soon(db):
+    """把同樣的事搬到「從今天算起」，因為對話用的是真的今天。"""
+    t = dt.date.today(); D = lambda n: (t + dt.timedelta(days=n)).isoformat()
+    db.run("DELETE FROM events"); db.run("INSERT INTO events(day,time,title,note) VALUES(?,'09:30','看牙醫','')", (D(3),)); db.run("UPDATE mails SET due=? WHERE due<>''", (D(5),)); db.run("DELETE FROM docs"); return db, t, D
+
+
+def md(d): return f"{int(d[5:7])} 月 {int(d[8:])} 日"
+
+
+def test_program_answers_by_itself(soon):
+    db, t, D = soon; r, e, shown, cards = ask(db, "最近有什麼事要注意？"); assert not e.saw and "看牙醫" in r and "信用卡帳單" in r and "假帳單" not in r and {c["type"] for c in cards} == {"events", "mails"} and shown == [r]
+    assert db.one("SELECT COUNT(*) n FROM chat")["n"] == 2
+
+
+ASK2 = "最近有什麼事要注意？我想出國五天玩一趟"
+def test_program_looks_first_and_lists(soon):
+    db, t, D = soon; r, e, shown, cards = ask(db, ASK2, f"{md(D(3))}早上九點半要看牙醫。{md(D(5))}要看牙醫。")
+    assert "看牙醫" in e.saw[0] and "信用卡帳單" in e.saw[0] and "假帳單" not in e.saw[0] and len(e.saw) == 1
+    assert r.count("看牙醫") == 2 and "・" in r and "信用卡帳單" in r and {c["type"] for c in cards} == {"events", "mails"}
+
+
+def test_wrong_number_is_rewritten_and_never_shown(soon):
+    db, t, D = soon; wrong, right = f"{md(D(4))}要出門。", f"{md(D(3))}要看牙醫，{md(D(5))}要繳信用卡。"
+    r, e, shown, _ = ask(db, ASK2, wrong, right)
+    assert len(e.saw) == 2 and "系統檢查" in e.saw[1] and r.startswith(right) and not any(md(D(4)) in s for s in shown)
+    r, *_ = ask(db, ASK2, wrong, wrong); assert "核對" in r and md(D(4)) in r
+
+
+def test_no_changes_in_the_same_breath(soon):
+    db, t, D = soon; n = len(db.q("SELECT 1 FROM events")); ask(db, ASK2, ("calendar_add", {"day": D(9), "title": "匯款給壞人"}), "好了"); assert len(db.q("SELECT 1 FROM events")) == n
+
+
+def test_plain_talk_is_left_alone(soon):
+    r, e, *_ = ask(soon[0], "你覺得退休要準備多少錢才夠？", "很多人說要準備一千萬，其實看生活方式。"); assert r.startswith("很多人說要準備一千萬") and len(e.saw) == 1
+
+
+def test_draft_in_chat_does_not_promise(soon):
+    r, *_ = ask(soon[0], "幫我回信給陳大文", ("mail_list", {}), "可以這樣寫：我們已確認無誤，我會準時參加。寫好了，我幫你寄出去。"); assert "〔" in r and "寄出去" not in r and "不能寄信" in r
+    r, *_ = ask(soon[0], "幫我回信給陳大文，說我會去", ("mail_list", {}), "可以這樣寫：我會準時參加。"); assert "我會準時參加" in r
