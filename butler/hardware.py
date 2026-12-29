@@ -151,9 +151,9 @@ def choose(gpus_by_engine, ram, models: list[Path], prefer="") -> Choice:
     return c
 
 
-def detect(base: Path, prefer="") -> Choice:
-    d = base / "models"
-    models = [p for p in d.glob("*.gguf") if "mmproj" not in p.name.lower()] if d.is_dir() else []
+def detect(base: Path, prefer="", home: Path | None = None) -> Choice:
+    models = [p for d in (base / "models", *([Path(home) / "models"] if home else [])) if d.is_dir()
+              for p in d.glob("*.gguf") if "mmproj" not in p.name.lower()]
     return choose([(k, e, _ask(e)) for k, e in engines(base)], ram_mib(), models, prefer)
 
 

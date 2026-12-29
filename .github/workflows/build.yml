@@ -8,6 +8,7 @@ permissions:
 env:
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
+  QT_QPA_PLATFORM: windows        # 用真的視窗截圖，才有中文字型
 jobs:
   build:
     runs-on: windows-latest

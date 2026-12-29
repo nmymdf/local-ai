@@ -6,11 +6,11 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from PySide6.QtCore import QLibraryInfo, QObject, Qt, QThread, QTimer, QTranslator, Signal
-from PySide6.QtGui import QFont, QIcon
+from PySide6.QtCore import QLibraryInfo, QObject, QStandardPaths, Qt, QThread, QTimer, QTranslator, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, netguard, plans, scan
+from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, models, netguard, plans, scan
 from ..agent import Agent
 from ..organize import BASE
 from ..llm import Engine, LLMError
@@ -362,7 +362,7 @@ class Main(QMainWindow):
         self.state.setText("正在看這台電腦的顯示卡…")
         base, prefer = self.base, self.db.get("model")
         def look(j):
-            return hardware.detect(base, prefer) if base else None
+            return hardware.detect(base, prefer, Path(self.data_dir)) if base else None
         self.job(look, self._hw_ready, fail=lambda m: self.state.setText("基本功能模式"))
 
     def _hw_ready(self, c):
@@ -376,6 +376,10 @@ class Main(QMainWindow):
                                   (f"這張卡跑得動更聰明的模型，可以到「記憶與安全」看看。" if c.better else ""), wrap=True))
         if not (c and c.exe and c.model):
             self.state.setText("基本功能模式（還沒裝 AI 模型）")
+            if c and c.exe and c.better:
+                self._add(self.install_card(c.better))
+            elif c and c.exe:
+                self._add(lab("這台電腦的記憶體不夠跑 AI 模型，不過找檔案、整理、行事曆這些基本功能都可以用。", wrap=True))
             return
         self.engine_exe = c.exe
         self.state.setText("AI 正在醒過來…")
@@ -402,6 +406,38 @@ class Main(QMainWindow):
             self.engine_error = m
             self.state.setText("AI 沒有啟動，先用基本功能（原因在「記憶與安全」）")
         self.job(work, done, fail=fail)
+
+    def install_card(self, m):
+        w = Card("裝上 AI 大腦")
+        w.v.addWidget(lab(f"現在只有基本功能。適合這台電腦的是「{m.title}」，要下載 {human(m.mib << 20)}，只要一次。", wrap=True))
+        w.v.addWidget(lab("1. 按「打開下載」，瀏覽器會開始下載。\n2. 下載完，回來按「我下載好了」。", wrap=True))
+        msg = lab("我自己不上網，所以請瀏覽器下載。", "sub", True)
+        w.v.addWidget(msg)
+        def go():
+            QDesktopServices.openUrl(QUrl(m.url))
+            msg.setText("瀏覽器正在下載。下載完再按「我下載好了」。")
+        def ready():
+            f, why = models.find(self.downloads(), m)
+            if not f:
+                msg.setText(why + "。")
+                return
+            done.setEnabled(False)
+            def end(t):
+                msg.setText(t)
+                done.setEnabled(True)
+            def ok(_):
+                end("裝好了！「下載」裡的那個檔案你可以自己刪掉。")
+                open_.hide()
+                done.hide()
+                self.start_engine()
+            self.job(lambda j: models.install(f, m, Path(self.data_dir), lambda a, b: j.progress.emit((a, b)), lambda: j.halt), ok,
+                     lambda x: msg.setText(f"正在核對並安裝… {x[0] * 100 // x[1]}%"), lambda t: end(t + "。"))
+        open_, done = btn("打開下載", go, True), btn("我下載好了", ready)
+        w.buttons(open_, done)
+        return w
+
+    def downloads(self):
+        return QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
 
     # ---------- 聊天
     def _chat(self):
@@ -854,6 +890,7 @@ def selftest(app, w, out):
         log.append(f"掃描 {wait(lambda: not w.scanning, 30)}")
         w.say("幫我找租約")
         log.append(f"回答 {wait(lambda: not w.busy, 120)}")
+        wait(lambda: False, 1)
         w.grab().save(str(out / "exe.png"))
         good = bool(w.engine) and w.db.one("SELECT COUNT(*) n FROM files")["n"] == 1 and all(x[1] for x in netguard.self_test())
         log.append("最後一句：" + w.db.one("SELECT text FROM chat ORDER BY id DESC")["text"])

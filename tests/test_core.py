@@ -426,3 +426,31 @@ def test_only_recommend_smooth_models():
     from butler import hardware as h
     assert "4B" in h.choose([("cpu", "b", [])], 16378, []).better.file
     assert h.choose([("cpu", "b", [])], 5000, []).better is None
+
+
+def _toy(data):
+    import hashlib
+    from butler import hardware as h
+    return h.Model("Toy-Q4.gguf", "玩具", len(data) >> 20, 1, sha256=hashlib.sha256(data).hexdigest())
+
+
+def test_model_install(tmp_path):
+    from butler import hardware as h, models
+    data = os.urandom(3 << 20); m = _toy(data); dl, home = tmp_path / "dl", tmp_path / "home"; dl.mkdir()
+    assert "還沒看到" in models.find(dl, m)[1]
+    (dl / "未確認 1234.crdownload").write_bytes(b"1"); assert "還在下載" in models.find(dl, m)[1]
+    (dl / "未確認 1234.crdownload").rename(dl / "x"); (dl / "Toy-Q4.gguf").write_bytes(b"1"); assert "不完整" in models.find(dl, m)[1]
+    (dl / "Toy-Q4 (1).gguf").write_bytes(data)
+    f, _ = models.find(dl, m); assert f.name == "Toy-Q4 (1).gguf"
+    models.install(f, m, home); assert f.exists() and (home / "models" / m.file).read_bytes() == data
+    e = tmp_path / "base" / "engine" / "cpu"; e.mkdir(parents=True); (e / "llama-server").write_text("x")
+    assert Path(h.detect(tmp_path / "base", "", home).model).name == m.file
+
+
+def test_model_tampered(tmp_path):
+    from butler import hardware as h, models
+    data = os.urandom(2 << 20); m = _toy(data); (tmp_path / m.file).write_bytes(b"\0" + data[1:])
+    with pytest.raises(models.Problem, match="不一樣"):
+        models.install(tmp_path / m.file, m, tmp_path / "home")
+    e = tmp_path / "base" / "engine" / "cpu"; e.mkdir(parents=True); (e / "llama-server").write_text("x")
+    assert h.detect(tmp_path / "base", "", tmp_path / "home").model is None
