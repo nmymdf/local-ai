@@ -411,4 +411,4 @@ def test_can_refer_to_what_it_really_found(env):
 
 def test_more_simplified():
     from butler.agent import tw
-    assert tw("物价上涨，只有后天") == "物價上漲，只有后天" and tw("乾淨、里程、皇后") == "乾淨、里程、皇后"
+    assert tw("物价上涨，只有后天") == "物價上漲，只有後天" and tw("乾淨、里程、皇后") == "乾淨、里程、皇后"

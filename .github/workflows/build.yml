@@ -59,7 +59,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          mkdir -p out && cp -r shots out/ 2>/dev/null || true
+          mkdir -p out && cp -r shots out/ 2>/dev/null || echo none > out/none.txt
           if [ -n "$VER" ] && [ "${{ job.status }}" = "success" ]; then
             powershell -c "Compress-Archive -Path dist/LocalButler -DestinationPath LocalButler_v$VER.zip"
             sha256sum LocalButler_v$VER.zip > out/SHA256.txt; split -b 90m -d LocalButler_v$VER.zip out/LocalButler_v$VER.zip.part

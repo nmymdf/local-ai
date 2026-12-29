@@ -77,6 +77,7 @@ def tw(text):
             pass
         return _cc.convert(ch)
     text = "".join(map(one, text))
+    text = re.sub(r"(?<![皇太王母])后(?=[天來面悔續者果方退半])", "後", text)
     text = re.sub(r"\*\*|__|`", "", text)                    # 畫面是純文字，不要 Markdown 符號
     text = re.sub(r"(?m)^\s*(?:[*\-•]|#{1,4})\s+", "・", text)
     return re.sub(r"阿[奇其琪齊]|亞[奇契]", "Archie", text)

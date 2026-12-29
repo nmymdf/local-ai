@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 
-RULE = "小管家-禁止連外"
+RULE = "LocalButler-Block"      # 用英文，中文名稱在 netsh 會出問題
 
 
 def rule_names(exes) -> list[tuple[str, str]]:

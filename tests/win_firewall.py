@@ -11,7 +11,8 @@ out, home = "https://example.com", f"http://127.0.0.1:{srv.server_port}/"
 assert get(out) == 0, "還沒加規則時應該連得出去，不然這個測試沒有意義"
 assert firewall.status([exe]) is False
 for c in firewall.commands([exe]):
-    subprocess.run(c, capture_output=True)
+    x = subprocess.run(c, capture_output=True)
+    print(x.returncode, subprocess.list2cmdline(c), x.stdout.decode("mbcs", "replace").strip(), x.stderr.decode("mbcs", "replace").strip())
 assert firewall.status([exe]) is True
 r = get(out); assert r != 0, "加了規則還連得出去！"
 assert get(home) == 0, "本機反而被擋住了"
