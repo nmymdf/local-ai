@@ -1,4 +1,4 @@
-"""檔案資料庫（SQLite，正式使用時整個加密，見 vault.py）。只存檔案的「目錄卡」，不存檔案內容裡的號碼。"""
+"""檔案資料庫（SQLite，正式使用時整個加密，見 vault.py）。存檔案的「目錄卡」，和文件內容的文字（為了能搜內容，見 inside.py）；號碼一律先遮掉。"""
 from __future__ import annotations
 import sqlite3
 import threading
@@ -41,7 +41,8 @@ class DB:
         self.path, self.key = str(path), key
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
-        self.con.executescript(SCHEMA)
+        from . import inside, post
+        self.con.executescript(SCHEMA + inside.SCHEMA + post.SCHEMA)
         self._upgrade()
 
     def _upgrade(self):

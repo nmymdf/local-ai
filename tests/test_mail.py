@@ -5,7 +5,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent)); sys.path.insert(0, str(Path(__file__).parent))
 from fake_imap import FakeBox
 from butler import letters as L
-from mailman import box as B, onlyhost
+import json, os
+from butler import post
+from butler.db import DB
+from mailman import box as B, keep, onlyhost, serve
 ROOT = Path(__file__).parent.parent
 T = dt.date(2026, 12, 29)
 TRASH = '"[Gmail]/&V4NXPmh2-"'
@@ -157,3 +160,81 @@ def test_split_of_powers():
     man = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "mailman").rglob("*.py")); but = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "butler").rglob("*.py"))
     assert not re.search(r"smtplib|\.expunge|EXPUNGE|\.store\(|\"STORE\"|\\\\Deleted|\.append\(\"|\.delete\(|butler\.(llm|agent|tools)|os\.remove|unlink|rmtree", man)
     assert not re.search(r"imaplib|smtplib|poplib|import mailman|from mailman", but)
+
+
+# ---------------------------------------------------------------- 小管家 ↔ 收信員
+@pytest.fixture
+def pair(srv, tmp_path):
+    """真的用管線接起來，只有「連到哪一台」換成假信箱。"""
+    import threading
+    k = keep.Keep(tmp_path / "man"); k.put("Gmail", "A@gmail.com", "abcd efgh ijkl mnop"); srv.password = "abcdefghijklmnop"
+    class Proc:
+        def __init__(self, *a, **kw):
+            r1, w1 = os.pipe(); r2, w2 = os.pipe(); self.stdin, self.stdout = os.fdopen(w1, "wb"), os.fdopen(r2, "rb"); i, o = os.fdopen(r1, "rb"), os.fdopen(w2, "wb")
+            def run():
+                serve.serve(i, o, tmp_path / "man", lambda h, u, p: B.Box(h, u, p, plain(srv))); o.close()
+            self.t = threading.Thread(target=run, daemon=True); self.t.start()
+        def wait(self, n=None): self.t.join(n)
+        def kill(self): pass
+    man = post.Mailman([], Proc); db = DB(tmp_path / "x.db"); db.run("INSERT INTO boxes(user,kind) VALUES('a@gmail.com','Gmail')"); yield srv, man, db, tmp_path; man.close(); db.close()
+
+
+def fill(srv):
+    for i, (w, raw) in enumerate(CASES): srv.add(raw.replace(b"<1@x>", f"<{i}@x>".encode()))
+
+
+def test_whole_trip(pair):
+    srv, man, db, _ = pair; fill(srv); assert man.ask(do="names")["names"] == [{"kind": "Gmail", "user": "a@gmail.com"}]
+    assert post.fetch(db, man, "a@gmail.com", today=T) == len(CASES) and post.fetch(db, man, "a@gmail.com", today=T) == 0
+    assert [r["grp"] for r in db.q("SELECT grp FROM mails ORDER BY uid")] == [w for w, _ in CASES]
+    junk = [r["id"] for g in L.JUNK for r in post.listing(db, g)]; n = len(srv.box["INBOX"])
+    assert post.to_trash(db, man, junk, post.approve(junk)) == {"done": len(junk), "left": 0} and len(srv.box["INBOX"]) == n - len(junk) and not post.listing(db, "廣告")
+    one = junk[-1:]; assert post.back(db, man, one)["done"] == 1; assert post.fetch(db, man, "a@gmail.com", today=T) == 1 and len(post.listing(db, "可疑")) == 1
+
+
+def test_no_trash_without_approval(pair):
+    srv, man, db, _ = pair; fill(srv); post.fetch(db, man, "a@gmail.com", today=T); ids = [r["id"] for r in post.listing(db)]; n = len(srv.box["INBOX"])
+    a = post.approve(ids[:2])
+    for bad in (None, True, "同意", post.Approval("x" * 32)):
+        with pytest.raises(post.MailError): post.to_trash(db, man, ids[:2], bad)
+    with pytest.raises(post.MailError): post.to_trash(db, man, ids[:3], a)
+    with pytest.raises(post.MailError): post.to_trash(db, man, ids[:2], a), "用錯一次就作廢"
+    a = post.approve(ids[:1]); post.to_trash(db, man, ids[:1], a)
+    with pytest.raises(post.MailError): post.to_trash(db, man, ids[:1], a)
+    assert len(srv.box["INBOX"]) == n - 1
+
+
+def test_ai_cannot_reach_trash():
+    for f in ("agent", "tools", "rules", "llm", "learn"):
+        s = (ROOT / "butler" / f"{f}.py").read_text(encoding="utf-8"); assert not re.search(r"to_trash|post\.approve|Approval|Mailman", s), f
+
+
+def test_regroup_learns_friend(pair):
+    srv, man, db, _ = pair; srv.add(mk("x@shop.com", "你好", "東西到了", mid="<a@x>")); post.fetch(db, man, "a@gmail.com", today=T); r = post.listing(db)[0]; assert r["grp"] == "看不準"
+    post.regroup(db, [r["id"]], "要處理"); assert post.listing(db, "要處理"); srv.add(mk("x@shop.com", "又來了", "貨款收到", mid="<b@x>")); post.fetch(db, man, "a@gmail.com", today=T); assert len(post.listing(db, "要處理")) == 2
+
+
+def test_renumbered_box_keeps_his_choice(pair):
+    srv, man, db, _ = pair; srv.add(mk("x@shop.com", "你好", mid="<a@x>")); post.fetch(db, man, "a@gmail.com", today=T); post.regroup(db, [post.listing(db)[0]["id"]], "通知")
+    srv.validity = 99; post.fetch(db, man, "a@gmail.com", today=T); rows = post.listing(db); assert len(rows) == 1 and post.group(rows[0]) == "通知" and rows[0]["validity"] == 99
+
+
+def test_same_id_cannot_hide_the_real_one(pair):
+    srv, man, db, _ = pair; srv.add(mk("真的 <r@bank.com>", "真的", mid="<a@x>")); srv.add(mk("假的 <f@evil.com>", "假的", mid="<a@x>")); post.fetch(db, man, "a@gmail.com", today=T); assert len(post.listing(db)) == 2
+
+
+def test_password_never_leaves(pair, tmp_path):
+    srv, man, db, home = pair; seen = []; fill(srv); r = man.ask(seen.append, do="new", user="a@gmail.com"); r2 = man.ask(do="names"); srv.password = "changed"
+    try: man.ask(do="new", user="a@gmail.com"); assert 0
+    except post.MailError as e: assert "abcdefgh" not in str(e)
+    assert "abcdefgh" not in json.dumps([seen, r, r2]) and "abcdefghijklmnop" not in (home / "man" / "mailman.json").read_text()
+    for d in ({"do": "send"}, {"do": "password"}, {"do": "delete"}, {}, {"do": "new", "user": "b@gmail.com"}):
+        with pytest.raises(post.MailError): man.ask(**d)
+    assert not re.search(rb"abcdefgh", (home / "x.db").read_bytes())
+
+
+def test_real_password_is_refused(tmp_path):
+    k = keep.Keep(tmp_path)
+    for kind, u, p in (("Gmail", "a@gmail.com", "MyBirthday1950"), ("Gmail", "a@gmail.com", ""), ("Gmail", "agmail.com", "abcdefghijklmnop"), ("Outlook", "a@outlook.com", "abcdefghijklmnop"), ("Gmail", 'a"@x.com', "abcdefghijklmnop")):
+        with pytest.raises(ValueError): k.put(kind, u, p)
+    assert k.names() == []; k.put("Yahoo", "b@yahoo.com", "abcdefghijklmnop"); assert k.get("b@yahoo.com") == ("imap.mail.yahoo.com", "abcdefghijklmnop"); k.drop("b@yahoo.com"); assert k.names() == []

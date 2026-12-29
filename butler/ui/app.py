@@ -11,7 +11,7 @@ from PySide6.QtCore import QEvent, QLibraryInfo, QObject, QStandardPaths, Qt, QT
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, plans, practice, scan, vault, voice
+from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, scan, vault, voice
 from ..agent import Agent, parse_name
 from ..organize import BASE
 from ..llm import Engine, LLMError
@@ -1133,6 +1133,7 @@ class Main(QMainWindow):
         def work(j):
             r = scan.scan(self.db, p, lambda n, b, f: j.progress.emit(("scan", n, b, f)), lambda: j.halt)
             scan.hash_duplicates(self.db, lambda i, n: j.progress.emit(("dup", i, n, "")), lambda: j.halt)
+            inside.build(self.db, lambda i, n: j.progress.emit(("doc", i, n, "")), lambda: j.halt)
             return r
         def prog(x):
             if x[0] == "scan":
@@ -1140,7 +1141,7 @@ class Main(QMainWindow):
             else:
                 self.bar.setRange(0, max(1, x[2]))
                 self.bar.setValue(x[1])
-                self.scan_msg.setText(f"比對重複：{x[1]:,} / {x[2]:,}")
+                self.scan_msg.setText(f"{'看文件內容' if x[0] == 'doc' else '比對重複'}：{x[1]:,} / {x[2]:,}")
         end = self._scan_end
         self.scanning = self.job(work, lambda r: end(f"掃描完成：{r['files']:,} 個檔案，{human(r['bytes'])}。按「新對話」就可以問我了。"), prog, end)
 
@@ -1402,7 +1403,9 @@ def selftest(app, w, out):
         (d / "租約 2023.txt").write_text("每月租金兩萬元", encoding="utf-8")
         log.append(f"AI 啟動 {wait(lambda: w.engine, 240)} {w.state.text()} {w.hw and (w.hw.engine, w.hw.gpu, w.hw.mode)}")
         w.do_scan(str(d))
-        log.append(f"掃描 {wait(lambda: not w.scanning, 30)}")
+        log.append(f"掃描 {wait(lambda: not w.scanning, 90)}")
+        hit = [x["row"]["name"] for x in inside.find(w.db, ["兩萬"])]
+        log.append(f"搜內容 {hit}")
         w.say("幫我找租約")
         log.append(f"回答 {wait(lambda: not w.busy, 120)}")
         wait(lambda: False, 1)
@@ -1411,7 +1414,7 @@ def selftest(app, w, out):
         raw = b"".join(p.read_bytes() for p in Path(w.data_dir).glob("butler.*"))
         locked = bool(raw) and "加密檢查字串甲乙丙".encode() not in raw and vault.PLAIN not in raw
         log.append(f"資料庫已加密 {locked}")
-        good = locked and bool(w.engine) and w.db.one("SELECT COUNT(*) n FROM files")["n"] == 1 and all(x[1] for x in netguard.self_test())
+        good = locked and hit == ["租約 2023.txt"] and bool(w.engine) and w.db.one("SELECT COUNT(*) n FROM files")["n"] == 1 and all(x[1] for x in netguard.self_test())
         log.append("最後一句：" + w.db.one("SELECT text FROM chat ORDER BY id DESC")["text"])
     except Exception as e:
         good = False
