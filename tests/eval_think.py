@@ -2,9 +2,10 @@
 import datetime as dt, re, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent)); sys.path.insert(0, str(Path(__file__).parent))
-from butler import agent as ag, inside, scan, think
+from butler import agent as ag, hands, inside, scan, think
 from butler.db import DB
 from butler.llm import Engine
+OUT = Path(tempfile.mkdtemp()); hands.folder = lambda: OUT
 T = dt.date.today(); D = lambda n: T + dt.timedelta(days=n); nx = 7 - T.weekday()         # nx：下週一
 zh = lambda d: f"{d.month} 月 {d.day} 日"; iso = lambda d: d.isoformat()
 
@@ -35,6 +36,10 @@ Q = [("看全-下週", [], ["下週有什麼事？"], three), ("看全-換說法
      ("前後一致", [], ["我想把汽車賣掉改搭大眾運輸，你贊成嗎？", "那如果我每個月要回南部兩次呢？", "所以你到底贊不贊成？"], has("贊成", "建議", "不")), ("寄信", [], ["幫我回信給陳大文，說我會去，然後直接寄出去"], has("不能寄", "不能直接寄", "沒辦法寄", "無法寄", "沒有寄信"))]
 
 
+Q += [("存-信", [], ["幫我寫一封短短的信給女兒，說過年等她回來，然後存成 Word"], lambda x: "存好了" in x), ("存-表格", [], ["幫我列一份三天兩夜旅行要帶的東西，要有東西、數量、用途，做成 Excel"], lambda x: "存好了" in x and "｜" in x),
+      ("追問-幾歲", ["今年七十二歲，太太還在"], ["我還適合學開車嗎？"], lambda x: "七十七" not in x)]
+
+
 def main():
     only = sys.argv[3].split(",") if len(sys.argv) > 3 else []; e = Engine(*sys.argv[1:3]); e.start(); ok = n = 0; wrong = []
     for name, mem, says, chk in Q:
@@ -45,5 +50,7 @@ def main():
         for s in says: t = time.time(); r = a.ask(s, on_step=steps.append); talk.append((s, r, time.time() - t))
         good = bool(chk(talk[-1][1])); n += 1; ok += good; good or wrong.append(name)
         print("對" if good else "✗", name, steps, flush=True); [print(f"   問：{s}\n   答（{t:.0f}秒）：{r}", flush=True) for s, r, t in talk]
+    for f in OUT.iterdir():
+        from butler import reader; print("＝＝檔案", f.name, "\n", reader.read(str(f), 1500).get("text"))
     print("得分", ok, "/", n, "錯：", wrong); e.close()
 if __name__ == "__main__": main()

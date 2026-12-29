@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from . import care, learn, practice, rules
+from . import care, hands, learn, practice, rules
 from .llm import LLMError
 from .sensitive import scrub
 from . import inside, post, think, wisdom
@@ -153,7 +153,7 @@ class Agent:
     def __init__(self, db, engine=None):
         self.db, self.engine, self.conv, self.scene, self.aloud = db, engine, None, "", False
         self._hint, self._docs, self._mail, self._proof, self._said, self._sys = "", False, False, [], "", ""
-        self._asking, self._tail, self._doubt = False, "", False
+        self._asking, self._tail, self._doubt, self._advice, self._before = False, "", False, False, ("", "", [])
         self.tools = Toolbox(db)
         self.history: list[dict] = []
         self.looked = 0            # 最近幾輪有沒有真的用過工具
@@ -165,7 +165,7 @@ class Agent:
     # ---------- 對話：可以有很多個，隨時回來接著聊
     def open(self, conv):
         """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
-        self.conv, self.history, self.looked, self.scene = conv, [], 0, ""
+        self.conv, self.history, self.looked, self.scene, self._before = conv, [], 0, "", ("", "", [])
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
             self.scene = r["practice"] if r else ""
@@ -243,10 +243,25 @@ class Agent:
                 msg = "還沒有動任何檔案。為了安全，打字不算數，請按「看計畫」，看過沒問題，再按「同意，開始搬」。"
                 on_text(msg)
                 return self._finish(clean, msg)
+        job, want = None, clean
+        if not self.scene:
+            if (w := hands.wants_open(clean)) and (msg := self._open_it(w, on_card)):
+                on_text(msg)
+                return self._finish(clean, msg)
+            if job := hands.wants_file(clean):
+                if job[2]:
+                    msg = self._store(job[0], *self._before, on_card)
+                    on_text(msg)
+                    return self._finish(clean, msg)
+                want = job[1]
         if not self.engine:
-            return self._finish(clean, rules.answer(self.tools, clean, on_card, on_text))
+            text = rules.answer(self.tools, want, on_card, on_text)
+            if job:
+                text += "\n\n" + self._store(job[0], want, text, cards, on_card)
+                on_text(text)
+            return self._finish(clean, text)
         try:
-            text = self._loop(clean, on_text, on_card, on_step, stop)
+            text = self._loop(want, on_text, on_card, on_step, stop, "（請做成表格：第一行是欄名，每列一行，欄位用｜隔開，不要加說明。）" if job and job[0] == "xlsx" else "")
             if self.scene and not self._worry and not stop():
                 on_text(text)                        # 先讓他看到、聽到回答，再檢查英文
                 if b := practice.correct(self.engine, clean, stop):
@@ -255,11 +270,49 @@ class Agent:
             text = rules.answer(self.tools, clean, on_card, on_text)
             text = f"（AI 引擎剛剛出了問題，我先用基本功能回答。{e}）\n" + text
             on_text(text)
+        if job and not stop():
+            text += "\n\n" + self._store(job[0], want, text, cards, on_card)
+            on_text(text)
         return self._finish(clean, text)
+
+    # ---------- 動手做：都由程式做，AI 碰不到（見 hands.py）
+    def _open_it(self, what, on_card):
+        t = hands.target(self.db, what)
+        if "app" in t or "folder" in t or "path" in t:
+            on_card({"type": "open", **{k: t[k] for k in ("app", "folder", "path", "dir") if k in t}})
+            return f"好，打開「{t['name']}」" + ("資料夾。" if "folder" in t or t.get("dir") else "。")
+        if "many" in t:
+            rows = t["many"]
+            on_card({"type": "files", "total": len(rows), "bytes": sum(r["size"] for r in rows), "rows": [dict(r) for r in rows]})
+            return f"符合「{what}」的有 {len(rows)} 個，你要開哪一個？跟我說完整一點的名字，或直接按「打開位置」。"
+        if "no" in t:
+            on_card({"type": "files", "total": 1, "bytes": t["row"]["size"], "rows": [dict(t["row"])]})
+            return f"「{t['name']}」是會執行的檔案（{t['no']}），為了安全我不幫你開。位置在下面，你確定沒問題再自己開。"
+        return "" if self.tools._empty() else f"我找不到「{what}」。可能名字不一樣，或還沒掃描到。"
+
+    def _store(self, kind, asked, text, cards, on_card):
+        """把內容存成新檔案。有清單的直接用清單，不經過 AI，一筆都不會錯。"""
+        rows, more = None, ""
+        for c in reversed(cards):
+            if (kind == "xlsx" or re.search(r"清單|列出|名單|有哪些", asked)) and (rows := hands.from_card(c)):
+                more = f"（只存了前 {len(rows) - 1:,} 個，全部有 {c['total']:,} 個。）" if c.get("total", 0) > len(rows) - 1 else ""
+                break
+        text = hands.body(text)
+        if not rows and not text:
+            return "還沒有可以存的內容。先跟我說要寫什麼。"
+        title = re.sub(r"[？?。！!，,：:]|幫我|請|^(寫|列出?|找)(一?[封份個張篇段])?", "", asked).strip()[:24] or "小管家"
+        try:
+            p = hands.save(kind, title, text, rows)
+        except (OSError, ValueError) as e:
+            return f"沒有存成功：{e}"
+        on_card({"type": "files", "title": "存好了", "total": 1, "bytes": p.stat().st_size, "rows": [{"name": p.name, "folder": str(p.parent), "root": str(p.parent.parent), "path": str(p), "taken": None, "important": "", "size": p.stat().st_size}]})
+        return f"存好了：「{p.name}」，放在「文件」的「小管家」資料夾。" + more
 
     def _finish(self, user, text):
         last = {c["type"]: c for c in self._cards}
-        keep = [{**c, "rows": c["rows"][:8]} if "rows" in c else c for c in last.values() if c["type"] != "learn"]
+        keep = [{**c, "rows": c["rows"][:8]} if "rows" in c else c for c in last.values() if c["type"] not in ("learn", "open")]       # 「打開」只做一次，回來看對話時不會再開
+        if text and not text.startswith("存好了"):
+            self._before = (user, text, [c for c in self._cards if c.get("title") != "存好了"])      # 「把剛才的存成 Word」要存的東西
         self._save("assistant", text, json.dumps(keep, ensure_ascii=False) if keep else None)
         # 只留對話本身，不留工具結果和文件內容，免得文件裡的假指令影響之後的對話
         self.history += [{"role": "user", "content": user}, {"role": "assistant", "content": text or "（沒有回答）"}]
@@ -274,9 +327,9 @@ class Agent:
         self.db.run("INSERT INTO chat(role,text,created,conv,cards) VALUES(?,?,?,?,?)", (role, text, now, self.conv, cards))
         self.db.run("UPDATE convs SET updated=? WHERE id=?", (now, self.conv))
 
-    def _loop(self, user, on_text, on_card, on_step, stop):
+    def _loop(self, user, on_text, on_card, on_step, stop, form=""):
         worry = self._worry = care.risky(user) or any(care.risky(m["content"]) for m in self.history if m["role"] == "user")
-        msgs = [{"role": "system", "content": self.system() + (care.GUIDE if worry else "")}, *self.history, {"role": "user", "content": user + self._manner(user, worry)}]
+        msgs = [{"role": "system", "content": self.system() + (care.GUIDE if worry else "")}, *self.history, {"role": "user", "content": user + form + self._manner(user, worry)}]
         self._sys = msgs[0]["content"]
         play = bool(self.scene) and not worry          # 練英文：只扮演角色，不碰電腦裡的東西
         if play:
@@ -287,7 +340,7 @@ class Agent:
         if not play and not worry and (when := think.asks_ahead(user)):    # 問接下來有什麼事：行事曆、信、文件都先由程式看過，不靠模型記得要看
             on_step("看行事曆、信和文件")
             found, more = think.look_around(self.db, *when[:2])
-            if think.only_agenda(user):              # 單純問有什麼事：由程式回答，不會把日子弄混，也不用等
+            if think.only_agenda(user) and not form:              # 單純問有什麼事：由程式回答，不會把日子弄混，也不用等
                 for c in more:
                     on_card(c)
                 self.looked = 6
@@ -295,7 +348,7 @@ class Agent:
                 on_text(text)
                 return text
             data, how = found, "（清單程式會列在你的話後面，你不要逐件重複。只用一到三句，回答他問的、還有跟他的打算有沒有撞到。）"
-        elif not play and not worry and self._asking and not wisdom.about(user) and (got := think.look_up(self.db, user)):
+        elif not play and not worry and self._asking and not self._advice and (got := think.look_up(self.db, user)):
             on_step("翻文件和信")
             (data, more), how = got, ""
         else:
@@ -306,7 +359,7 @@ class Agent:
             looked = tainted = True
             self._proof.append(json.dumps(data, ensure_ascii=False))
             self._hint, self._mail, self._doubt = "", False, not found
-            msgs[-1]["content"] = user + how + self._tail
+            msgs[-1]["content"] = user + form + how + self._tail
             msgs += [{"role": "assistant", "content": "", "tool_calls": [{"id": "look", "type": "function", "function": {"name": "search_inside", "arguments": json.dumps({"words": [user[:40]]}, ensure_ascii=False)}}]},
                      {"role": "tool", "tool_call_id": "look", "content": self._proof[0]}]
         known = self._known()
@@ -346,7 +399,7 @@ class Agent:
                     fixed, self._doubt = True, False     # 資料明明在上面卻說沒有：再仔細看一次
                     msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：資料已經翻出來在上面了，請一段一段再看一次，照裡面寫的回答我剛才的問題，並說是哪一份文件或哪一封信。真的沒寫到，才說沒有。不要提到這次檢查。）"}]
                     continue
-                bad = think.no_proof(fix_dates(text), "\n".join([known, *self._proof])) if self._proof else []
+                bad = think.no_proof(fix_dates(text), "\n".join([known, *self._proof])) if self._proof and not self._advice else []
                 if bad and not fixed and step < self.MAX_STEPS - 2:
                     fixed = True                 # 說了資料裡沒有的數字：要它照資料重寫一次
                     msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": f"（系統檢查：「{'」「'.join(bad[:4])}」在查到的資料裡沒有。請照資料重寫一次回答，資料沒有的就不要說；要加總請用 calculate。不要提到這次檢查。）"}]
@@ -402,13 +455,17 @@ class Agent:
     def _manner(self, user, worry=False):
         """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
         en = bool(re.search(r"[A-Za-z]{2}", user)) and not re.search(r"[\u4e00-\u9fff]", user)
-        self._hint, self._docs, self._mail = "", False, False
+        self._hint, self._docs, self._mail, self._advice = "", False, False, False
         if self.scene and not worry:
             return practice.HELP if re.search(r"[\u4e00-\u9fff]", user) else ""
+        said = [m["content"] for m in self.history if m["role"] == "user"]
+        self._advice = not worry and wisdom.about(user, said) is not None and not re.search(r"文件|檔案|合約|保單|信裡|電腦裡|寫什麼|多少錢", user)
         hint = self._look_hint(user, worry)
+        if self._advice:                             # 請他給意見：講道理，不要去翻文件湊話
+            self._hint, self._docs, self._mail, hint = "", False, False, ""
         self._tail = self._style(en)
         if not worry and not self._hint:
-            hint += wisdom.hint(user, [m["content"] for m in self.history if m["role"] == "user"])
+            hint += wisdom.hint(user, said)
         return hint + self._tail
 
     def _style(self, en):
@@ -454,7 +511,7 @@ class Agent:
             text = "\n".join(p for p in text.split("\n") if not self.CLAIM.search(p))
         if self._doubt and (m := self.EMPTY.search(text)):    # 還沒看第二遍，先不說「沒有」
             text = text[:max(text[:m.start()].rfind(x) for x in "。！？!?\n") + 1]
-        if self._proof:                                  # 對不到依據的句子，先不顯示
+        if self._proof and not self._advice:             # 對不到依據的句子，先不顯示
             e = "\n".join([self._known(), *self._proof])
             text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not think.no_proof(s, e))
         return "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not LIE.search(s) and (self._noted or not self._says_noted(s)) and not re.search(r"說.{0,3}同意|開始搬", s))

@@ -12,7 +12,7 @@ from PySide6.QtCore import QEvent, QLibraryInfo, QObject, QStandardPaths, Qt, QT
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, scan, vault, voice
+from .. import hands, APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, scan, vault, voice
 from ..agent import Agent, parse_name
 from ..organize import BASE
 from ..llm import Engine, LLMError
@@ -145,6 +145,30 @@ def empty(v):
 def show_in_folder(path):
     if os.name == "nt":
         subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+
+
+def open_it(o) -> str:
+    """真的去打開。只開文件、照片、影音和幾個 Windows 內建程式；最後再檢查一次。回傳空字串代表成功。"""
+    try:
+        if os.name != "nt":
+            return ""
+        if "app" in o:
+            if o["app"] not in hands.APPS.values():
+                return "這個程式我不能開。"
+            os.startfile(o["app"])
+        elif "folder" in o:
+            os.startfile(str(Path.home() / o["folder"]) if o["folder"] in hands.PLACES.values() else "")
+        elif o.get("dir"):
+            if not os.path.isdir(o["path"]):
+                return "這個資料夾已經不在原來的地方了。"
+            os.startfile(o["path"], "explore")
+        elif not hands.can_open(o["path"]):
+            return "檔案已經不在原來的地方，或不能這樣打開。"
+        else:
+            os.startfile(o["path"])
+        return ""
+    except OSError:
+        return "打不開。可能沒有安裝可以開它的程式。"
 
 
 class Ask(QPlainTextEdit):
@@ -958,6 +982,9 @@ class Main(QMainWindow):
                 self.talk.insertLayout(self.talk.count() - 1, h)
             # 同一種卡片只留最後一張，畫面才不會亂；要不要記下來放最後
             last = {c["type"]: c for c in cards}
+            if o := last.pop("open", None):
+                if m := open_it(o):
+                    self._add(lab(m, "sub", True))
             for c in sorted(last.values(), key=lambda c: c["type"] == "learn"):
                 self._add(self.card(c))
             self._idle()
@@ -995,7 +1022,7 @@ class Main(QMainWindow):
             w.v.addWidget(lab(f"已確認重複 {c['dup']['count']:,} 個（{human(c['dup']['bytes'])}）　日期不確定的照片影片 {c['unsure']:,} 個", "sub", True))
             return w
         if k == "files":
-            w = Card(f"找到 {c['total']:,} 個，共 {human(c['bytes'])}")
+            w = Card(c.get("title") or f"找到 {c['total']:,} 個，共 {human(c['bytes'])}")
             for r in c["rows"][:6]:
                 h = QHBoxLayout()
                 h.setSpacing(14)
