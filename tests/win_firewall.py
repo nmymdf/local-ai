@@ -19,8 +19,11 @@ moved = str(Path(tempfile.mkdtemp()) / "小管家 新版"); os.mkdir(moved); mov
 assert firewall.status([moved]) is False, "程式換了位置，舊規則擋不到，不可以說安全"
 r = get(out); assert r != 0, "加了規則還連得出去！"
 assert get(home) == 0, "本機反而被擋住了"
-for c in firewall.commands([moved]):
-    subprocess.run(c, capture_output=True)
+subprocess.run(["cmd.exe", "/c", firewall.write_script([moved], os.path.dirname(moved))], check=False)      # 跟按「設定防火牆」跑的是同一份
+print(firewall._read())
 assert firewall.status([moved]) is True, "中文、有空白的資料夾也要認得"
 assert subprocess.run([moved, "-s", "-m", "15", "-o", "NUL", out]).returncode != 0
+subprocess.run(["netsh", "advfirewall", "set", "publicprofile", "state", "off"], check=True)
+assert firewall.status([moved]) is False, "防火牆整個關掉時，不可以說安全"
+subprocess.run(["netsh", "advfirewall", "set", "publicprofile", "state", "on"], check=True)
 print("防火牆測試通過：外面連不出去（代碼", r, "），本機正常")

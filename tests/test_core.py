@@ -454,3 +454,13 @@ def test_model_tampered(tmp_path):
         models.install(tmp_path / m.file, m, tmp_path / "home")
     e = tmp_path / "base" / "engine" / "cpu"; e.mkdir(parents=True); (e / "llama-server").write_text("x")
     assert h.detect(tmp_path / "base", "", tmp_path / "home").model is None
+
+
+def test_firewall_light_is_honest():
+    from butler import firewall as f
+    e = os.path.realpath("/x/小管家/a.exe")
+    r = lambda d, **k: f.parse("v2.32|" + "|".join(f"{a}={b}" for a, b in {"Action": "Block", "Active": "TRUE", "Dir": d, "App": e, "Name": "LocalButler-Block", **k}.items()) + "|")
+    assert f.covered([e], [r("Out"), r("In")])
+    for bad in ([], [r("Out")], [r("Out", Action="Allow"), r("In")], [r("Out", Active="FALSE"), r("In")], [r("Out", App="/y/a.exe"), r("In")], [r("Out", Profile="Public"), r("In")]):
+        assert not f.covered([e], bad)
+    assert not f.covered([], [r("Out"), r("In")])
