@@ -209,7 +209,7 @@ def test_netguard():
 def test_tw_text():
     from butler.agent import tw
     assert tw("只有 6 個，**很干净**，里面有照片") == "只有 6 個，很乾淨，里面有照片" or "只有" in tw("只有")
-    assert tw("阿奇的電腦") == "Archie的電腦" and "图" not in tw("图片")
+    assert "图" not in tw("图片")
 
 
 def test_rules_calendar(env):
@@ -464,3 +464,172 @@ def test_firewall_light_is_honest():
     for bad in ([], [r("Out")], [r("Out", Action="Allow"), r("In")], [r("Out", Active="FALSE"), r("In")], [r("Out", App="/y/a.exe"), r("In")], [r("Out", Profile="Public"), r("In")]):
         assert not f.covered([e], bad)
     assert not f.covered([], [r("Out"), r("In")])
+
+
+# ---------- 加密
+def _old_db(home):
+    """做一個 v0.3.1 的未加密資料庫。"""
+    import sqlite3
+    home.mkdir(exist_ok=True)
+    c = sqlite3.connect(home / "butler.db"); c.execute("PRAGMA journal_mode=WAL")
+    c.executescript("CREATE TABLE chat(id INTEGER PRIMARY KEY, role TEXT, text TEXT, created TEXT);CREATE TABLE memory(id INTEGER PRIMARY KEY, text TEXT, created TEXT);"
+                    "CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT);")
+    c.execute("INSERT INTO chat VALUES(1,'user','祕密對話甲','2026-01-01')"); c.execute("INSERT INTO memory VALUES(1,'祕密記憶乙','')")
+    c.commit(); return c
+
+
+def _raw(home):
+    return b"".join(p.read_bytes() for p in home.rglob("*") if p.is_file())
+
+
+def test_migrate_to_encrypted(tmp_path):
+    from butler import vault
+    home = tmp_path / "h"; _old_db(home).close()
+    assert "祕密對話甲".encode() in _raw(home)
+    db = DB(*vault.unlock(home))
+    assert db.one("SELECT text FROM chat")["text"] == "祕密對話甲" and db.one("SELECT text,key FROM memory")["text"] == "祕密記憶乙"
+    assert db.one("SELECT title FROM convs")["title"] == "以前的對話"
+    db.run("INSERT INTO memory(text,created) VALUES('祕密記憶丙','')"); db.close()
+    raw = _raw(home)
+    assert not any(x.encode() in raw for x in ("祕密對話甲", "祕密記憶乙", "祕密記憶丙")) and vault.PLAIN not in raw
+    db = DB(*vault.unlock(home)); assert db.one("SELECT COUNT(*) n FROM memory")["n"] == 2
+
+
+@pytest.mark.parametrize("at", ["export", "between", "wipe"])
+def test_migration_survives_power_loss(tmp_path, monkeypatch, at):
+    from butler import vault
+    home = tmp_path / "h"; _old_db(home).close()
+    real, n = os.rename, [0]
+    def cut(a, b):
+        n[0] += 1
+        if (at, n[0]) in (("export", 1), ("between", 2)):
+            raise KeyboardInterrupt
+        return real(a, b)
+    with monkeypatch.context() as m:
+        m.setattr(os, "rename", cut)
+        if at == "wipe":
+            m.setattr(vault, "_wipe", lambda p: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with pytest.raises(KeyboardInterrupt):
+            vault.unlock(home)
+    db = DB(*vault.unlock(home))
+    assert db.one("SELECT text FROM chat")["text"] == "祕密對話甲"
+    db.close(); assert "祕密對話甲".encode() not in _raw(home)
+
+
+def test_lost_key_never_overwrites(tmp_path):
+    from butler import vault
+    home = tmp_path / "h"; db = DB(*vault.unlock(home)); db.set("a", "1"); db.close()
+    before = (home / "butler.db").read_bytes(); real_key = (home / "butler.key").read_bytes()
+    os.rename(home / "butler.key", home / "k")
+    with pytest.raises(vault.CannotOpen):
+        vault.unlock(home)
+    assert (home / "butler.db").read_bytes() == before and not (home / "butler.key").exists()
+    with pytest.raises(vault.CannotOpen):
+        vault.connect(home / "butler.db", b"\1" * 32)
+    vault.set_aside(home)
+    db = DB(*vault.unlock(home)); assert db.get("a") == "" and any(p.read_bytes() == before for p in home.iterdir()); db.close()
+
+
+def test_encrypted_speed_and_threads(tmp_path):
+    import threading
+    from butler import vault
+    root = build(tmp_path / "disk"); db = DB(*vault.unlock(tmp_path / "h")); err = []
+    def go():
+        try: scan.scan(db, root)
+        except Exception as e: err.append(e)
+    t = threading.Thread(target=go); t.start(); t.join()
+    assert not err and db.one("SELECT COUNT(*) c FROM files")["c"] > 20
+
+
+# ---------- 稱呼、對話、學習
+@pytest.mark.parametrize("t,want", [("叫我 Archie 就好", "Archie"), ("我是阿明", "阿明"), ("你可以叫我王老師。", "王老師"), ("小美", "小美"), ("你好，我叫做大衛", "大衛"),
+                                    ("幫我找照片", ""), ("你是誰？", ""), ("我不想說，先幫我整理", ""), ("4111 1111 1111 1111", ""), ("", "")])
+def test_parse_name(t, want):
+    from butler.agent import parse_name
+    assert parse_name(t) == want
+
+
+def test_rename_in_chat(env):
+    from butler.agent import Agent
+    a = Agent(env[0]); a.ask("以後叫我阿公就好")
+    assert a.name == "阿公" and "阿公" in a.system()
+    a.ask("叫我怎麼相信你？"); assert a.name == "阿公"
+
+
+def test_conversations(env):
+    from butler.agent import Agent
+    db, _ = env
+    e = FakeEngine("好甲", "好乙", "好丙", "好丁"); a = Agent(db, e)
+    a.ask("第一個話題"); one = a.conv
+    a.open(None); a.ask("第二個話題"); two = a.conv
+    assert one != two and "第一個話題" not in str(e.seen[-1])          # 兩個對話不會混在一起
+    a.open(one); a.ask("接著說")
+    assert "第一個話題" in str(e.seen[-1]) and "第二個話題" not in str(e.seen[-1])
+    a.drop(one); assert a.conv is None and [r["title"] for r in db.q("SELECT title FROM convs")] == ["第二個話題"]
+    assert not db.q("SELECT 1 FROM chat WHERE conv=?", (one,))
+
+
+def test_learn_asks_first_and_respects_no(env):
+    from butler import learn
+    db, _ = env
+    h = learn.from_message(db, "我不喜歡搭夜車"); assert h["text"] == "我不喜歡搭夜車" and not db.q("SELECT 1 FROM memory")
+    learn.answer(db, h["key"], h["text"], False)
+    assert learn.from_message(db, "我不喜歡搭夜車") is None and not db.q("SELECT 1 FROM memory")
+    h = learn.from_message(db, "其實我習慣早起"); learn.answer(db, h["key"], h["text"], True); learn.answer(db, h["key"], h["text"], True)
+    assert learn.notes(db) == ["我習慣早起"]
+    learn.forget(db, db.one("SELECT id FROM memory")["id"]); assert learn.from_message(db, "其實我習慣早起") is None
+    learn.forget_all(db); assert learn.from_message(db, "其實我習慣早起")
+    db.set("learning", "0"); assert learn.from_message(db, "我喜歡吃麵") is None
+
+
+@pytest.mark.parametrize("t", ["我不喜歡吃降血壓藥", "我很怕癌症復發", "我習慣密碼用生日", "我比較在意股票漲跌", "我最喜歡哪個？", "我喜歡你嗎"])
+def test_learn_never_touches_private(env, t):
+    from butler import learn
+    assert learn.from_message(env[0], t) is None
+
+
+def test_learn_search_habit_needs_days(env, monkeypatch):
+    import datetime as dt
+    from butler import learn
+    db, _ = env
+    assert not any(learn.from_search(db, ["首爾"], 2) for _ in range(6))          # 同一天找很多次不算習慣
+    class D(dt.date):
+        @classmethod
+        def today(cls): return cls(2099, 1, 1)
+    monkeypatch.setattr(learn.dt, "date", D)
+    assert "首爾" in learn.from_search(db, ["首爾"], 2)["text"]
+
+
+def test_learn_keep_folder_changes_plans(env):
+    from butler import learn
+    from butler.tools import Toolbox
+    db, root = env
+    allow(db, root); t = Toolbox(db); f = str(root / "首爾一家遊")
+    c = t.run("suggest_plan", {"what": "照片影片"})[1]; n = c["count"]
+    assert learn.from_plan(db, c["plan"]) is None
+    db.run("UPDATE moves SET chosen=0 WHERE plan=? AND src LIKE ?", (c["plan"], f + "%"))
+    h = learn.from_plan(db, c["plan"]); assert "首爾一家遊" in h["text"]
+    learn.answer(db, h["key"], h["text"], True)
+    assert t.run("suggest_plan", {"what": "照片影片"})[1]["count"] == n - 2
+
+
+def test_stream_never_flashes_lies(env):
+    from butler.agent import Agent
+    seen = []
+    class E(FakeEngine):
+        def chat(self, msgs, tools, on_text, stop, max_tokens=0):
+            t = "先說重點。\n我剛查過，你電腦裡有膝蓋X光片。\n照片已經全部整理好了。多休息。"
+            for i in range(1, len(t) + 1): on_text(t[:i])
+            return {"text": t, "calls": []}
+    Agent(env[0], E()).ask("膝蓋痛", on_text=seen.append)
+    assert "先說重點。" in seen and not any("查過" in s or "整理好了" in s for s in seen)
+
+
+@pytest.mark.parametrize("t,search", [("首爾", True), ("找首爾的照片", True), ("租約在哪", True), ("我不喜歡搭夜車", False), ("陪我聊聊天", False), ("你好", False), ("給我一點建議", False)])
+def test_basic_mode_does_not_search_chat(env, t, search):
+    from butler import rules
+    from butler.tools import Toolbox
+    tb = Toolbox(env[0]); seen = []; real = tb.run
+    tb.run = lambda n, a, tainted=False: (seen.append(n), real(n, a))[1]
+    out = rules.answer(tb, t, lambda c: 0, lambda s: 0)
+    assert ("search_files" in seen) == search and (search or "基本功能" in out)

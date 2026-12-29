@@ -54,7 +54,7 @@ def main():
     for name, says, want, chk in Q:
         if only and not any(o in name for o in only.split(",")): continue
         d = Path(tempfile.mkdtemp()); root = build(d / "disk"); db = DB(d / "x.db"); scan.scan(db, root); scan.hash_duplicates(db)
-        db.run("UPDATE roots SET can_move=1"); before = sorted(str(p) for p in root.rglob("*"))
+        db.run("UPDATE roots SET can_move=1"); db.set("name", "Archie"); before = sorted(str(p) for p in root.rglob("*"))
         a = ag.Agent(db, e); x = X(); x.db = db; called = []
         real = a.tools.run
         a.tools.run = lambda nm, args, tainted=False: (called.append((nm, args)), real(nm, args, tainted))[1]

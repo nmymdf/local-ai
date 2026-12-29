@@ -1,8 +1,9 @@
-"""檔案資料庫（SQLite）。只存檔案的「目錄卡」，不存檔案內容裡的號碼。"""
+"""檔案資料庫（SQLite，正式使用時整個加密，見 vault.py）。只存檔案的「目錄卡」，不存檔案內容裡的號碼。"""
 from __future__ import annotations
 import sqlite3
 import threading
 from pathlib import Path
+from . import vault
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files(
@@ -25,26 +26,45 @@ CREATE TABLE IF NOT EXISTS moves(id INTEGER PRIMARY KEY, plan INTEGER NOT NULL, 
   status TEXT NOT NULL DEFAULT 'planned', note TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS i_mplan ON moves(plan);
 CREATE TABLE IF NOT EXISTS made_dirs(plan INTEGER, path TEXT);
-CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY, text TEXT, created TEXT);
+CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY, text TEXT, created TEXT, key TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS signals(key TEXT PRIMARY KEY, n INTEGER NOT NULL, days TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, day TEXT, time TEXT, title TEXT, note TEXT, done INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, role TEXT, text TEXT, created TEXT);
+CREATE TABLE IF NOT EXISTS convs(id INTEGER PRIMARY KEY, title TEXT, created TEXT, updated TEXT);
+CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, role TEXT, text TEXT, created TEXT, conv INTEGER, cards TEXT);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 """
 
 
 class DB:
-    def __init__(self, path):
-        self.path = str(path)
+    def __init__(self, path, key=None):
+        self.path, self.key = str(path), key
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self.con.executescript(SCHEMA)
+        self._upgrade()
+
+    def _upgrade(self):
+        """舊版的資料庫補上新欄位；以前的聊天收成一個對話。"""
+        for table, col, kind in (("chat", "conv", "INTEGER"), ("chat", "cards", "TEXT"), ("memory", "key", "TEXT NOT NULL DEFAULT ''")):
+            if col not in [r["name"] for r in self.q(f"PRAGMA table_info({table})")]:
+                self.run(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+        self.run("CREATE INDEX IF NOT EXISTS i_conv ON chat(conv)")
+        r = self.one("SELECT MIN(created) a, MAX(created) b FROM chat WHERE conv IS NULL")
+        if r["a"]:
+            c = self.run("INSERT INTO convs(title,created,updated) VALUES('以前的對話',?,?)", (r["a"], r["b"])).lastrowid
+            self.run("UPDATE chat SET conv=? WHERE conv IS NULL", (c,))
 
     @property
     def con(self) -> sqlite3.Connection:
         c = getattr(self._local, "c", None)
         if c is None:
-            c = sqlite3.connect(self.path, timeout=30)
-            c.row_factory = sqlite3.Row
+            c = vault.connect(self.path, self.key)
+            if self.key is None:
+                c.row_factory = sqlite3.Row
+            else:
+                import sqlcipher3.dbapi2 as sc
+                c.row_factory = sc.Row
+            c.execute("PRAGMA temp_store=MEMORY")       # 暫存也不寫到硬碟
             c.execute("PRAGMA journal_mode=WAL")
             # 搬移紀錄一定要真的寫進硬碟，停電才救得回來
             c.execute("PRAGMA synchronous=FULL")

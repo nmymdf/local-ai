@@ -103,7 +103,8 @@ def answer(tools, text, on_card, on_text):
     if m:
         a["month"] = int(m[1])
     a["words"] = [x for x in re.split(r"[\s，。,.？?！!、]+", _STOP.sub(" ", text)) if x]
-    if not any(v for v in a.values()):
+    look = re.search(r"找|搜尋|查|哪|有沒有|有多少|幾", t) or a.get("kind") or a.get("important") or a.get("year") or (len(text) <= 8 and not re.search(r"[我你他嗎吧呢好]", text))
+    if not look or not any(v for v in a.values()):
         return say("我現在只有基本功能，還沒裝 AI 模型。你可以說「找首爾的照片」、「有沒有重複的檔案」、「整理照片」，或「明天早上九點看牙醫」。")
     res, card = use("search_files", **a)
     return say(f"找到 {res['共找到']:,} 個，共 {res['總大小']}。" if card else res.get("message") or "找不到。換個關鍵字，或少說幾個字再試試看。")

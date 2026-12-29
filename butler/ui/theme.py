@@ -41,7 +41,14 @@ QPushButton:hover {{ background:{c['hover']}; }}
 QPushButton:focus {{ border:2px solid {c['gold']}; }}
 QPushButton:disabled {{ color:{c['sub']}; }}
 QPushButton#main {{ background:{c['gold']}; color:{c['goldink']}; border:none; font-weight:600; }}
-QPushButton#nav {{ background:transparent; border:none; text-align:left; padding:13px 20px; border-radius:10px; }}
+QPushButton#nav {{ background:transparent; border:none; text-align:left; padding:8px 14px; border-radius:9px; color:{c['sub']}; }}
+QPushButton#quiet {{ background:transparent; border:none; color:{c['sub']}; padding:4px 10px; }}
+QPushButton#quiet:hover {{ color:{c['text']}; background:{c['hover']}; }}
+QFrame#line {{ background:{c['line']}; border:none; }}
+QListWidget#convs {{ background:transparent; border:none; outline:none; }}
+QListWidget#convs::item {{ padding:9px 12px; border-radius:9px; }}
+QListWidget#convs::item:hover {{ background:{c['hover']}; }}
+QListWidget#convs::item:selected {{ background:{c['hover']}; color:{c['gold']}; }}
 QPushButton#nav:hover {{ background:{c['hover']}; }}
 QPushButton#nav:checked {{ background:{c['hover']}; color:{c['gold']}; font-weight:600; }}
 QPlainTextEdit#ask {{ background:{c['card']}; border:1px solid {c['line']}; border-radius:12px; padding:10px 14px; }}

@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-from . import classify, organize, plans, reader, scan
+from . import classify, guard, learn, organize, plans, reader, scan
 from .db import like
 from .guard import safe_name
 from .sensitive import scrub, scrub_deep
@@ -184,7 +184,8 @@ class Toolbox:
         roots = plans.movable_roots(self.db)
         if not roots:
             return {"message": "還沒有開放任何位置可以搬移。請使用者到「我的硬碟」，把要整理的那顆（建議用複製出來的備用硬碟）打勾「可以搬移」。"}, None
-        moves = [m for r in roots for m in make(r)]
+        keep = learn.kept_folders(self.db)            # 他說過不要動的資料夾
+        moves = [m for r in roots for m in make(r) if not any(guard.inside(m.src, k) for k in keep)]
         if not moves:
             return {"message": "沒有需要搬的檔案。"}, None
         pid, bad = plans.create(self.db, title, moves)

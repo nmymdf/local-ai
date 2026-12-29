@@ -2,16 +2,17 @@
 from __future__ import annotations
 import datetime as dt
 import os
+import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 from PySide6.QtCore import QLibraryInfo, QObject, QStandardPaths, Qt, QThread, QTimer, QTranslator, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, models, netguard, plans, scan
-from ..agent import Agent
+from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, plans, scan, vault
+from ..agent import Agent, parse_name
 from ..organize import BASE
 from ..llm import Engine, LLMError
 from ..sensitive import scrub
@@ -118,8 +119,10 @@ def scroller():
 def empty(v):
     while v.count():
         it = v.takeAt(0)
-        if it.widget():
-            it.widget().deleteLater()
+        if w := it.widget():
+            w.hide()                        # 先藏起來，新舊畫面才不會疊在一起
+            w.setParent(None)
+            w.deleteLater()
         elif it.layout():
             empty(it.layout())
 
@@ -135,7 +138,7 @@ class Ask(QPlainTextEdit):
     def __init__(self):
         super().__init__()
         self.setObjectName("ask")
-        self.setPlaceholderText("想找什麼，或想怎麼整理？（Enter 送出，Shift+Enter 換行）")
+        self.setPlaceholderText("想聊什麼，或要我幫什麼忙？（Enter 送出，Shift+Enter 換行）")
         self.setFixedHeight(74)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
 
@@ -177,7 +180,7 @@ class PlanTable(ExcelTable):
         if k in ("src", "dst"):
             s = self._short(x[k])
             if s.startswith(BASE + os.sep):
-                s = s[len(BASE) + 1:]            # 全部都在「整理好的資料」底下，不用每列重複
+                s = os.sep.join(s.split(os.sep)[-2:])      # 只留最後兩層，完整位置在提示裡
             return "最外層" if s == "." else s
         return x["note"] or x["reason"]
 
@@ -271,6 +274,51 @@ class EventTable(ExcelTable):
         self.changed.emit()
 
 
+class MemoryTable(ExcelTable):
+    """記得的事：直接在格子裡改，最下面空白列可以自己加。"""
+
+    def __init__(self, db):
+        self.db, self.rows, self.picked = db, [], set()
+        super().__init__([Col("on", "", "check", 50), Col("text", "記得的事", "text", 500, stretch=True), Col("how", "怎麼來的", "label", 190)], blank_row=True, row_height=48)
+        self.load()
+
+    def load(self):
+        self.rows = [dict(r) for r in self.db.q("SELECT * FROM memory ORDER BY id")]
+        self.picked &= {r["id"] for r in self.rows}
+        self.refresh()
+        self.setFixedHeight(self.horizontalHeader().sizeHint().height() + 48 * (len(self.rows) + 1) + 22)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+    def row_count(self):
+        return len(self.rows)
+
+    def cell_text(self, r, k):
+        x = self.rows[r]
+        return x["text"] if k == "text" else ("觀察後你同意的" if x["key"] else "你告訴我的")
+
+    def cell_check(self, r, k):
+        return self.rows[r]["id"] in self.picked
+
+    def set_check(self, r, k, v):
+        (self.picked.add if v else self.picked.discard)(self.rows[r]["id"])
+
+    def set_value(self, r, k, text):
+        t, hidden = scrub(text.strip())
+        if r >= len(self.rows) and not t:
+            return True
+        if not t or hidden or len(t) > 200:          # 空白、有卡號密碼、太長都不存
+            return False
+        if r < len(self.rows):
+            self.db.run("UPDATE memory SET text=? WHERE id=?", (t, self.rows[r]["id"]))
+        else:
+            self.db.run("INSERT INTO memory(text,created) VALUES(?,?)", (t, dt.datetime.now().isoformat(" ", "seconds")))
+        return True
+
+    def _after_commit(self):
+        self.load()
+        self.changed.emit()
+
+
 class Main(QMainWindow):
     def __init__(self, db, data_dir, base=None):
         super().__init__()
@@ -299,8 +347,8 @@ class Main(QMainWindow):
             self.stack.addWidget(f())
         self.apply_theme()
         QApplication.styleHints().colorSchemeChanged.connect(lambda *_: self.apply_theme())
-        self.go(0)
-        self._hello()
+        self.asking = not self.db.get("name")
+        self.new_chat()
         QTimer.singleShot(50, self.start_engine)
 
     def apply_theme(self, dark=None):
@@ -324,27 +372,56 @@ class Main(QMainWindow):
     def _side(self):
         f = QFrame()
         f.setObjectName("side")
-        f.setFixedWidth(216)
+        f.setFixedWidth(256)
         v = QVBoxLayout(f)
-        v.setContentsMargins(12, 18, 12, 18)
-        v.setSpacing(6)
+        v.setContentsMargins(12, 16, 12, 16)
+        v.setSpacing(4)
+        v.addWidget(btn("＋ 新對話", self.new_chat, True))
+        v.addSpacing(8)
+        self.convs = QListWidget()
+        self.convs.setObjectName("convs")
+        self.convs.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.convs.setTextElideMode(Qt.ElideRight)
+        self.convs.itemClicked.connect(lambda it: self.open_chat(it.data(Qt.UserRole)))
+        self.convs.itemActivated.connect(lambda it: self.open_chat(it.data(Qt.UserRole)))
+        v.addWidget(self.convs, 1)
+        line = QFrame()
+        line.setObjectName("line")
+        line.setFixedHeight(1)
+        v.addSpacing(6)
+        v.addWidget(line)
+        v.addSpacing(6)
         self.nav = []
-        for i, t in enumerate(("聊天", "我的硬碟", "整理計畫", "行事曆", "記憶與安全")):
+        for i, t in enumerate(("我的硬碟", "整理計畫", "行事曆", "記憶與安全"), 1):
             b = QPushButton(t)
             b.setObjectName("nav")
             b.setCheckable(True)
             b.clicked.connect(lambda _=0, i=i: self.go(i))
             v.addWidget(b)
             self.nav.append(b)
-        v.addStretch(1)
-        v.addWidget(lab("不連外網\n資料只在這台電腦", "ok", True, Qt.AlignCenter))
+        v.addSpacing(8)
+        v.addWidget(lab("離線・資料只在這台電腦", "ok", False, Qt.AlignCenter))
         return f
 
     def go(self, i):
         self.stack.setCurrentIndex(i)
-        for j, b in enumerate(self.nav):
+        for j, b in enumerate(self.nav, 1):
             b.setChecked(i == j)
+        if i:
+            self.convs.clearSelection()
+        else:
+            self.load_convs()
         {1: self.load_disks, 2: self.load_plans, 3: lambda: self.ev.load(), 4: self.load_safety}.get(i, self.ask.setFocus)()
+
+    def load_convs(self):
+        self.convs.clear()
+        for r in self.db.q("SELECT id,title FROM convs ORDER BY updated DESC,id DESC LIMIT 200"):
+            it = QListWidgetItem(r["title"])
+            it.setData(Qt.UserRole, r["id"])
+            it.setToolTip(r["title"])
+            self.convs.addItem(it)
+            if r["id"] == self.agent.conv:
+                self.convs.setCurrentItem(it)
 
     def job(self, fn, ok, progress=None, fail=None):
         j = Job(fn)
@@ -444,31 +521,49 @@ class Main(QMainWindow):
         w = QWidget()
         w.setObjectName("page")
         v = QVBoxLayout(w)
-        v.setContentsMargins(28, 16, 28, 18)
-        v.setSpacing(12)
-        self.chat_area, self.talk = scroller()
-        self.talk.addStretch(1)
+        v.setContentsMargins(24, 12, 24, 18)
+        v.setSpacing(10)
+        top = QHBoxLayout()
+        self.chat_title = lab("", "sub")
+        self.b_drop = btn("刪除這個對話", self.drop_chat)
+        self.b_drop.setObjectName("quiet")
+        top.addWidget(self.chat_title, 1)
+        top.addWidget(self.b_drop)
+        v.addLayout(top)
+        self.chat_area, outer = scroller()
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.col = QWidget()
+        self.col.setMaximumWidth(920)
+        self.talk = QVBoxLayout(self.col)
+        self.talk.setContentsMargins(4, 4, 14, 4)
+        self.talk.setSpacing(16)
+        outer.addLayout(self._center(self.col))
         v.addWidget(self.chat_area, 1)
         bar = self.chat_area.verticalScrollBar()
         self._stick = True
         bar.valueChanged.connect(lambda x: setattr(self, "_stick", x >= bar.maximum() - 60))
         bar.rangeChanged.connect(lambda a, b: self._stick and bar.setValue(b))
-        q = QHBoxLayout()
-        q.setSpacing(10)
-        for t in ("電腦裡有什麼？", "有沒有重複的檔案？", "整理照片", "這個月有什麼事？"):
-            q.addWidget(btn(t, lambda t=t: self.say(t)))
-        q.addStretch(1)
-        v.addLayout(q)
-        h = QHBoxLayout()
+        box = QWidget()
+        box.setMaximumWidth(920)
+        h = QHBoxLayout(box)
+        h.setContentsMargins(4, 0, 4, 0)
         h.setSpacing(12)
         self.ask = Ask()
         self.ask.send.connect(self.say)
         self.send = btn("送出", self._send_or_stop, True)
-        self.send.setFixedSize(120, 74)
+        self.send.setFixedSize(112, 74)
         h.addWidget(self.ask, 1)
         h.addWidget(self.send)
-        v.addLayout(h)
+        v.addLayout(self._center(box))
         return w
+
+    @staticmethod
+    def _center(w):
+        h = QHBoxLayout()
+        h.addStretch(1)
+        h.addWidget(w, 1000)
+        h.addStretch(1)
+        return h
 
     def _add(self, w, mine=False):
         h = QHBoxLayout()
@@ -479,9 +574,106 @@ class Main(QMainWindow):
             h.addWidget(w, 1)
         self.talk.insertLayout(self.talk.count() - 1, h)
 
-    def _hello(self):
+    def _clear_talk(self):
+        empty(self.talk)
+        self.talk.addStretch(1)
+
+    CHIPS = ("陪我聊聊天", "幫我寫一段話", "給我一點建議", "電腦裡有什麼？", "有沒有重複的檔案？", "整理照片")
+
+    def new_chat(self):
+        if self.busy:
+            return
+        self.agent.open(None)
+        self._clear_talk()
+        self.go(0)
+        self.chat_title.setText("")
+        self.b_drop.hide()
+        self.hello = QWidget()
+        v = QVBoxLayout(self.hello)
+        v.setContentsMargins(0, 90, 0, 0)
+        v.setSpacing(14)
+        name = self.db.get("name")
+        v.addWidget(lab("你好！我是小管家" if self.asking else f"{name}，今天想聊什麼？", "big", True, Qt.AlignCenter))
+        if self.asking:
+            v.addWidget(lab("我該怎麼稱呼你呢？在下面告訴我就好。", "h", True, Qt.AlignCenter))
+            row = QHBoxLayout()
+            row.addStretch(1)
+            row.addWidget(btn("先跳過", lambda: self._named("朋友")))
+            row.addStretch(1)
+            v.addLayout(row)
+        else:
+            v.addWidget(lab("什麼都可以聊。找檔案、整理照片、記行程，也交給我。", "sub", True, Qt.AlignCenter))
+            v.addSpacing(10)
+            g = QGridLayout()
+            g.setSpacing(12)
+            for i, t in enumerate(self.CHIPS):
+                b = btn(t, lambda t=t: self.say(t))
+                b.setMinimumWidth(210)
+                g.addWidget(b, i // 3, i % 3 + 1)
+            g.setColumnStretch(0, 1)
+            g.setColumnStretch(4, 1)
+            v.addLayout(g)
+        self._add(self.hello)
+        if getattr(self, "hw", None) and not self.hw.model and self.hw.exe and self.hw.better:
+            self._add(self.install_card(self.hw.better))
+        self.ask.setFocus()
+
+    def _named(self, name):
+        self.db.set("name", name)
+        self.asking = False
+        self.new_chat()
         n = self.db.one("SELECT COUNT(*) n FROM files")["n"]
-        self._add(lab("Archie，你好！" + (f"我這裡有 {n:,} 個檔案的目錄，想找什麼直接問我。" if n else "先到「我的硬碟」加入一個位置，讓我看看有什麼。我只看，不會動任何檔案。"), wrap=True))
+        if not n:
+            self._add(lab("想讓我幫忙找檔案，先到左邊「我的硬碟」加入一個位置。我只看，不會動任何檔案。", "sub", True, Qt.AlignCenter))
+
+    def open_chat(self, conv):
+        if self.busy or not conv:
+            return
+        self.agent.open(conv)
+        self._clear_talk()
+        self.hello = None
+        self._stick = True
+        rows = self.db.q("SELECT * FROM chat WHERE conv=? ORDER BY id DESC LIMIT 100", (conv,))
+        for m in reversed(rows):
+            if m["role"] == "user":
+                self._bubble(m["text"])
+            else:
+                self._reply(m["text"])
+                for c in json.loads(m["cards"] or "[]"):
+                    self._add(self.card(c))
+        self.chat_title.setText(self.db.one("SELECT title FROM convs WHERE id=?", (conv,))["title"])
+        self.b_drop.show()
+        self.go(0)
+
+    def drop_chat(self):
+        if self.busy or not self.agent.conv:
+            return
+        if QMessageBox.question(self, "刪除對話", "要刪除這個對話嗎？刪掉就找不回來了。", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            self.agent.drop(self.agent.conv)
+            self.new_chat()
+
+    def _bubble(self, shown):
+        me = QFrame()
+        me.setObjectName("me")
+        mv = QVBoxLayout(me)
+        mv.setContentsMargins(18, 12, 18, 12)
+        long = len(shown) > 24 or "\n" in shown
+        l = lab(shown, wrap=long)
+        l.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        if long:
+            l.setMinimumWidth(min(560, 24 * max(8, max(map(len, shown.split("\n"))))))
+        l.setMaximumWidth(600)
+        mv.addWidget(l)
+        self._add(me, True)
+
+    def _reply(self, text):
+        out = lab(text, wrap=True)
+        out.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self._add(out)
+        return out
+
+    def _copy(self, text):
+        QApplication.clipboard().setText(text)
 
     def _send_or_stop(self):
         if self.busy:
@@ -496,34 +688,42 @@ class Main(QMainWindow):
             return
         if text is None:
             self.ask.clear()
+        if self.asking:
+            name = parse_name(t)
+            if name:
+                return self._named(name)
+        if getattr(self, "hello", None):
+            self.hello.hide()
+            self.hello = None
         self._stick = True
-        me = QFrame()
-        me.setObjectName("me")
-        mv = QVBoxLayout(me)
-        mv.setContentsMargins(18, 12, 18, 12)
-        shown = scrub(t)[0]
-        l = lab(shown, wrap=len(shown) > 24)
-        if len(shown) > 24:
-            l.setMinimumWidth(460)
-        l.setMaximumWidth(620)
-        mv.addWidget(l)
-        self._add(me, True)
+        self._bubble(scrub(t)[0])
         wait = lab("想一想…", "sub")
+        out = self._reply("")
+        out.hide()
         self._add(wait)
-        out = lab("", wrap=True)
-        out.setTextInteractionFlags(Qt.TextSelectableByMouse)
         br = Bridge()
         cards = []
+        def live(x):
+            if x:
+                out.setText(x)
+                out.show()
         br.step.connect(lambda s: wait.setText(s + "…"))
-        br.text.connect(out.setText)
+        br.text.connect(live)
         br.card.connect(cards.append)
         def done(text):
             wait.hide()
             out.setText(text)
-            self._add(out)
-            # 同一種卡片只留最後一張，畫面才不會亂
+            out.show()
+            if len(text) > 80:
+                b = btn("複製", lambda: self._copy(text))
+                b.setObjectName("quiet")
+                h = QHBoxLayout()
+                h.addWidget(b)
+                h.addStretch(1)
+                self.talk.insertLayout(self.talk.count() - 1, h)
+            # 同一種卡片只留最後一張，畫面才不會亂；要不要記下來放最後
             last = {c["type"]: c for c in cards}
-            for c in last.values():
+            for c in sorted(last.values(), key=lambda c: c["type"] == "learn"):
                 self._add(self.card(c))
             self._idle()
         self.busy = self.job(lambda j: self.agent.ask(t, br.text.emit, br.card.emit, br.step.emit, lambda: j.halt), done,
@@ -535,10 +735,24 @@ class Main(QMainWindow):
         self.busy = None
         self.send.setText("送出")
         self.send.setEnabled(True)
-        self.ask.setFocus()
+        if self.agent.conv:
+            self.chat_title.setText(self.db.one("SELECT title FROM convs WHERE id=?", (self.agent.conv,))["title"])
+            self.b_drop.show()
+        if self.stack.currentIndex() == 0:
+            self.load_convs()
+            self.ask.setFocus()
 
     def card(self, c):
         k = c["type"]
+        if k == "learn":
+            w = Card("要我記下來嗎？")
+            w.v.addWidget(lab(f"「{c['text']}」", wrap=True))
+            def pick(yes):
+                learn.answer(self.db, c["key"], c["text"], yes)
+                empty(w.v)
+                w.v.addWidget(lab("好，記住了。到「記憶與安全」隨時可以改或刪。" if yes else "好，不記。", "sub", True))
+            w.buttons(btn("好，記下來", lambda: pick(True), True), btn("不用", lambda: pick(False)))
+            return w
         if k == "overview":
             w = Card(f"{c['count']:,} 個檔案，共 {human(c['bytes'])}")
             for kind, n, b in c["kinds"][:7]:
@@ -613,12 +827,61 @@ class Main(QMainWindow):
             c.v.addWidget(lab(f"{t['n']:,} 個檔案，{human(t['b'])}" + (f"　上次掃描 {s['finished'][:16]}　跳過系統資料夾 {s['locked_dirs']:,} 個" if s else "　還沒掃描完") +
                               (f"　讀不到 {s['errors']:,} 個" if s and s["errors"] else ""), "sub", True))
             c.v.addWidget(lab("可以搬移（仍要你每次同意）" if r["can_move"] else "只看不動", "ok" if not r["can_move"] else "bad"))
-            c.buttons(btn("重新掃描", lambda p=r["path"]: self.do_scan(p)),
+            others = [x["path"] for x in rows if x["path"] != r["path"]]
+            more = [btn("核對備份", lambda p=r["path"], c=c, o=others: self.ask_compare(c, p, o))] if others else []
+            c.buttons(btn("重新掃描", lambda p=r["path"]: self.do_scan(p)), *more,
                       btn("改成只看不動" if r["can_move"] else "開放搬移", lambda p=r["path"], m=r["can_move"]: self.toggle_move(p, m)))
             self.roots_v.addWidget(c)
         if not rows:
             self.roots_v.addWidget(lab("還沒有加入任何位置。按「加入位置」，選一顆硬碟或一個資料夾。\n第一次可以先選一個小資料夾試試看。", "sub", True))
         self.roots_v.addStretch(1)
+
+    def ask_compare(self, card, src, others):
+        """選要跟哪一邊比。直接在卡片上選，不跳視窗。"""
+        if self.scanning:
+            return
+        card.v.addWidget(lab("要核對哪一份備份？我會看這裡的每個檔案，備份裡是不是都有、內容一不一樣。只看不動。", "sub", True))
+        card.buttons(*[btn(o, lambda o=o: self.do_compare(src, o)) for o in others[:4]])
+
+    def do_compare(self, src, dst):
+        if self.scanning:
+            return
+        self.b_stop.show()
+        self.bar.show()
+        self.bar.setRange(0, 0)
+        self.b_add.setEnabled(False)
+        def work(j):
+            for p in (src, dst):             # 先重新看過兩邊，才不會拿舊資料比
+                scan.scan(self.db, p, lambda n, b, f: j.progress.emit((0, n)), lambda: j.halt)
+            return scan.compare(self.db, src, dst, lambda i, n: j.progress.emit((n, i)), lambda: j.halt)
+        def prog(x):
+            if x[0]:
+                self.bar.setRange(0, x[0])
+                self.bar.setValue(x[1])
+                self.scan_msg.setText(f"核對內容：{x[1]:,} / {x[0]:,}（要把兩邊都讀一遍，大硬碟會很久）")
+            else:
+                self.scan_msg.setText(f"先看過兩邊：{x[1]:,} 個檔案")
+        def ok(r):
+            bad = len(r["missing"]) + len(r["different"]) + len(r["unread"])
+            end("備份完整：" + f"{r['same']:,} 個檔案全部都在，內容一模一樣。" if not bad else
+                f"備份還不完整：少了 {len(r['missing']):,} 個，內容不同 {len(r['different']):,} 個，讀不到 {len(r['unread']):,} 個；一樣的有 {r['same']:,} 個。")
+            if bad:
+                w = Card("需要注意的檔案")
+                for why, k in (("備份裡沒有", "missing"), ("內容不同", "different"), ("讀不到", "unread")):
+                    for f in r[k][:8]:
+                        w.row(os.path.relpath(f, src), why)
+                w.v.addWidget(lab("只列出每種的前 8 個。", "sub"))
+                self.roots_v.insertWidget(0, w)
+        end = lambda m: self._scan_end(m)
+        self.scanning = self.job(work, ok, prog, end)
+
+    def _scan_end(self, msg):
+        self.scanning = None
+        self.b_stop.hide()
+        self.bar.hide()
+        self.b_add.setEnabled(True)
+        self.scan_msg.setText(msg)
+        self.load_disks()
 
     def add_root(self):
         p = QFileDialog.getExistingDirectory(self, "選一顆硬碟或資料夾")
@@ -654,14 +917,8 @@ class Main(QMainWindow):
                 self.bar.setRange(0, max(1, x[2]))
                 self.bar.setValue(x[1])
                 self.scan_msg.setText(f"比對重複：{x[1]:,} / {x[2]:,}")
-        def end(msg):
-            self.scanning = None
-            self.b_stop.hide()
-            self.bar.hide()
-            self.b_add.setEnabled(True)
-            self.scan_msg.setText(msg)
-            self.load_disks()
-        self.scanning = self.job(work, lambda r: end(f"掃描完成：{r['files']:,} 個檔案，{human(r['bytes'])}。回到「聊天」就可以問我了。"), prog, end)
+        end = self._scan_end
+        self.scanning = self.job(work, lambda r: end(f"掃描完成：{r['files']:,} 個檔案，{human(r['bytes'])}。按「新對話」就可以問我了。"), prog, end)
 
     # ---------- 整理計畫
     def _plans(self):
@@ -739,6 +996,11 @@ class Main(QMainWindow):
         if QMessageBox.question(self, "開始搬", f"要搬 {n:,} 個檔案。搬完可以整批復原。\n\n確定嗎？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         ok = plans.approve(self.db, pid)
+        hint = learn.from_plan(self.db, pid)
+        if hint and QMessageBox.question(self, "要我記下來嗎？", f"我發現你留著一個資料夾沒有搬。\n\n以後{hint['text']}，要記下來嗎？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            learn.answer(self.db, hint["key"], hint["text"], True)
+        elif hint:
+            learn.answer(self.db, hint["key"], hint["text"], False)
         self._moving(lambda j: plans.execute(self.db, pid, ok, lambda i, n: j.progress.emit((i, n)), lambda: j.halt),
                      lambda r: f"搬好 {r['done']:,} 個" + (f"，跳過 {r['skipped']:,} 個（原因寫在表格裡）" if r["skipped"] else "") + "。")
 
@@ -818,19 +1080,19 @@ class Main(QMainWindow):
         else:
             c.v.addWidget(lab("還沒裝 AI 模型，目前用基本功能。", "sub", True))
         self.safe_v.addWidget(c)
-        c = Card("你請我記住的事")
-        rows = self.db.q("SELECT * FROM memory ORDER BY id DESC")
-        for r in rows:
-            h = QHBoxLayout()
-            h.addWidget(lab(r["text"], wrap=True), 1)
-            h.addWidget(btn("忘掉", lambda i=r["id"]: self.forget(i)))
-            c.v.addLayout(h)
-        if not rows:
-            c.v.addWidget(lab("目前沒有。在聊天說「記住……」我就會記在這裡。", "sub", True))
+        c = Card("我記得的事")
+        c.v.addWidget(lab("直接在格子裡改，最下面可以自己加。學到的習慣，都是問過你才記的。", "sub", True))
+        self.mem = MemoryTable(self.db)
+        c.v.addWidget(self.mem)
+        learning = learn.on(self.db)
+        c.buttons(btn("刪除打勾的", self.forget), btn("暫停學習我的習慣" if learning else "繼續學習我的習慣", self.toggle_learn), btn("全部忘掉", self.forget_all))
+        self.safe_v.addWidget(c)
+        c = Card("怎麼稱呼你")
+        c.row(self.db.get("name") or "還沒告訴我", "想改的話，在聊天說「以後叫我○○」")
         self.safe_v.addWidget(c)
         c = Card("聊天紀錄")
         n = self.db.one("SELECT COUNT(*) n FROM chat")["n"]
-        c.v.addWidget(lab(f"這台電腦裡存了 {n:,} 句。卡號、身分證號、護照號碼、帳號、密碼會先遮住才存。", "sub", True))
+        c.v.addWidget(lab(f"這台電腦裡存了 {n:,} 句。整個資料庫都加密，只有你的 Windows 帳號打得開。卡號、身分證號、護照號碼、帳號、密碼會先遮住才存。", "sub", True))
         c.buttons(btn("清除聊天紀錄", self.clear_chat))
         self.safe_v.addWidget(c)
         self.safe_v.addStretch(1)
@@ -842,14 +1104,29 @@ class Main(QMainWindow):
         if firewall.install(self.exes(), self.data_dir):
             QTimer.singleShot(2500, self.load_safety)
 
-    def forget(self, i):
-        self.db.run("DELETE FROM memory WHERE id=?", (i,))
+    def forget(self):
+        ids = list(self.mem.picked)
+        if ids and QMessageBox.question(self, "忘掉", f"要忘掉打勾的 {len(ids)} 件事嗎？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            for i in ids:
+                learn.forget(self.db, i)
+            self.load_safety()
+
+    def toggle_learn(self):
+        self.db.set("learning", "0" if learn.on(self.db) else "1")
         self.load_safety()
+
+    def forget_all(self):
+        if QMessageBox.question(self, "全部忘掉", "要把記得的事和學到的習慣全部忘掉嗎？忘掉就找不回來了。\n（檔案目錄、行事曆、聊天紀錄不受影響）",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            learn.forget_all(self.db)
+            self.load_safety()
 
     def clear_chat(self):
         if QMessageBox.question(self, "清除聊天紀錄", "要清除全部聊天紀錄嗎？清掉就找不回來了。", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
             self.db.run("DELETE FROM chat")
-            self.agent.history.clear()
+            self.db.run("DELETE FROM convs")
+            self.new_chat()
+            self.go(4)
             self.load_safety()
 
     def closeEvent(self, e):
@@ -883,6 +1160,9 @@ def selftest(app, w, out):
             time.sleep(0.02)
         return bool(c())
     try:
+        w.db.set("name", "測試員")
+        w.asking = False
+        w.new_chat()
         d = Path(tempfile.mkdtemp())
         (d / "租約 2023.txt").write_text("每月租金兩萬元", encoding="utf-8")
         log.append(f"AI 啟動 {wait(lambda: w.engine, 240)} {w.state.text()} {w.hw and (w.hw.engine, w.hw.gpu, w.hw.mode)}")
@@ -911,7 +1191,16 @@ def main():
     if tr.load("qtbase_zh_TW", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
         app.installTranslator(tr)          # 「是／否」按鈕用中文
     home = data_home()
-    db = DB(home / "butler.db")
+    try:
+        path, key = vault.unlock(home)
+    except vault.CannotOpen as e:
+        # 打不開就講清楚，讓他決定；舊檔案只改名收好，不刪
+        if QMessageBox.question(None, APP_NAME, f"{e}。\n\n要重新開始嗎？舊的資料會改名收好，不會刪掉。\n選「否」就先關閉，什麼都不改。",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return 1
+        vault.set_aside(home)
+        path, key = vault.unlock(home)
+    db = DB(path, key)
     plans.recover(db)
     base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parents[2]
     w = Main(db, home, base)

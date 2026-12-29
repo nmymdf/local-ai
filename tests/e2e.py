@@ -15,7 +15,7 @@ def pump(c, sec=300):
     assert c(), "等太久"
     for _ in range(30): app.processEvents(); time.sleep(.01)
 d = Path(tempfile.mkdtemp()); root = build(d / "備用硬碟"); out = Path(sys.argv[2])
-w = Main(DB(d / "x.db"), d, Path(sys.argv[1])); w.apply_theme(True); w.resize(1360, 860); w.show(); t = time.time()
+db = DB(d / "x.db"); db.set("name", "Archie"); w = Main(db, d, Path(sys.argv[1])); w.apply_theme(True); w.resize(1360, 860); w.show(); t = time.time()
 pump(lambda: w.engine or w.engine_error); assert w.engine, (w.engine_error, w.hw)
 print("開機到 AI 準備好", round(time.time() - t), "秒", w.state.text(), w.hw.mode)
 w.do_scan(str(root)); pump(lambda: not w.scanning); w.toggle_move(str(root), 0)

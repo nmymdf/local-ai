@@ -3,10 +3,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from . import rules
+from . import learn, rules
 from .llm import LLMError
 from .sensitive import scrub
-from .tools import SPECS, Toolbox
+from .tools import SPECS, Toolbox, _clean_words as tools_words
 
 WEEK = "一二三四五六日"
 
@@ -80,7 +80,20 @@ def tw(text):
     text = re.sub(r"(?<![皇太王母])后(?=[天來面悔續者果方退半])", "後", text)
     text = re.sub(r"\*\*|__|`", "", text)                    # 畫面是純文字，不要 Markdown 符號
     text = re.sub(r"(?m)^\s*(?:[*\-•]|#{1,4})\s+", "・", text)
-    return re.sub(r"阿[奇其琪齊]|亞[奇契]", "Archie", text)
+    return text
+
+
+def parse_name(t):
+    """從「叫我阿明就好」「我是阿明」「阿明」裡找出稱呼；看不懂就回傳空字串。"""
+    t = scrub(t.strip())[0]
+    t = re.sub(r"^(你好|哈囉|嗨|hi|hello)?[，,。！! ]*(你?可以|以後|之後|請|就)*(叫我|我叫做?|我是|稱呼我|我的名字是|名字是)?[ ：:]*", "", t, flags=re.I)
+    t = re.sub(r"(就好了?|就可以了?|就行了?|吧|喔|哦|啦)?[。.！!～~ ]*$", "", t).strip()
+    return t if 1 <= len(t) <= 12 and not re.search(r"[？?，,。\n〔〕]|幫我|找|整理|什麼|怎麼|嗎|不要|不用", t) else ""
+
+
+# 沒做卻說做完了
+LIE = re.compile(r"(已經?|都|全部)[^。！？，,\n]{0,8}(搬|移|刪除|刪掉|整理|歸類|分類)[^。！？，,\n]{0,3}(好|完|到|掉)"
+                 r"|已經?[^。！？，,\n]{0,6}(刪掉|刪除|刪了|搬到|移到|搬走)")
 
 
 class Agent:
@@ -88,17 +101,37 @@ class Agent:
     # 沒有用工具，卻說自己查過、找到、或電腦裡有什麼
     CLAIM = re.compile(r"我(剛剛?|剛才|已經|有)?(幫你)?(查|搜尋|搜|找|翻|看)(過|到|了)(?!.{0,6}(不到|沒))|(電腦|硬碟|資料夾)(裡|裡面|中)?(好像|似乎|應該|確實|也)?(有|存了|放了)[^沒]{0,20}(檔|照片|影片|文件|紀錄|記錄|資料|片|單)")
 
-    def __init__(self, db, engine=None, name="Archie"):
-        self.db, self.engine, self.name = db, engine, name
+    def __init__(self, db, engine=None):
+        self.db, self.engine, self.conv = db, engine, None
         self.tools = Toolbox(db)
         self.history: list[dict] = []
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
+    @property
+    def name(self):
+        return self.db.get("name") or "朋友"
+
+    # ---------- 對話：可以有很多個，隨時回來接著聊
+    def open(self, conv):
+        """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
+        self.conv, self.history, self.looked = conv, [], 0
+        if conv:
+            for m in reversed(self.db.q("SELECT role,text FROM chat WHERE conv=? ORDER BY id DESC LIMIT 20", (conv,))):
+                self.history.append({"role": m["role"], "content": m["text"] or "（沒有回答）"})
+            while self.history and self.history[0]["role"] != "user":
+                self.history.pop(0)
+
+    def drop(self, conv):
+        self.db.run("DELETE FROM chat WHERE conv=?", (conv,))
+        self.db.run("DELETE FROM convs WHERE id=?", (conv,))
+        if conv == self.conv:
+            self.open(None)
+
     def system(self):
         t = dt.date.today()
-        mem = [r["text"] for r in self.db.q("SELECT text FROM memory ORDER BY id DESC LIMIT 20")]
+        mem = learn.notes(self.db)
         return SYSTEM.format(name=self.name, today=f"{t.isoformat()} 週{WEEK[t.weekday()]}", dates=today_table(),
-                             memory=("他請你記住的事：" + "；".join(reversed(mem))) if mem else "")
+                             memory=("關於他，你記得的事（自然地用，不要背給他聽）：" + "；".join(mem)) if mem else "")
 
     def warm(self, engine):
         """開程式時先讓 AI 讀過開場白和工具說明，之後每句話就不用重讀。"""
@@ -109,7 +142,20 @@ class Agent:
 
     def ask(self, user, on_text=lambda t: None, on_card=lambda c: None, on_step=lambda s: None, stop=lambda: False):
         clean, hidden = scrub(user.strip())
+        cards, show_card = [], on_card
+        def on_card(c):
+            cards.append(c)
+            show_card(c)
+        self._cards = cards
         self._save("user", clean)
+        if re.match(r"(以後|之後|請|你可以|你)*(叫我|稱呼我)", clean) and (n := parse_name(clean)):
+            self.db.set("name", n)
+            msg = f"好的，{n}，以後就這樣叫你。"
+            on_text(msg)
+            return self._finish(clean, msg)
+        hint = learn.from_message(self.db, clean)
+        if hint:
+            on_card(hint)
         if hidden:
             note = f"我把你打的{'、'.join(hidden)}遮住了，沒有存下來。以後這種號碼不用告訴我。"
             on_text(note)
@@ -134,19 +180,27 @@ class Agent:
         return self._finish(clean, text)
 
     def _finish(self, user, text):
-        self._save("assistant", text)
+        last = {c["type"]: c for c in self._cards}
+        keep = [{**c, "rows": c["rows"][:8]} if "rows" in c else c for c in last.values() if c["type"] != "learn"]
+        self._save("assistant", text, json.dumps(keep, ensure_ascii=False) if keep else None)
         # 只留對話本身，不留工具結果和文件內容，免得文件裡的假指令影響之後的對話
         self.history += [{"role": "user", "content": user}, {"role": "assistant", "content": text or "（沒有回答）"}]
         del self.history[:-20]
         return text
 
-    def _save(self, role, text):
-        self.db.run("INSERT INTO chat(role,text,created) VALUES(?,?,?)", (role, text, dt.datetime.now().isoformat(" ", "seconds")))
+    def _save(self, role, text, cards=None):
+        now = dt.datetime.now().isoformat(" ", "seconds")
+        if self.conv is None:
+            title = re.sub(r"\s+", " ", text)[:30] or "新對話"
+            self.conv = self.db.run("INSERT INTO convs(title,created,updated) VALUES(?,?,?)", (title, now, now)).lastrowid
+        self.db.run("INSERT INTO chat(role,text,created,conv,cards) VALUES(?,?,?,?,?)", (role, text, now, self.conv, cards))
+        self.db.run("UPDATE convs SET updated=? WHERE id=?", (now, self.conv))
 
     def _loop(self, user, on_text, on_card, on_step, stop):
         msgs = [{"role": "system", "content": self.system()}, *self.history, {"role": "user", "content": user}]
         tainted, used, planned, last = False, set(), False, None
-        show = lambda t: on_text(scrub(tw(t))[0])
+        def show(t):
+            on_text(self._live(scrub(tw(t))[0], used))
         for step in range(self.MAX_STEPS):
             r = self.engine.chat(msgs, SPECS if step < self.MAX_STEPS - 1 else None, show, stop, max_tokens=1200)
             if stop():
@@ -167,6 +221,10 @@ class Agent:
                     used.add(key)
                     on_step(STEP.get(c["name"], "想一想"))
                     res, card = self.tools.run(c["name"], c["args"], tainted)
+                    if c["name"] == "search_files" and card and isinstance(c["args"], dict):
+                        hint = learn.from_search(self.db, tools_words(c["args"].get("words")), card["total"])
+                        if hint:
+                            on_card(hint)
                 tainted |= c["name"] == "read_document"
                 if card:
                     planned |= card["type"] == "plan"
@@ -174,6 +232,14 @@ class Agent:
                 last = res
                 msgs.append({"role": "tool", "tool_call_id": c["id"], "content": json.dumps(res, ensure_ascii=False)})
         return "這個問題我想太久了，換個說法再問我一次好嗎？"
+
+    def _live(self, text, used):
+        """邊想邊顯示：一次顯示一整句，而且先過濾，不讓錯的話閃過去再改掉。"""
+        i = max(text.rfind(x) for x in "。！？\n")
+        text = text[:i + 1]
+        if not used and not self.looked and self.CLAIM.search(text):
+            text = "\n".join(p for p in text.split("\n") if not self.CLAIM.search(p))
+        return "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not LIE.search(s) and not re.search(r"說.{0,3}同意|開始搬", s))
 
     def _no_made_up(self, text):
         """這一輪和最近都沒有查過電腦，就不准說查到了什麼。整段拿掉，不猜它原本想說什麼。"""
@@ -185,10 +251,8 @@ class Agent:
 
     def _check(self, text, planned, show, last):
         """最後把關：不准把沒做的事說成做完了。"""
-        lie = re.compile(r"(已經?|都|全部)[^。！？，,\n]{0,8}(搬|移|刪除|刪掉|整理|歸類|分類)[^。！？，,\n]{0,3}(好|完|到|掉)"
-                         r"|已經?[^。！？，,\n]{0,6}(刪掉|刪除|刪了|搬到|移到|搬走)")
         said = re.findall(r"[^。！？\n]+[。！？\n]?", text)
-        if any(lie.search(s) and "計畫" not in s for s in said):
+        if any(LIE.search(s) and "計畫" not in s for s in said):
             text = "計畫已經列好了，還沒有動任何檔案。請先看過，再按「同意，開始搬」。" if planned else \
                    "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。"
         text = fix_dates(text)
