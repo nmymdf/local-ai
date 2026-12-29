@@ -244,7 +244,7 @@ def test_ai_side_has_no_way_to_move():
 class FakeEngine:
     """照劇本回答的假 AI，用來測試它亂來的時候擋不擋得住。"""
     def __init__(self, *steps): self.steps, self.seen = list(steps), []
-    def chat(self, msgs, tools, on_text, stop):
+    def chat(self, msgs, tools, on_text, stop, max_tokens=0):
         self.seen.append([dict(m) for m in msgs])
         s = self.steps.pop(0)
         return {"text": s, "calls": []} if isinstance(s, str) else {"text": "", "calls": [{"id": "1", "name": s[0], "args": s[1], "raw": "{}"}]}

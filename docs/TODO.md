@@ -4,6 +4,14 @@
 - [x] 自動偵測顯示卡與記憶體、挑引擎和模型（hardware.py；只有模擬測試，還沒在真的顯示卡上驗證）
 - [x] 真畫面＋真 AI 完整測試（tests/e2e.py，基底資料夾 /home/claude/base）
 
+## 分享給別人之前一定要有
+- [ ] 第一次開啟問稱呼（在聊天裡問，不跳視窗），AI 和畫面都用那個名字；D:\\claude 鎖定改成可設定
+- [ ] 太舊的電腦（記憶體 8GB 以下、沒有 AVX2）老實說明，不當掉
+- [ ] 授權清單（Qwen Apache-2.0、llama.cpp MIT、PySide6 LGPL、libheif LGPL…）放進程式
+- [ ] 未簽章的 exe 會被 SmartScreen 擋：說明與數位簽章的做法
+- [ ] 解除安裝、匯出、清除全部資料
+- [ ] 聊天當主角的新版面：先給 Archie 看示意圖
+
 ## 接下來
 - [ ] 等 Archie 看過截圖對畫面的意見（還沒回覆前不要大改版面）
 - [ ] 在畫面上下載更聰明模型的按鈕（開瀏覽器）、自己選要用哪個模型、夜間大模型模式
@@ -28,4 +36,3 @@
 
 ## 備忘
 - 測試引擎：/home/claude/engine/llama_cpp_python-0.3.38/vendor/llama.cpp/build/bin/llama-server（自己編譯，比 conda 版快很多）；模型在 /home/claude/models；Python 在 /home/claude/venv。
-- Archie 12/29 決定先不買新電源和顯示卡；電源 290W、型號 Inspiron 3670。

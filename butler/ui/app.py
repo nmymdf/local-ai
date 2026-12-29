@@ -828,6 +828,37 @@ def data_home():
     return Path(os.environ.get("BUTLER_HOME") or Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local/share")) / "LocalButler")
 
 
+def selftest(app, w, out):
+    """打包後自動測試用：真的開啟、掃描、問一句、關閉。只用暫存資料夾。"""
+    import tempfile
+    import time
+    out.mkdir(parents=True, exist_ok=True)
+    log = []
+    def wait(c, sec):
+        t = time.time()
+        while time.time() - t < sec and not c():
+            app.processEvents()
+            time.sleep(0.02)
+        return bool(c())
+    try:
+        d = Path(tempfile.mkdtemp())
+        (d / "租約 2023.txt").write_text("每月租金兩萬元", encoding="utf-8")
+        log.append(f"AI 啟動 {wait(lambda: w.engine, 240)} {w.state.text()} {w.hw and (w.hw.engine, w.hw.gpu, w.hw.mode)}")
+        w.do_scan(str(d))
+        log.append(f"掃描 {wait(lambda: not w.scanning, 30)}")
+        w.say("幫我找租約")
+        log.append(f"回答 {wait(lambda: not w.busy, 120)}")
+        w.grab().save(str(out / "exe.png"))
+        good = bool(w.engine) and w.db.one("SELECT COUNT(*) n FROM files")["n"] == 1 and all(x[1] for x in netguard.self_test())
+        log.append("最後一句：" + w.db.one("SELECT text FROM chat ORDER BY id DESC")["text"])
+    except Exception as e:
+        good = False
+        log.append(repr(e))
+    w.close()
+    (out / "report.txt").write_text("\n".join([*log, "通過" if good else "失敗"]), encoding="utf-8")
+    return 0 if good else 1
+
+
 def main():
     netguard.install()
     from ..db import DB
@@ -843,4 +874,6 @@ def main():
     w = Main(db, home, base)
     w.resize(1360, 860)
     w.show()
+    if os.environ.get("BUTLER_SELFTEST"):
+        return selftest(app, w, Path(os.environ["BUTLER_SELFTEST"]))
     return app.exec()

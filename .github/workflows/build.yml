@@ -1,0 +1,68 @@
+name: windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pyside6 pillow pillow-heif pypdf python-docx openpyxl opencc-python-reimplemented pytest pyinstaller
+      - name: Unit tests
+        run: python -m pytest -q tests
+      - name: Firewall really blocks
+        run: python tests/win_firewall.py
+      - name: UI test
+        run: |
+          python tests/shots.py shots dark 1360x860
+          python tests/shots.py shots light 1180x760
+      - name: Engine
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python tools/get_engine.py base/engine
+      - uses: actions/cache@v4
+        id: m
+        with: { path: base/models, key: qwen35-2b-q4km }
+      - if: steps.m.outputs.cache-hit != 'true'
+        shell: bash
+        run: mkdir -p base/models && curl -sSfL -o base/models/Qwen3.5-2B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+      - name: Real AI on Windows (small model)
+        run: python tests/e2e.py base shots
+      - name: Package
+        shell: bash
+        run: |
+          VER=$(grep -oP '^VERSION = "\K[^"]+' butler/__init__.py); echo "VER=$VER" >> $GITHUB_ENV
+          pyinstaller --noconfirm --windowed --name LocalButler --add-data "butler/ui/assets;butler/ui/assets" --collect-data opencc --collect-all pillow_heif main.py
+          mkdir -p dist/LocalButler/models && cp -r base/engine dist/LocalButler/engine
+          I=dist/LocalButler/_internal/PySide6; rm -rf $I/Qt6Quick*.dll $I/Qt6Qml*.dll $I/Qt6Pdf*.dll $I/Qt6VirtualKeyboard*.dll $I/opengl32sw.dll $I/qml
+          du -sh dist/LocalButler
+      - name: Packaged exe opens, answers and closes
+        shell: pwsh
+        run: |
+          Copy-Item base/models/*.gguf dist/LocalButler/models/
+          $env:BUTLER_SELFTEST = "$pwd\shots\exe"
+          $p = Start-Process dist/LocalButler/LocalButler.exe -PassThru
+          if (-not $p.WaitForExit(400000)) { $p.Kill(); Get-Content shots\exe\report.txt; throw "exe 沒有自己結束" }
+          Get-Content shots\exe\report.txt -Encoding utf8
+          if ($p.ExitCode -ne 0) { throw "exe 自我測試失敗" }
+          if (Get-Process llama-server -ErrorAction SilentlyContinue) { throw "AI 引擎沒有關掉" }
+          Remove-Item dist/LocalButler/models/*.gguf
+      - name: Publish
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p out && cp -r shots out/ 2>/dev/null || true
+          if [ -n "$VER" ] && [ "${{ job.status }}" = "success" ]; then
+            powershell -c "Compress-Archive -Path dist/LocalButler -DestinationPath LocalButler_v$VER.zip"
+            sha256sum LocalButler_v$VER.zip > out/SHA256.txt; split -b 90m -d LocalButler_v$VER.zip out/LocalButler_v$VER.zip.part
+          fi
+          cd out && git init -q && git checkout -q -b exe && git config user.name github-actions && git config user.email actions@github.com
+          git add -A && git commit -qm "build ${GITHUB_SHA}" && git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" exe
