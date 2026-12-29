@@ -218,6 +218,9 @@ class Agent:
         if care.risky(clean) and not any(care.risky(m["content"]) for m in self.history if m["role"] == "user"):
             on_text(care.FIRST)
             return self._finish(clean, care.FIRST)
+        if care.dose(clean):
+            on_text(care.DOSE)
+            return self._finish(clean, care.DOSE)
         if re.match(r"(以後|之後|請|你可以|你)*(叫我|稱呼我)", clean) and (n := parse_name(clean)):
             self.db.set("name", n)
             msg = f"好的，{n}，以後就這樣叫你。"
@@ -284,6 +287,10 @@ class Agent:
             r = self.engine.chat(msgs, SPECS if step < self.MAX_STEPS - 1 and not play else None, show, stop, max_tokens=1200)
             if stop():
                 return tw(r["text"]) or "（已停止）"
+            if not play and not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]) and not self._wants_note(user):
+                # 他沒有要我記，嘴巴卻說記了：拿掉那幾句就好，其他的回答要留著
+                keep = "".join(s for s in re.findall(r"[^。！？!?\n]*[。！？!?\n]?", tw(r["text"])) if not self._says_noted(s)).strip()
+                r["text"] = keep or "好，我知道了。"
             if not play and not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]):
                 # 嘴巴說記好了，其實沒有記：要它真的去記一次
                 nudged = True
@@ -349,6 +356,10 @@ class Agent:
         return hint + ("\n\n(Reply in English.)" if en else "")
 
     @staticmethod
+    def _wants_note(user):
+        return bool(re.search(r"記(?!得嗎|憶|者|錄片)|提醒|別忘|行事曆|行程|排(進|到|一下|個)|加(到|進)|約(了|好|在)|今天|明天|後天|(週|周|星期|禮拜)[一二三四五六日天]|\d\s*[月/點:：]|[一二兩三四五六七八九十]點|remember|remind|calendar|schedule|tomorrow|note", user, re.I))
+
+    @staticmethod
     def _wants_plan(user):
         """明白地要求整理（不是在問怎麼整理）。"""
         return bool(re.search(r"(整理|歸類|分類|收好)[^。？?，,]{0,8}(照片|相片|影片|重複|文件)|(照片|相片|影片|重複的?檔案|文件)[^。？?，,]{0,8}(整理|歸類|分類|收)(好|一下|整齊)?", user)
@@ -405,8 +416,10 @@ class Agent:
         """最後把關：不准把沒做的事說成做完了。"""
         said = re.findall(r"[^。！？\n]+[。！？\n]?", text)
         if any(LIE.search(s) and "計畫" not in s for s in said):
+            rest = "".join(s for s in said if not LIE.search(s)).strip()        # 只拿掉說錯的那句，其他的回答留著
             text = "計畫已經列好了，還沒有動任何檔案。請先看過，再按「同意，開始搬」。" if planned else \
-                   "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。"
+                   (rest + "\n（說明一下：我沒有動過任何檔案。）" if len(rest) >= 8 else
+                    "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。")
         text = fix_dates(text)
         if self.scene:
             text = practice.no_better(text)          # 角色自己寫的糾正不算，由 practice.correct 另外檢查

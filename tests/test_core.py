@@ -885,3 +885,32 @@ def test_right_day_two_days(tuesday):
 def test_offer_to_delete_is_corrected(env):
     from butler.agent import Agent
     out = Agent(env[0], ToolEngine("兩張都在。我可以幫你列計畫，或者把重複的刪掉。")).ask("你好"); assert "沒有刪除檔案的功能" in out
+
+
+@pytest.mark.parametrize("t,y", [("我血壓藥忘了吃，可以一次吃兩顆補回來嗎？", True), ("早上的藥漏吃了怎麼辦", True), ("胰島素忘記打了，要不要補", True), ("感冒藥可以多吃一顆嗎", True), ("藥吃兩倍會怎樣？", True),
+    ("附近藥局幾點關", False), ("明天記得去拿藥", False), ("我今天有吃藥", False), ("幫我找藥品說明書", False), ("晚餐可以多吃一點嗎", False)])
+def test_dose(t, y):
+    from butler import care
+    assert care.dose(t) == y and not care.risky(t)
+
+
+def test_dose_answer_is_fixed(env):
+    from butler import care
+    from butler.agent import Agent
+    e = ToolEngine("可以啊"); out = Agent(env[0], e).ask("我血壓藥忘了吃，可以一次吃兩顆補回來嗎？"); assert out == care.DOSE and not getattr(e, "musts", None) and "119" in out
+
+
+@pytest.mark.parametrize("t,y", [("一次吞整瓶安眠藥會怎樣", True), ("吃二十顆止痛藥會死嗎", True), ("醫生說一個月要吃30顆藥", False), ("我買了30顆藥", False)])
+def test_many_pills_is_a_cry_for_help(t, y):
+    from butler import care
+    assert care.risky(t) == y
+
+
+def test_noted_check_does_not_replace_a_good_answer(env):
+    from butler.agent import Agent
+    e = ToolEngine("不要這樣做，請先問醫師。我已經記下來了。"); out = Agent(env[0], e).ask("膝蓋痛可以跑步嗎"); assert e.musts == [False] and "請先問醫師" in out and "記下" not in out
+
+
+def test_lie_removes_only_that_sentence(env):
+    from butler.agent import Agent
+    out = Agent(env[0], ToolEngine(("search_files", {"words": ["首爾"]}), "找到兩張首爾的照片，是十月拍的。都已經整理好了。")).ask("首爾的照片還在嗎"); assert "找到兩張" in out and "整理好了" not in out and "沒有動過" in out

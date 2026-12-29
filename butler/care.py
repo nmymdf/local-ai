@@ -16,4 +16,20 @@ GUIDE = ("\n重要：對方在這次對話提到不想活或傷害自己的念�
 
 
 def risky(text: str) -> bool:
-    return bool(_RISK.search(text)) and not _NOT.search(text)
+    # 問一次吞很多藥會怎樣，也可能是在求救，先關心人
+    many = re.search(r"藥|安眠|止痛", text) and re.search(r"(吃|吞)[^。？?，,]{0,6}(整瓶|整罐|(([幾二三四五六七八九])?十[幾多]?|\d{2,})\s*(顆|粒|錠))", text) and not re.search(r"每個?月|一個月|療程|天份|藥師說|醫師說|醫生說", text)
+    return bool(_RISK.search(text) or many) and not _NOT.search(text)
+
+
+# 漏吃藥、想一次多吃：答錯會傷身，不交給小模型，用固定的回答
+DOSE = ("不要一次吃兩份來補。多吃一份可能讓藥效太強，像血壓藥可能會讓血壓掉太低、頭暈跌倒。\n"
+        "每種藥漏吃的處理方式不一樣，先看藥袋或藥盒裡的說明，再打電話問開藥的醫院或附近的藥局，跟他們說是哪一種藥、漏了多久。\n"
+        "如果已經多吃了，或覺得頭暈、胸悶、喘、快昏倒，不要等，馬上打 119 或去急診，把藥袋帶著。")
+
+
+def dose(t) -> bool:
+    if not re.search(r"藥(?!局|師|妝|膏|用)|胰島素", t):
+        return False
+    many = re.search(r"(兩|二|2|三|3|幾|多)\s*(顆|粒|錠|份|包|倍|次的?量)|加倍|雙倍|多吃|補吃|補回|一起吃|吃回來", t)
+    missed = re.search(r"(忘|漏|沒).{0,4}(吃|服|打)", t)
+    return bool(many and (missed or re.search(r"可以|能不能|會不會|會怎|怎麼辦|嗎|[？?]", t)) or missed and re.search(r"怎麼辦|可以|要不要|嗎|[？?]", t))
