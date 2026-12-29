@@ -880,3 +880,8 @@ def test_right_day_two_days(tuesday):
     from butler.agent import fix_dates, right_day
     assert right_day("明天看牙醫，下週三回診", "2027-01-06") == ("2027-01-06", "") and "下週三是 2027-01-06" in right_day("明天看牙醫，下週三回診", "2027-01-07")[1]
     assert fix_dates("下週三（2027-01-07）") == "下週三（2027-01-06）" and fix_dates("2027-01-06（週四）看牙醫") == "2027-01-06（週三）看牙醫" and fix_dates("2027-13-40（週四）") == "2027-13-40（週四）"
+
+
+def test_offer_to_delete_is_corrected(env):
+    from butler.agent import Agent
+    out = Agent(env[0], ToolEngine("兩張都在。我可以幫你列計畫，或者把重複的刪掉。")).ask("你好"); assert "沒有刪除檔案的功能" in out

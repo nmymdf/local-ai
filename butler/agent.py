@@ -410,7 +410,7 @@ class Agent:
         text = fix_dates(text)
         if self.scene:
             text = practice.no_better(text)          # 角色自己寫的糾正不算，由 practice.correct 另外檢查
-        if re.search(r"(我(可以|能|就|會|才能|來)?(幫你|直接)?(刪|執行刪|清除|移除)|刪(哪些|掉哪)|要刪除的話)", text) and not re.search(r"(沒有|不能|無法|不會)[^。]{0,6}刪", text):
+        if re.search(r"(我(可以|能|就|會|才能|來)?(幫你|直接)?(刪|執行刪|清除|移除)|刪(哪些|掉哪)|要刪除的話|幫你[^。！？\n]{0,30}刪(掉|除))", text) and not re.search(r"(沒有|不能|無法|不會)[^。]{0,6}刪", text):
             text += "\n（說明一下：我沒有刪除檔案的功能，只能把多出來的集中到「待確認」，要不要刪由你自己決定。）"
         if planned:
             # 光說「同意」不會搬，一定要按按鈕。把說錯的句子拿掉，換成正確的
