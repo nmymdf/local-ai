@@ -55,8 +55,8 @@ def test_what_to_open(db):
 
 def test_last_gate(tmp_path):
     for n in ("a.txt", "b.exe", "c.docm", "d.lnk", "e.js", "f"): (tmp_path / n).write_text("x")
-    assert [n for n in ("a.txt", "b.exe", "c.docm", "d.lnk", "e.js", "f", "沒有.txt") if H.can_open(str(tmp_path / n))] == ["a.txt"]
-    os.symlink(tmp_path / "a.txt", tmp_path / "g.txt"); assert not H.can_open(str(tmp_path / "g.txt"))
+    assert [n for n in ("a.txt", "b.exe", "c.docm", "d.lnk", "e.js", "f", "沒有.txt") if H.can_open(str(tmp_path / n), str(tmp_path))] == ["a.txt"]
+    os.symlink(tmp_path / "a.txt", tmp_path / "g.txt"); assert not H.can_open(str(tmp_path / "g.txt"), str(tmp_path)); (tmp_path / "Windows").mkdir(); (tmp_path / "Windows" / "h.txt").write_text("x"); assert not H.can_open(str(tmp_path / "Windows" / "h.txt"), str(tmp_path))
 
 
 # ---------------------------------------------------------------- 在對話裡

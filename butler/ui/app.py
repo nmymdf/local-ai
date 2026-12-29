@@ -162,7 +162,7 @@ def open_it(o) -> str:
             if not os.path.isdir(o["path"]):
                 return "這個資料夾已經不在原來的地方了。"
             os.startfile(o["path"], "explore")
-        elif not hands.can_open(o["path"]):
+        elif not hands.can_open(o["path"], o.get("root")):
             return "檔案已經不在原來的地方，或不能這樣打開。"
         else:
             os.startfile(o["path"])

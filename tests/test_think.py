@@ -96,8 +96,11 @@ def test_cut_off_answer_ends_at_a_full_line(monkeypatch):
 # ---------------------------------------------------------------- 有經驗的人會先想到的事
 from butler import wisdom as wz
 @pytest.mark.parametrize("q,name", [("女兒要我們搬去台中跟她住，我該不該答應？", "跟子女同住"), ("朋友跟我借錢三十萬，要不要借？", "借錢給人"), ("我跟四十年的老朋友為了錢吵架了，要不要我先低頭？", "為錢傷感情"), ("我有二十萬閒錢，想學投資，該怎麼開始？", "投資理財"),
-    ("我想把汽車賣掉改搭大眾運輸，你贊成嗎？", "車子"), ("醫生叫我膝蓋開刀，好嗎？", "身體和看病"), ("有人叫我匯款到安全帳戶", "詐騙"), ("想帶太太去日本玩，跟團好還是自由行好？", "旅行"), ("該不該立遺囑？", "財產和身後事"), ("要不要換一台新電視？", "買東西"), ("我該不該養狗來作伴？", ""), ("我還適合學開車嗎？", "")])
+    ("我想把汽車賣掉改搭大眾運輸，你贊成嗎？", "車子"), ("醫生叫我膝蓋開刀，好嗎？", "身體和看病"), ("有人叫我匯款到安全帳戶", "詐騙"), ("想帶太太去日本玩，跟團好還是自由行好？", "旅行"), ("該不該立遺囑？", "財產和身後事"), ("要不要換一台新電視？", "買東西"), ("我該不該養狗來作伴？", ""), ("我還適合學開車嗎？", "學開車"), ("要不要把舊書丟掉？", "")])
 def test_topic(q, name): assert wz.about(q)[0] == name and (not name or wz.STAND[name] in wz.hint(q))
+
+
+def test_all_in_is_opposed(): assert "不贊成" in wz.hint("我想把退休金全部拿去買一檔股票，你覺得呢？") and "更不要借錢" not in wz.hint("我有二十萬閒錢，想學投資，該怎麼開始？")
 
 
 def test_every_topic_has_a_stand(): assert {n for n, *_ in wz.TOPICS} == set(wz.STAND)
@@ -161,6 +164,11 @@ def test_days_are_never_mixed_up(db):
 
 def test_weekend_is_saturday_and_sunday():
     assert th.right_weekend("週末就是12月30日和31日。", T) == "週末就是1 月 2 日和3 日。" and th.right_weekend("下週末（1月5日到1月6日）", T) == "下週末（1 月 9 日到10 日）" and th.right_weekend("週末去玩，1月5日回來", T) == "週末去玩，1月5日回來"
+
+
+def test_tables_are_readable():
+    from butler.agent import tw
+    assert tw("清單：\n| 東西 | 數量 |\n|---|:--|\n| 手機 | 1 |") == "清單：\n東西｜數量\n手機｜1"
 
 
 def test_does_not_offer_to_go_online():

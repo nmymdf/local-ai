@@ -248,10 +248,10 @@ def target(db, what) -> dict:
         return {"none": True}
     if len(rows) == 1 or len({r["full"] or r["id"] for r in rows}) == 1:
         r = rows[0]
-        return {"path": r["path"], "row": r, "name": r["name"]} if r["ext"] in SAFE else {"no": r["ext"] or "沒有副檔名", "row": r, "name": r["name"]}
+        return {"path": r["path"], "root": r["root"], "row": r, "name": r["name"]} if r["ext"] in SAFE else {"no": r["ext"] or "沒有副檔名", "row": r, "name": r["name"]}
     return {"many": rows}
 
 
-def can_open(path) -> bool:
+def can_open(path, root=None) -> bool:
     """最後一關（畫面真的去開之前再看一次）：只開看得懂的文件、照片、影音；程式、腳本、捷徑、有巨集的一律不開。"""
-    return os.path.isfile(path) and not guard.is_link(path) and os.path.splitext(path)[1].lower() in SAFE and not guard.system_reason(path)
+    return os.path.isfile(path) and not guard.is_link(path) and os.path.splitext(path)[1].lower() in SAFE and not guard.system_reason(path, root)

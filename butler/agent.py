@@ -129,6 +129,8 @@ def tw(text):
     text = re.sub(r"准(?=備)|(?<=[標水基])准", "準", text)
     text = re.sub(r"\*\*|__|`", "", text)                    # 畫面是純文字，不要 Markdown 符號
     text = re.sub(r"(?m)^\s*(?:[*\-•]|#{1,4})\s+", "・", text)
+    text = re.sub(r"(?m)^\s*\|[\s\-:|]+\|\s*(\n|$)", "", text)         # 表格的分隔線
+    text = re.sub(r"(?m)^\s*\|(.+)\|\s*$", lambda m: "｜".join(x.strip() for x in m[1].split("|")), text)
     return text
 
 
@@ -295,7 +297,7 @@ class Agent:
     def _open_it(self, what, on_card):
         t = hands.target(self.db, what)
         if "app" in t or "folder" in t or "path" in t:
-            on_card({"type": "open", **{k: t[k] for k in ("app", "folder", "path", "dir") if k in t}})
+            on_card({"type": "open", **{k: t[k] for k in ("app", "folder", "path", "root", "dir") if k in t}})
             return f"好，打開「{t['name']}」" + ("資料夾。" if "folder" in t or t.get("dir") else "。")
         if "many" in t:
             rows = t["many"]
