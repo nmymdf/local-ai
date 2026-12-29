@@ -12,12 +12,14 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install pyside6 pillow pillow-heif pypdf python-docx openpyxl olefile xlrd sqlcipher3==0.7.0 opencc-python-reimplemented pytest pyinstaller
+      - run: pip install pyside6 pillow pillow-heif pypdf python-docx openpyxl olefile xlrd sqlcipher3==0.7.0 opencc-python-reimplemented pytest pyinstaller sherpa-onnx sounddevice numpy transformers==4.57.3 accelerate==1.12.0
+      - run: pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install --no-deps qwen-tts==0.1.1
       - name: Unit tests
         run: python -m pytest -q tests
       - name: Firewall really blocks
@@ -46,7 +48,7 @@ jobs:
         shell: bash
         run: |
           VER=$(grep -oP '^VERSION = "\K[^"]+' butler/__init__.py); echo "VER=$VER" >> $GITHUB_ENV
-          pyinstaller --noconfirm --windowed --name LocalButler --add-data "butler/ui/assets;butler/ui/assets" --collect-data opencc --hidden-import sqlcipher3.dbapi2 --hidden-import olefile --hidden-import xlrd --collect-all pillow_heif main.py
+          pyinstaller --noconfirm --windowed --name LocalButler --add-data "butler/ui/assets;butler/ui/assets" --add-data "butler/assets;butler/assets" --collect-all qwen_tts --collect-all sherpa_onnx --collect-all _sounddevice_data --copy-metadata transformers --copy-metadata torch --copy-metadata tqdm --copy-metadata regex --copy-metadata requests --copy-metadata packaging --copy-metadata filelock --copy-metadata numpy --copy-metadata tokenizers --copy-metadata huggingface-hub --copy-metadata safetensors --copy-metadata accelerate --copy-metadata pyyaml --exclude-module gradio --exclude-module tensorflow --exclude-module matplotlib --collect-data opencc --hidden-import sqlcipher3.dbapi2 --hidden-import olefile --hidden-import xlrd --collect-all pillow_heif main.py
           mkdir -p dist/LocalButler/models && cp -r base/engine dist/LocalButler/engine
           I=dist/LocalButler/_internal/PySide6; rm -rf $I/Qt6Quick*.dll $I/Qt6Qml*.dll $I/Qt6Pdf*.dll $I/Qt6VirtualKeyboard*.dll $I/opengl32sw.dll $I/qml
           du -sh dist/LocalButler
@@ -61,6 +63,14 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "exe 自我測試失敗" }
           if (Get-Process llama-server -ErrorAction SilentlyContinue) { throw "AI 引擎沒有關掉" }
           Remove-Item dist/LocalButler/models/*.gguf
+      - uses: actions/cache@v4
+        id: v
+        with: { path: vmodels, key: voice-qwen3tts-06-cv-1 }
+      - if: steps.v.outputs.cache-hit != 'true'
+        shell: bash
+        run: python tools/get_voice.py vmodels
+      - name: Packaged exe speaks (Chinese folder name)
+        run: python tests/win_voice.py dist/LocalButler/LocalButler.exe vmodels/voice shots/voice
       - name: Publish
         if: always()
         shell: bash

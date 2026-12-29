@@ -69,11 +69,11 @@ class Talk(QObject):
     ended = Signal(str)
     _r = Signal(object)
 
-    def __init__(self, home, zh="1", en="A", speed=1.0, mic=Mic, speaker=Speaker):
+    def __init__(self, home, speed=1.0, mic=Mic, speaker=Speaker):
         super().__init__()
         self.ear = voice.Ear(home)
         self.out = speaker()
-        self.mouth = voice.Mouth(home, self._play, zh, en, speed)
+        self.mouth = voice.Mouth(home, self._play, speed)
         self.new_mic, self.mic, self.now = mic, None, "off"
         self.q: queue.Queue = queue.Queue()
         self.alive, self.said, self.more, self.round = True, "", False, 0
@@ -225,4 +225,5 @@ class Talk(QObject):
         self.end()
         self.alive = False
         self.q.put(None)
+        self.mouth.close()
         self.out.close()

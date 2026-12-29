@@ -703,7 +703,7 @@ class Main(QMainWindow):
         self._talk_go(first)
 
     def make_talk(self):
-        return Talk(self.data_dir, self.db.get("zh", "1"), self.db.get("en", "A"), float(self.db.get("speed", "1.0")))
+        return Talk(self.data_dir, float(self.db.get("speed", "1.0")))
 
     def _talk_ready(self, t, first):
         t.moveToThread(self.thread())
@@ -762,7 +762,7 @@ class Main(QMainWindow):
         w = Card("裝上聲音")
         w.v.addWidget(lab(f"要下載 {len(need)} 個檔案，共 {human(sum(p.mib for p in need) << 20)}，只要一次。裝好就能用講的，也能練英文，一樣不用上網。", wrap=True))
         w.v.addWidget(lab("1. 按「打開下載」，瀏覽器會開始下載。如果它問能不能下載多個檔案，請按允許。\n2. 全部下載完，回來按「我下載好了」。", wrap=True))
-        msg = lab("聽：SenseVoice（FunASR，阿里巴巴）　說：Kokoro（Apache-2.0）", "sub", True)
+        msg = lab("聽：SenseVoice（FunASR，阿里巴巴）　說：Qwen3-TTS（Qwen，Apache-2.0）", "sub", True)
         w.v.addWidget(msg)
         def go():
             for i, p in enumerate(voice.missing(self.data_dir)):
@@ -789,22 +789,22 @@ class Main(QMainWindow):
         w.buttons(open_, done)
         return w
 
-    def pick_voice(self, k, val):
-        self.db.set(k, val)
+    VOICE_HINT = "按下去要等幾秒才會出聲。覺得太快或太慢，對話時說「講慢一點」就好。"
+
+    def try_voice(self, k):
         t = self.talk_
         text = "How are you today? Let's have a chat." if k == "en" else "你好，這是我的聲音，你覺得怎麼樣？"
         def go():
             if self.talk_.now == "off":
-                m = self.talk_.mouth
-                m.zh, m.en, m.speed = self.db.get("zh", "1"), self.db.get("en", "A"), float(self.db.get("speed", "1.0"))
                 self.talk_.sample(text)
-        self.load_safety()
         if t is None:
+            self.voice_msg.setText("正在準備聲音，第一次要等一下…")
             def ok(x):
+                self.voice_msg.setText(self.VOICE_HINT)
                 self._talk_ready(x, None)
                 self.strip.hide()
                 go()
-            self.job(lambda j: self.make_talk(), ok)
+            self.job(lambda j: self.make_talk(), ok, fail=lambda m: self.voice_msg.setText("聲音沒有準備好：" + m))
         else:
             go()
 
@@ -1302,17 +1302,10 @@ class Main(QMainWindow):
         if voice.missing(self.data_dir):
             c.v.addWidget(lab("還沒裝聲音。在聊天按「用講的」就會教你怎麼裝。", "sub", True))
         else:
-            for title, k, opts, now in (("中文", "zh", voice.ZH, self.db.get("zh", "1")), ("英文", "en", voice.EN, self.db.get("en", "A"))):
-                h = QHBoxLayout()
-                h.setSpacing(10)
-                h.addWidget(lab(title))
-                for o in opts:
-                    b = btn(o, lambda k=k, o=o: self.pick_voice(k, o), main=o == now)
-                    b.setFixedWidth(62)
-                    h.addWidget(b)
-                h.addStretch(1)
-                c.v.addLayout(h)
-            c.v.addWidget(lab("按一下就試聽並改用。覺得太快或太慢，對話時說「講慢一點」就好。", "sub", True))
+            c.v.addWidget(lab("中文是 Serena，英文老師是 Claire。", wrap=True))
+            self.voice_msg = lab(self.VOICE_HINT, "sub", True)
+            c.v.addWidget(self.voice_msg)
+            c.buttons(btn("試聽中文", lambda: self.try_voice("zh")), btn("試聽英文", lambda: self.try_voice("en")))
         self.safe_v.addWidget(c)
         c = Card("怎麼稱呼你")
         c.row(self.db.get("name") or "還沒告訴我", "想改的話，在聊天說「以後叫我○○」")

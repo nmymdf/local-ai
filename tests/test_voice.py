@@ -9,7 +9,7 @@ HOME = Path(os.environ.get("BUTLER_VOICE_HOME", "/home/claude/vhome"))
 real = pytest.mark.skipif(bool(v.missing(HOME)), reason="沒有語音模型")
 
 
-@pytest.mark.parametrize("t,want", [("2026-12-30 14:00 開會", "12月30日 14点 开会"), ("請打 165 或 1925", "请打 一六五 或 一九二五"), ("1. 先休息\n・再喝水", "先休息 再喝水"), ("「看計畫」", "看计划"), ("Meet at 9:30, OK?", "Meet at 9:30, OK?")])
+@pytest.mark.parametrize("t,want", [("2026-12-30 14:00 開會", "12月30日 14點 開會"), ("請打 165 或 1925", "請打 一六五 或 一九二五"), ("1. 先休息\n・再喝水", "先休息 再喝水"), ("「看計畫」", "看計畫"), ("Meet at 9:30, OK?", "Meet at 9:30, OK?")])
 def test_spoken(t, want): assert v.spoken(t) == want
 
 
@@ -67,7 +67,7 @@ def test_hears_itself():
     # 中間停一下還沒講完，不可以搶話
     g = run(talk("我想找照片。"), quiet(.8), talk("就是去年去日本玩的那些。"), quiet(2)); assert [x[0] for x in g].count("done") == 1 and "日本" in g[-1][1], g
     g = run(talk("I would like to order a cup of coffee, please."), quiet(2)); assert "coffee" in g[-1][1].lower() and v.english(g[-1][1]), g
-    assert run(quiet(10)) == [] and run(quiet(16))[-1][0] == "nobody"
+    assert run(quiet(10)) == [] and run(quiet(16))[-1][0] == "nobody"; m.close()
 
 
 @real
@@ -75,5 +75,31 @@ def test_stop_means_silence():
     out = []; m = v.Mouth(HOME, play=lambda a, r: out.append(len(a)))
     m.say("第一句話在這裡。第二句話在這裡。第三句話在這裡。第四句話在這裡。")
     while not out: time.sleep(.02)
-    m.stop(); n = len(out); assert m.idle.wait(20); assert len(out) <= n
-    m.say("換新的一句話。"); assert m.idle.wait(20) and len(out) == n + 1
+    m.stop(); n = len(out); assert m.idle.wait(30); assert len(out) <= n
+    m.say("換新的一句話。"); assert m.idle.wait(90) and len(out) == n + 1; m.close(); assert m.p.poll() is not None
+
+
+def test_single_file_pack(tmp_path):
+    f = tmp_path / "model.safetensors"; f.write_bytes(b"abc"); h = hashlib.sha256(b"abc").hexdigest()
+    p = v.Pack("model.safetensors", "", 0, h, "", "speak", ("model.safetensors",)); v.install(f, p, tmp_path / "h")
+    assert (v.where(tmp_path / "h", p) / "model.safetensors").read_bytes() == b"abc" and f.exists()
+    with pytest.raises(Problem, match="不一樣"): v.install(f, v.Pack(p.file, "", 0, "0" * 64, "", "x", p.need), tmp_path / "h")
+
+
+@pytest.mark.parametrize("k", [0.8, 0.9, 1.15])
+def test_stretch_keeps_pitch(k):
+    np = pytest.importorskip("numpy"); r = 24000; a = (np.sin(2 * np.pi * 220 * np.arange(r * 2) / r) * .5).astype(np.float32)
+    b = v.stretch(a, r, k); assert abs(len(b) / len(a) - 1 / k) < .02
+    f = np.abs(np.fft.rfft(b)); assert abs(np.argmax(f) * r / len(b) - 220) < 3 and np.abs(b).max() < .75
+    assert v.stretch(a, r, 1.0) is a
+
+
+@real
+def test_exactly_the_voice_he_chose():
+    """Archie 選的「第三個」錄音：要一模一樣，不可以只是很像。"""
+    import wave, numpy as np
+    m = v.Mouth(HOME)
+    for i, x in enumerate(["Archie，早安。今天想先整理照片，還是先聊聊天？", "上個月你去首爾拍的照片，我幫你找到了，一共三百多張。要不要我陪你慢慢看？"]):
+        w = wave.open(f"/home/claude/keep/o1_{i}.wav"); o = np.frombuffer(w.readframes(w.getnframes()), np.int16) / 32768
+        a, r = m.make(x); assert len(a) == len(o) and np.abs(a - o).max() < 1e-4
+    m.close()

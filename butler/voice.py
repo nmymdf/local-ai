@@ -1,11 +1,15 @@
-"""離線語音：聽（SenseVoice）、判斷講完沒（silero）、說（Kokoro）。聲音只在記憶體裡，不存檔、不上網。
+"""離線語音：聽（SenseVoice）、判斷講完沒（silero）、說（Qwen3-TTS，見 speak.py）。聲音只在記憶體裡，不存檔、不上網。
 這個檔案不碰畫面，也不碰麥克風和喇叭本身，所以可以自動測試。"""
 from __future__ import annotations
 import hashlib
+import json
 import os
 import queue
 import re
 import shutil
+import struct
+import subprocess
+import sys
 import tarfile
 import threading
 from dataclasses import dataclass
@@ -30,12 +34,12 @@ _R = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 HEAR = Pack("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2", "聽你說話", 155,
             "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e",
             _R + "asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2", "hear", ("model.int8.onnx", "tokens.txt"))
-SPEAK = Pack("kokoro-multi-lang-v1_1.tar.bz2", "開口說話", 347, "6875844c082121da6e448dcb1e7f22f579042589e48611907a7d4913e88bed62",
-             _R + "tts-models/kokoro-multi-lang-v1_1.tar.bz2", "speak", ("model.onnx", "voices.bin", "tokens.txt", "lexicon-zh.txt", "lexicon-us-en.txt", "espeak-ng-data"))
-PACKS = (HEAR, SPEAK)
-
-ZH = {"1": 3, "2": 12, "3": 21, "4": 32, "5": 43, "6": 50}       # 都是女聲，編號和試聽檔一樣
-EN = {"A": 0, "B": 1, "C": 2}
+_Q = "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/"
+SPEAK = Pack("model.safetensors", "開口說話（一）", 1727, "bc3c7e785eb961179c25450d1acff03f839e0002f2f3a5aeb67b5735c0fa2adb",
+             _Q + "model.safetensors?download=true", "speak", ("model.safetensors",))
+SOUND = Pack("model.safetensors", "開口說話（二）", 650, "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
+             _Q + "speech_tokenizer/model.safetensors?download=true", "speak/speech_tokenizer", ("model.safetensors",))
+PACKS = (HEAR, SPEAK, SOUND)
 
 
 def where(home, p: Pack) -> Path:
@@ -59,6 +63,21 @@ def install(src: Path, p: Pack, home, progress=lambda a, b: None, stop=lambda: F
     if h.hexdigest() != p.sha256:
         raise Problem("檔案和官方的不一樣，可能下載時壞掉了。為了安全不使用，請重新下載")
     out = where(home, p)
+    if not p.file.endswith(".tar.bz2"):                # 單一檔案：放好就行
+        out.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(out).free < size + (1 << 30):
+            raise Problem("放小管家資料的硬碟空間不夠，請先空出一些空間")
+        tmp, done = out / (p.need[0] + ".installing"), 0
+        with open(src, "rb") as a, open(tmp, "wb") as b:
+            while x := a.read(8 << 20):
+                b.write(x)
+                done += len(x)
+                progress(size + done, size * 2)
+                if stop():
+                    raise Problem("已停止")
+        if not (out / p.need[0]).exists():
+            os.rename(tmp, out / p.need[0])
+        return
     tmp = out.with_name(out.name + ".installing")
     tmp.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(tmp).free < size * 4:
@@ -174,27 +193,18 @@ def english(t) -> bool:
 
 
 # ---------------------------------------------------------------- 說
-_cc = None
 _DIGIT = dict(zip("0123456789", "零一二三四五六七八九"))
 
 
 def spoken(t) -> str:
     """把畫面上的字變成適合唸出來的字。"""
-    global _cc
     t = re.sub(r"(\d{4})-(\d\d)-(\d\d)", lambda m: f"{int(m[2])}月{int(m[3])}日", t)
     t = re.sub(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)", lambda m: f"{int(m[1])}點" + ("" if m[2] == "00" else f"{int(m[2])}分"), t) if not english(t) else t
     t = re.sub(r"(?<!\d)(110|119|165|1925|1995|1980)(?!\d)", lambda m: "".join(_DIGIT[c] for c in m[1]), t)      # 電話一個字一個字唸
     t = re.sub(r"(?m)^\s*(・|[-*•]|\d+[.、])\s*", "", t)
     t = re.sub(r"[「」『』《》〈〉“”\"（）()\[\]【】〔〕*_#`]", " ", t)
     t = re.sub(r"[\U0001F000-\U0001FFFF\u2600-\u27BF]", "", t)
-    t = re.sub(r"\s+", " ", t).strip()
-    if _cc is None:
-        try:
-            from opencc import OpenCC
-            _cc = OpenCC("tw2s")
-        except ImportError:
-            _cc = False
-    return _cc.convert(t) if _cc and not english(t) else t
+    return re.sub(r"\s+", " ", t).strip()
 
 
 def sentences(t) -> list[str]:
@@ -212,40 +222,113 @@ def sentences(t) -> list[str]:
     return out
 
 
-class Mouth:
-    """排隊說話。每做好一句就交給 play；stop() 之後，正在做的那一句也不會播出來。"""
+def stretch(a, rate, speed):
+    """不改音高，只改快慢（找最像的地方接起來）。speed 是 1 就原封不動。"""
+    import numpy as np
+    if abs(speed - 1) < 0.02 or len(a) < rate // 5:
+        return a
+    n, seek = int(rate * 0.04) // 2 * 2, int(rate * 0.008)
+    hop = n // 2
+    win = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n)
+    x = np.concatenate([np.zeros(seek + n), np.asarray(a, dtype=np.float64), np.zeros(seek + 2 * n)])
+    total = int(len(a) / speed)
+    out, pos = np.zeros(total + 2 * n), seek + n
+    for k in range(total // hop + 1):
+        want = seek + n + int(k * hop * speed)
+        if want + seek + n + hop >= len(x):
+            break
+        if k:
+            next_ = x[pos + hop:pos + hop + hop]        # 接著原本該出現的聲音，附近找最像的
+            area = x[want - seek:want + seek + hop]
+            pos = want - seek + int(np.argmax(np.correlate(area, next_, "valid")))
+        else:
+            pos = want
+        out[k * hop:k * hop + n] += x[pos:pos + n] * win
+    return out[:total].astype(np.float32)
 
-    def __init__(self, home, play=lambda samples, rate: None, zh="1", en="A", speed=1.0):
-        import sherpa_onnx as s
+
+class Mouth:
+    """排隊說話。真正算聲音的是另一個行程（speak.py），它出錯或很慢都不會拖累畫面。
+    stop() 之後，正在做的那一句會中斷，也不會播出來。"""
+
+    def __init__(self, home, play=lambda samples, rate: None, speed=1.0, wait=240):
         d = where(home, SPEAK)
-        fst = ",".join(str(d / f"{n}-zh.fst") for n in ("date", "number", "phone") if (d / f"{n}-zh.fst").exists())
-        k = s.OfflineTtsKokoroModelConfig(model=str(d / "model.onnx"), voices=str(d / "voices.bin"), tokens=str(d / "tokens.txt"), data_dir=str(d / "espeak-ng-data"),
-                                          dict_dir=str(d / "dict") if (d / "dict").exists() else "", lexicon=f"{d / 'lexicon-us-en.txt'},{d / 'lexicon-zh.txt'}")
-        self.tts = s.OfflineTts(s.OfflineTtsConfig(model=s.OfflineTtsModelConfig(kokoro=k, num_threads=max(2, min(4, (os.cpu_count() or 4) // 2))), rule_fsts=fst, max_num_sentences=1))
-        if self.tts.num_speakers < 50:
-            raise Problem("聲音檔打不開")
-        self.play, self.zh, self.en, self.speed = play, zh, en, speed
+        shutil.copytree(ASSETS / "speak", d, dirs_exist_ok=True)       # 設定小檔跟著程式走
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--speak", str(d)]
+        else:
+            cmd = [os.environ.get("BUTLER_SPEAK_PY", sys.executable), str(Path(__file__).parent.parent / "main.py"), "--speak", str(d)]
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x08004000 if os.name == "nt" else 0)
+        self.play, self.speed = play, speed
         self.q: queue.Queue = queue.Queue()
-        self.turn = 0                    # 每次閉嘴就換一輪，舊的全部作廢
+        self.back: queue.Queue = queue.Queue()
+        self.lock, self.turn, self.n = threading.RLock(), 0, 0         # 每次閉嘴就換一輪，舊的全部作廢
         self.idle = threading.Event()
         self.idle.set()
+        threading.Thread(target=self._read, daemon=True).start()
+        try:
+            ok = self.back.get(timeout=wait)
+        except queue.Empty:
+            ok = None
+        if not ok or ok[0] != -1:
+            self.close()
+            self.why = ok[2].decode("utf-8", "replace") if ok else ""
+            raise Problem("說話的程式沒有啟動成功" + ("：" + self.why.strip().splitlines()[-1][:200] if self.why.strip() else ""))
         threading.Thread(target=self._loop, daemon=True).start()
 
+    def _read(self):
+        f = self.p.stdout
+        while len(h := f.read(12)) == 12:
+            n, r, size = struct.unpack("<iII", h)
+            data = f.read(size)
+            self.back.put((n, r, data))
+        self.back.put(None)
+
+    def _send(self, d):
+        try:
+            self.p.stdin.write(json.dumps(d).encode() + b"\n")
+            self.p.stdin.flush()
+        except OSError:
+            pass
+
     def make(self, text):
+        """回傳（聲音, 取樣率）；做不出來是（None, 0）。"""
+        import numpy as np
         t = spoken(text)
         if not re.search(r"\w", t):
             return None, 0
-        en = english(t)
-        a = self.tts.generate(t, sid=(EN if en else ZH).get(self.en if en else self.zh, 0), speed=self.speed * (0.92 if en else 1.0))
-        return a.samples, a.sample_rate
+        with self.lock:
+            self.n += 1
+            n = self.n
+            self._send({"n": n, "text": t, "lang": "en" if english(t) else "zh"})
+        while True:
+            x = self.back.get()
+            if x is None:
+                self.back.put(None)
+                raise Problem("說話的程式停了")
+            if x[0] == n:
+                return (stretch(np.frombuffer(x[2], dtype=np.float32), x[1], self.speed), x[1]) if x[1] else (None, 0)
 
     def say(self, text):
         for s in sentences(text):
-            self.idle.clear()
-            self.q.put((self.turn, s))
+            with self.lock:
+                self.idle.clear()
+                self.q.put((self.turn, s))
 
     def stop(self):
+        with self.lock:
+            self.turn += 1
+            self._send({"stop": 1})
+
+    def close(self):
         self.turn += 1
+        for f in (lambda: self.p.stdin.close(), lambda: self.p.wait(3)):
+            try:
+                f()
+            except Exception:
+                pass
+        if self.p.poll() is None:
+            self.p.kill()
 
     def _loop(self):
         while True:
@@ -257,5 +340,6 @@ class Mouth:
                         self.play(a, r)
                 except Exception:        # 某一句唸不出來就跳過，不要整個壞掉
                     pass
-            if self.q.empty():
-                self.idle.set()
+            with self.lock:
+                if self.q.empty():
+                    self.idle.set()
