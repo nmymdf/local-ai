@@ -24,14 +24,19 @@ def commands(exes) -> list[list[str]]:
 
 
 def status(exes) -> bool | None:
-    """True=規則都在；False=有缺；None=不是 Windows，無法檢查。"""
+    """True=每個程式都確認擋住；False=有缺；None=無法檢查。
+    不能只看規則名稱：程式換了資料夾，舊規則還在，但其實擋不到新的位置，所以一定要核對路徑。"""
     if os.name != "nt":
         return None
-    for name, _ in rule_names(exes):
-        r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}"],
-                           capture_output=True, creationflags=0x08000000)
-        if r.returncode:
-            return False
+    if not exes:
+        return False
+    for e in exes:
+        want = os.path.normcase(os.path.realpath(e))
+        for name, _ in rule_names([e]):
+            r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}", "verbose"],
+                               capture_output=True, creationflags=0x08000000)
+            if r.returncode or want not in os.path.normcase(r.stdout.decode("oem", "replace")):
+                return False
     return True
 
 

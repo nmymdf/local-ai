@@ -14,6 +14,13 @@ for c in firewall.commands([exe]):
     x = subprocess.run(c, capture_output=True)
     print(x.returncode, subprocess.list2cmdline(c), x.stdout.decode("mbcs", "replace").strip(), x.stderr.decode("mbcs", "replace").strip())
 assert firewall.status([exe]) is True
+assert firewall.status([]) is False, "沒有檢查任何程式，不可以說安全"
+moved = str(Path(tempfile.mkdtemp()) / "小管家 新版"); os.mkdir(moved); moved += r"\probe.exe"; shutil.copy(exe, moved)
+assert firewall.status([moved]) is False, "程式換了位置，舊規則擋不到，不可以說安全"
 r = get(out); assert r != 0, "加了規則還連得出去！"
 assert get(home) == 0, "本機反而被擋住了"
+for c in firewall.commands([moved]):
+    subprocess.run(c, capture_output=True)
+assert firewall.status([moved]) is True, "中文、有空白的資料夾也要認得"
+assert subprocess.run([moved, "-s", "-m", "15", "-o", "NUL", out]).returncode != 0
 print("防火牆測試通過：外面連不出去（代碼", r, "），本機正常")
