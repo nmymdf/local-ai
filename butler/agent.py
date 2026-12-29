@@ -197,6 +197,10 @@ class Agent:
             return self._finish(clean, rules.answer(self.tools, clean, on_card, on_text))
         try:
             text = self._loop(clean, on_text, on_card, on_step, stop)
+            if self.scene and not self._worry and not stop():
+                on_text(text)                        # 先讓他看到、聽到回答，再檢查英文
+                if b := practice.correct(self.engine, clean, stop):
+                    text = practice.tidy(self.db, clean, text + "\nBetter: " + b)
         except LLMError as e:
             text = rules.answer(self.tools, clean, on_card, on_text)
             text = f"（AI 引擎剛剛出了問題，我先用基本功能回答。{e}）\n" + text
@@ -221,17 +225,20 @@ class Agent:
         self.db.run("UPDATE convs SET updated=? WHERE id=?", (now, self.conv))
 
     def _loop(self, user, on_text, on_card, on_step, stop):
-        worry = care.risky(user) or any(care.risky(m["content"]) for m in self.history if m["role"] == "user")
+        worry = self._worry = care.risky(user) or any(care.risky(m["content"]) for m in self.history if m["role"] == "user")
         msgs = [{"role": "system", "content": self.system() + (care.GUIDE if worry else "")}, *self.history, {"role": "user", "content": user + self._manner(user, worry)}]
+        play = bool(self.scene) and not worry          # 練英文：只扮演角色，不碰電腦裡的東西
+        if play:
+            msgs[0]["content"] = practice.guide(self.scene, self.db)
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
         self._noted = False
         def show(t):
             on_text(self._live(scrub(tw(t))[0], looked))
         for step in range(self.MAX_STEPS):
-            r = self.engine.chat(msgs, SPECS if step < self.MAX_STEPS - 1 else None, show, stop, max_tokens=1200)
+            r = self.engine.chat(msgs, SPECS if step < self.MAX_STEPS - 1 and not play else None, show, stop, max_tokens=1200)
             if stop():
                 return tw(r["text"]) or "（已停止）"
-            if not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]):
+            if not play and not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]):
                 # 嘴巴說記好了，其實沒有記：要它真的去記一次
                 nudged = True
                 msgs += [{"role": "assistant", "content": r["text"]},
@@ -276,7 +283,7 @@ class Agent:
         """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
         en = bool(re.search(r"[A-Za-z]{2}", user)) and not re.search(r"[\u4e00-\u9fff]", user)
         if self.scene and not worry:
-            return "\n\n" + practice.guide(self.scene, self.db)
+            return practice.HELP if re.search(r"[\u4e00-\u9fff]", user) else ""
         if self.aloud:
             return "\n\n(We are speaking aloud. Reply in natural spoken English, one to three short sentences, no lists.)" if en else \
                    "\n\n（現在是用講的。像講電話一樣回答，一到三句，先講重點，不要列點，不要用符號。）"
@@ -326,7 +333,7 @@ class Agent:
                    "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。"
         text = fix_dates(text)
         if self.scene:
-            text = practice.tidy(self.db, self._said, text)
+            text = practice.no_better(text)          # 角色自己寫的糾正不算，由 practice.correct 另外檢查
         if re.search(r"(我(可以|能|就|會|才能|來)?(幫你|直接)?(刪|執行刪|清除|移除)|刪(哪些|掉哪)|要刪除的話)", text) and not re.search(r"(沒有|不能|無法|不會)[^。]{0,6}刪", text):
             text += "\n（說明一下：我沒有刪除檔案的功能，只能把多出來的集中到「待確認」，要不要刪由你自己決定。）"
         if planned:

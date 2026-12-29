@@ -20,14 +20,36 @@ SCENES = {
              ["I took a walk this morning.", "I like listening to music.", "How about you?"]),
 }
 
-GUIDE = ("(English practice. You are {role}. The user is a Taiwanese adult practicing spoken English. "
-         "Reply in simple, natural spoken English: one or two short sentences, then one easy question. No lists, no Chinese. "
-         "If the user's English has a clear mistake, still answer first, then add one last line that starts with \"Better:\" and gives the full corrected sentence. "
-         "If it is already fine, do not add that line. If the user writes in Chinese or says they do not understand, "
-         "explain briefly in Traditional Chinese, then give the English sentence to try.)")
+GUIDE = ("You are {role}. The user is a Taiwanese adult practicing spoken English with you. Stay in this role. "
+         "Reply in simple, natural spoken English: one or two short sentences, then one easy question that fits the scene. "
+         "No lists, no Chinese, no emoji. If the user's English has mistakes, just understand what they mean and answer it; do not mention the mistake, someone else will. "
+         "Never invent facts about the user. Do not ask again for something the user already told you.")
+
+HELP = "\n\n（對方現在用中文問你。先不要演角色：用台灣繁體中文一兩句說明，再給一句完整、自然的英文讓他試著說。不要多說別的。）"
+
+FIX = ("You check spoken English from a Taiwanese learner. The text comes from speech recognition, so ignore punctuation, capital letters and spelling of names. "
+       "If the sentence is natural and correct, or it is a normal short reply, answer exactly: OK\n"
+       "Otherwise answer with only the corrected sentence. Keep the same meaning and stay as close to the user's words as you can. Never answer the sentence and never explain.")
+SHOTS = [("I very like this place.", "I really like this place."), ("No sugar, please.", "OK"), ("Yesterday I go to the market.", "I went to the market yesterday."),
+         ("Where is the bathroom?", "OK"), ("How many money is this?", "How much is this?"), ("Tomorrow afternoon.", "OK"), ("She have three dog.", "She has three dogs.")]
+
 
 _BETTER = re.compile(r"(?im)^\W*better\W{0,3}[:：]\s*(.+?)\s*$")
 _plain = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+
+def correct(engine, said, stop=lambda: False) -> str:
+    """另外問一次「這句對不對」，不跟角色對話混在一起，才不會把自己的回答當成糾正。沒錯就回空字串。"""
+    if not re.search(r"[A-Za-z]", said) or re.search(r"[\u4e00-\u9fff]", said):
+        return ""
+    msgs = [{"role": "system", "content": FIX}]
+    for a, b in SHOTS:
+        msgs += [{"role": "user", "content": a}, {"role": "assistant", "content": b}]
+    t = engine.chat([*msgs, {"role": "user", "content": said}], None, lambda t: None, stop, max_tokens=80)["text"].strip()
+    t = t.splitlines()[0].strip().strip('"“”') if t and not stop() else ""
+    if re.match(r"OK\b", t, re.I) or re.search(r"[\u4e00-\u9fff]", t) or len(t.split()) > len(said.split()) * 2 + 4:
+        return ""
+    return t
 
 
 def guide(key, db=None) -> str:
@@ -48,6 +70,10 @@ def title(key) -> str:
     return "練英文：" + ("複習" if key == "review" else SCENES[key][0])
 
 
+def no_better(text) -> str:
+    return re.sub(r"\n{2,}", "\n", _BETTER.sub("", text)).strip()
+
+
 def tidy(db, said, text) -> str:
     """整理糾正那一行：其實沒改什麼就拿掉；真的有改就記下來（只存本機），以後可以複習。"""
     m = _BETTER.search(text)
@@ -57,7 +83,7 @@ def tidy(db, said, text) -> str:
     a, b = set(_plain(said).split()), set(_plain(better).split())
     rest = (text[:m.start()].rstrip() + "\n" + text[m.end():].lstrip()).strip()
     # 一模一樣、或根本是另一句話（字幾乎都不同），都不是糾正
-    if _plain(better) == _plain(said) or not a or len(a & b) < max(1, len(a) * 0.34) or not re.search(r"[A-Za-z]", said):
+    if _plain(better) == _plain(said) or not a or len(a & b) < max(1, len(a) * 0.25) or not re.search(r"[A-Za-z]", said):
         return rest
     if not db.one("SELECT 1 FROM practice WHERE said=? AND better=?", (said, better)):
         db.run("INSERT INTO practice(said,better,created) VALUES(?,?,?)", (said[:300], better[:300], dt.datetime.now().isoformat(" ", "seconds")))

@@ -786,13 +786,23 @@ def test_practice_flow(env):
     from butler import practice
     from butler.agent import Agent
     db, _ = env
-    e = ToolEngine("Sure! Would you like it hot or iced?\nBetter: I would like a coffee, please.", "Great.\nBetter: Iced, please.", "好")
+    e = ToolEngine("Sure! Would you like it hot or iced?\nBetter: Sure! Would you like it hot or iced?", "I would like a coffee, please.", "Great.", "OK", "好")
     a = Agent(db, e); first = a.practice("coffee"); assert "drink" in first and db.one("SELECT title FROM convs")["title"] == "練英文：餐廳點餐"
-    out = a.ask("I want like a coffee please"); assert out.endswith("Better: I would like a coffee, please.") and "waiter" in e.seen[0][-1]["content"]
+    out = a.ask("I want like a coffee please"); assert out.endswith("Better: I would like a coffee, please.") and "waiter" in e.seen[0][0]["content"] and out.count("Better") == 1
     assert a.ask("Iced, please") == "Great."                                         # 其實沒錯，就不糾正
     assert [r["better"] for r in db.q("SELECT better FROM practice")] == ["I would like a coffee, please."]
     c = a.conv; a.open(None); assert a.scene == ""; a.open(c); assert a.scene == "coffee"
     a.practice("review"); assert "I want like a coffee please" in a.history[0]["content"] and "I would like a coffee" in practice.guide("review", db)
+
+
+def test_practice_chinese_and_bad_corrections(env):
+    from butler import practice
+    from butler.agent import Agent
+    e = ToolEngine("你可以這樣說：No sugar, please.", "Sure.", "How much is it?", "Sure.", "這句沒問題")
+    a = Agent(env[0], e); a.practice("coffee")
+    assert "No sugar" in a.ask("不要加糖英文怎麼講？") and practice.HELP in e.seen[0][-1]["content"] and len(e.seen) == 1, "中文問的不用改英文"
+    assert a.ask("How many money?").endswith("Better: How much is it?")
+    assert a.ask("Good morning my friend") == "Sure."
 
 
 def test_not_a_correction(env):
