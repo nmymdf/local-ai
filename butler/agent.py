@@ -78,6 +78,7 @@ def tw(text):
         except UnicodeEncodeError:
             pass
         return _cc.convert(ch)
+    text = re.sub(r"(?s)<(tool_call|function|think)\b.*?(</\1>|$)", "", text)      # 內部指令不給人看
     text = "".join(map(one, text))
     text = re.sub(r"(?<![皇太王母])后(?=[天來面悔續者果方退半])", "後", text)
     text = re.sub(r"\*\*|__|`", "", text)                    # 畫面是純文字，不要 Markdown 符號
@@ -234,6 +235,8 @@ class Agent:
                 key = (c["name"], json.dumps(c["args"], sort_keys=True, ensure_ascii=False))
                 if key in used:
                     res, card = {"error": "這個剛剛查過了，請直接回答"}, None
+                elif planned and c["name"] in ("suggest_plan", "propose_move"):
+                    res, card = {"error": "計畫已經列好了，一次一份就好。請直接回答，請對方看計畫。"}, None
                 else:
                     used.add(key)
                     looked |= c["name"] not in ("calculate", "date_math")
@@ -279,6 +282,10 @@ class Agent:
     def _check(self, text, planned, show, last):
         if len(self.FACTS.findall(text)) >= 2 and not self.looked and "再查" not in text:
             text += "\n（地點和交通是我離線記得的，可能有錯或過時，出門前請再查一次。）"
+        if re.search(r"股票|基金|ETF|債券|年金|投資|定存", text) and len(text) > 60 and not re.search(r"(理財|財務)?(顧問|專業的?人|專家)", text):
+            text += "\n（這只是一般觀念，我不是理財專家。跟退休金有關的決定，請先問過銀行或專業顧問。）"
+        if re.search(r"(吃藥|服藥|劑量|藥量|停藥|血壓|血糖|手術)", text) and not re.search(r"醫|藥師|藥局", text):
+            text += "\n（用藥和身體的事，請一定要問醫師或藥師。）"
         return self._check2(text, planned, show, last)
 
     def _check2(self, text, planned, show, last):

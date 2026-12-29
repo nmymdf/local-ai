@@ -759,3 +759,23 @@ def test_travel_facts_get_a_warning(env):
     from butler.agent import Agent
     assert "再查一次" in Agent(env[0], FakeEngine("搭高鐵到花蓮，再去夜市。")).ask("x")
     assert "再查一次" not in Agent(env[0], FakeEngine("多喝水早點睡。")).ask("x")
+
+
+def test_raw_tool_markup_never_shown(env):
+    from butler.agent import Agent, tw
+    raw = "<tool_call>\n<function=propose_move>\n<parameter=to>\nx\n</parameter>\n</function>\n</tool_call>"
+    assert tw(raw).strip() == "" and tw("好的。" + raw[:30]) == "好的。"
+    assert "tool_call" not in Agent(env[0], FakeEngine(raw)).ask("x")
+
+
+def test_one_plan_per_turn(env):
+    from butler.agent import Agent
+    db, root = env; allow(db, root)
+    e = FakeEngine(("suggest_plan", {"what": "照片影片"}), ("propose_move", {"to": "a", "kind": "照片"}), ("suggest_plan", {"what": "散落文件"}), "列好了。")
+    Agent(db, e).ask("整理"); assert db.one("SELECT COUNT(*) c FROM plans")["c"] == 1
+
+
+def test_money_and_medicine_notes(env):
+    from butler.agent import Agent
+    a = lambda t: Agent(env[0], FakeEngine(t)).ask("x")
+    assert "專業顧問" in a("退休金不要全放定存，" + "可以分一些到債券基金和股票型基金，" * 4) and "醫師或藥師" in a("血壓高就把劑量加倍。")
