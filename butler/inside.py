@@ -210,14 +210,16 @@ _COMMON = set("什麼 怎麼 多少 哪裡 哪個 哪一 哪份 幾點 幾號 �
               "有沒 要不 知道 告訴 幫我 我找 找找 看看 覺得 喜歡 需要 如果 因為 所以 但是 然後 已經 或是 還是 就是 不要 不會 不能 電腦 檔案 文件 資料 裡面 寫到 提到 記得 問題 意思 建議 出現 花了 名字 事情 東西 感覺 時間 地方 一些 有點 很多".split())
 
 
-def mentioned(db, question) -> list[str]:
+def mentioned(db, question, count=None, total=None) -> list[str]:
     """問題裡有哪些詞，文件裡真的寫過？只回傳使用者自己說的詞，不帶出文件內容。用來提醒 AI 先去翻文件。"""
-    total = (db.one("SELECT COUNT(*) n FROM docs") or {"n": 0})["n"]
+    if total is None:
+        total = (db.one("SELECT COUNT(*) n FROM docs") or {"n": 0})["n"]
     if not total:
         return []
-    def count(w):
+    def in_docs(w):
         q = _phrase(w)
         return db.one("SELECT COUNT(*) n FROM (SELECT DISTINCT p.file FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 2000)", (q,))["n"] if q else 0
+    count = count or in_docs
     out = []
     for m in re.finditer(r"[a-z0-9][a-z0-9\-]+|[\u3400-\u9fff]{2,}", norm(question)):
         w, i = m[0], 0

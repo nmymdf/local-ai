@@ -11,12 +11,12 @@ from dataclasses import dataclass
 from . import letters
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS boxes(user TEXT PRIMARY KEY, kind TEXT, last INTEGER NOT NULL DEFAULT 0, validity INTEGER NOT NULL DEFAULT 0, checked TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS boxes(user TEXT PRIMARY KEY, kind TEXT, last INTEGER NOT NULL DEFAULT 0, validity INTEGER NOT NULL DEFAULT 0, checked TEXT NOT NULL DEFAULT '', more INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS mails(id INTEGER PRIMARY KEY, user TEXT NOT NULL, uid INTEGER NOT NULL, validity INTEGER NOT NULL, mid TEXT NOT NULL, name TEXT, addr TEXT, subject TEXT,
   day TEXT, text TEXT, files TEXT, links TEXT, grp TEXT NOT NULL, why TEXT NOT NULL, due TEXT NOT NULL DEFAULT '', reply INTEGER NOT NULL DEFAULT 0, cut INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL DEFAULT 'in', mine TEXT NOT NULL DEFAULT '', UNIQUE(user, validity, uid));
+  state TEXT NOT NULL DEFAULT 'in', mine TEXT NOT NULL DEFAULT '', answered INTEGER NOT NULL DEFAULT 0, UNIQUE(user, validity, uid));
 CREATE INDEX IF NOT EXISTS i_mail ON mails(state, grp, day);
-CREATE TABLE IF NOT EXISTS friends(addr TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS senders(addr TEXT PRIMARY KEY, grp TEXT NOT NULL);
 """
 
 
@@ -28,7 +28,7 @@ class Mailman:
     """另一支程式（收信員）的遙控器。一次做一件事。"""
     def __init__(self, cmd, popen=subprocess.Popen, flags=0):
         self.p = popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
-        self.lock = threading.Lock()
+        self.lock, self.halted = threading.Lock(), False
 
     def ask(self, each=lambda d: None, stop=lambda: False, **d) -> dict:
         with self.lock:
@@ -42,12 +42,18 @@ class Mailman:
                     if r.get("end"):
                         return r
                     each(r)
-                    if stop():                    # 停下來就整支關掉，下次從斷掉的地方接著拿
-                        self.p.kill()
-                        raise MailError("已停止，收到一半的都有留著")
+                    if stop():
+                        self.halt()
+                        break
             except (OSError, ValueError) as e:
-                raise MailError("收信員沒有回應") from e
-        raise MailError("收信員停了，請再試一次")
+                if not self.halted:
+                    raise MailError("收信員沒有回應，請再試一次") from e
+        raise MailError("已停止，收到的都有留著" if self.halted else "收信員停了，請再試一次")
+
+    def halt(self):
+        """停下來就整支關掉（信箱沒有回應時也停得掉），下次從斷掉的地方接著拿。"""
+        self.halted = True
+        self.p.kill()
 
     def close(self):
         try:
@@ -57,8 +63,20 @@ class Mailman:
             self.p.kill()
 
 
-def known(db) -> frozenset:
-    return frozenset(r["addr"] for r in db.q("SELECT addr FROM friends"))
+def known(db) -> dict:
+    """他自己分過類的寄件人：{地址: 分類}。"""
+    return {r["addr"]: r["grp"] for r in db.q("SELECT addr,grp FROM senders")}
+
+
+def _read(raw, senders, today):
+    """一封讀不懂的信，不可以擋住後面所有的信。"""
+    try:
+        if not raw:
+            raise ValueError
+        x = letters.read(raw)
+        return x, letters.judge(x, senders, today)
+    except Exception:
+        return letters.Letter(subject="（這封信的格式壞了，讀不出來）"), letters.Verdict("看不準", ["請到信箱看原本的信"])
 
 
 def sync(db, names):
@@ -86,11 +104,11 @@ def fetch(db, man, user, progress=lambda n: None, today=None, stop=lambda: False
             now["v"] = r["validity"]
             return
         m = r["mail"]
-        x = letters.read(base64.b64decode(m["raw"]))
-        v = letters.judge(x, friends, today)
-        old = db.one("SELECT mine,state FROM mails WHERE user=? AND mid=? AND mid<>''", (user, x.mid))       # 重新拿到同一封，保留他改過的分類
+        x, v = _read(base64.b64decode(m["raw"]), friends, today)
+        when = min(x.when or dt.datetime.now(), dt.datetime.now())          # 寄件人可以亂寫未來的日期，想一直排在最上面
+        old = db.one("SELECT mine,state FROM mails WHERE user=? AND mid=? AND mid<>'' ORDER BY mine DESC", (user, x.mid))       # 重新拿到同一封，保留他改過的分類
         db.run("INSERT OR IGNORE INTO mails(user,uid,validity,mid,name,addr,subject,day,text,files,links,grp,why,due,reply,cut,mine) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (user, m["uid"], now["v"], x.mid, x.name, x.addr, x.subject, (x.when or dt.datetime.now()).isoformat(" ", "seconds"), x.text, json.dumps(x.files, ensure_ascii=False),
+               (user, m["uid"], now["v"], x.mid, x.name, x.addr, x.subject, when.isoformat(" ", "seconds"), x.text, json.dumps(x.files, ensure_ascii=False),
                 json.dumps(x.links[:40], ensure_ascii=False), v.group, json.dumps(v.why, ensure_ascii=False), v.due, int(v.reply), int(m["cut"]), old["mine"] if old else ""))
         if old:
             # 只取代「搬回來的」和「信箱重編號前的」。同編號的兩封都留著，免得有人仿冒信件編號，把真的信蓋掉
@@ -98,27 +116,71 @@ def fetch(db, man, user, progress=lambda n: None, today=None, stop=lambda: False
         db.run("UPDATE boxes SET last=MAX(last,?) WHERE user=?", (m["uid"], user))
         n[0] += 1
         progress(n[0])
-    man.ask(got, stop, do="new", user=user, last=b["last"], validity=b["validity"])
+    first = db.one("SELECT MIN(uid) u FROM mails WHERE user=? AND validity=? AND state IN ('in','gone')", (user, b["validity"]))["u"] or 0
+    end = man.ask(got, stop, do="new", user=user, last=b["last"], validity=b["validity"], first=first)
+    if end.get("here") is not None:                          # 他在別的地方刪掉、搬走、回過的，這裡跟著改
+        here, answered = set(end["here"]), set(end["answered"])
+        for r in db.q("SELECT id,uid,answered,state FROM mails WHERE user=? AND validity=? AND state IN ('in','gone')", (user, now["v"])):
+            if (r["uid"] in here) != (r["state"] == "in"):
+                db.run("UPDATE mails SET state=? WHERE id=?", ("in" if r["uid"] in here else "gone", r["id"]))
+            if r["uid"] in answered and not r["answered"]:
+                db.run("UPDATE mails SET answered=1 WHERE id=?", (r["id"],))
+    db.run("UPDATE boxes SET more=? WHERE user=?", (end.get("more", 0), user))
     db.run("UPDATE boxes SET checked=? WHERE user=?", (dt.datetime.now().isoformat(" ", "minutes"), user))
     return n[0]
 
 
+def mentioned(db, question) -> list[str]:
+    """問題裡有哪些詞，信裡真的寫過（寄件人、主旨、內容）。只回傳使用者自己說的詞。"""
+    from . import inside
+    from .db import like
+    total = db.one("SELECT COUNT(*) n FROM mails WHERE state='in'")["n"]
+    return inside.mentioned(db, question, lambda w: db.one("SELECT COUNT(*) n FROM mails WHERE state='in' AND (name LIKE ?1 ESCAPE '\\' OR subject LIKE ?1 ESCAPE '\\' OR text LIKE ?1 ESCAPE '\\')", (like(w),))["n"], total)
+
+
 def group(r) -> str:
-    return r["mine"] or r["grp"]
+    g = r["mine"] or r["grp"]
+    return "通知" if g == "要處理" and r["answered"] else g          # 回過了，就不用再處理
 
 
-def listing(db, grp=None, most=300):
-    return [r for r in db.q("SELECT * FROM mails WHERE state='in' ORDER BY CASE WHEN due<>'' THEN 0 ELSE 1 END, day DESC") if grp is None or group(r) == grp][:most]
+def why(r) -> list:
+    if r["answered"] and (r["mine"] or r["grp"]) == "要處理":
+        return ["你已經回過了"]
+    return [f"你把這封分到「{r['mine']}」"] if r["mine"] else json.loads(r["why"])
+
+
+_COLS = "id,user,uid,validity,mid,name,addr,subject,day,files,grp,why,due,reply,cut,state,mine,answered"
+
+
+def one(db, i):
+    return db.one("SELECT * FROM mails WHERE id=?", (i,))
+
+
+def thrown(db):
+    return db.q(f"SELECT {_COLS} FROM mails WHERE state='trash' ORDER BY day DESC")
+
+
+def listing(db, grp=None, most=None, text=False):
+    """清單。內容很占記憶體，要用到（text=True）才拿。"""
+    today = dt.date.today().isoformat()                       # 還沒過的期限排前面，越快到的越前面
+    return [r for r in db.q(f"SELECT {'*' if text else _COLS} FROM mails WHERE state='in' ORDER BY CASE WHEN due>=? THEN due ELSE '9999' END, day DESC", (today,)) if grp is None or group(r) == grp][:most]
 
 
 def regroup(db, ids, grp):
-    """他自己改分類。改成「要處理」就記住這位寄件人是認識的。"""
+    """他自己改分類。以後同一位寄件人寄來的，也照這樣分（真的可疑的除外）。改成可疑，只管這一封。"""
     if grp not in letters.GROUPS:
         raise MailError("沒有這個分類")
     for i in ids:
         db.run("UPDATE mails SET mine=? WHERE id=?", (grp, i))
-        if grp == "要處理":
-            db.run("INSERT OR IGNORE INTO friends SELECT addr FROM mails WHERE id=? AND addr<>''", (i,))
+        a = db.one("SELECT addr FROM mails WHERE id=?", (i,))["addr"]
+        if not a:
+            continue
+        if grp == "可疑":
+            db.run("DELETE FROM senders WHERE addr=?", (a,))
+        else:
+            db.run("INSERT INTO senders VALUES(?,?) ON CONFLICT(addr) DO UPDATE SET grp=excluded.grp", (a, grp))
+            keep = "'可疑','帳單和期限'" if grp == "廣告" else "'可疑'"        # 同一家也會寄帳單，不可以跟著變成廣告被丟掉
+            db.run(f"UPDATE mails SET grp=?,why=? WHERE addr=? AND state='in' AND mine='' AND grp NOT IN ({keep})", (grp, json.dumps([letters.HIS], ensure_ascii=False), a))
 
 
 # ---------------------------------------------------------------- 丟到垃圾桶
@@ -144,11 +206,14 @@ def to_trash(db, man, ids, approval) -> dict:
     done = 0
     for user, val in sorted({(r["user"], r["validity"]) for r in rows}):
         part = [r for r in rows if (r["user"], r["validity"]) == (user, val) and r["mid"]]
-        ok = set(man.ask(do="trash", user=user, validity=val, items=[(r["uid"], r["mid"]) for r in part])["done"])
-        for r in part:
-            if r["mid"] in ok:
-                db.run("UPDATE mails SET state='trash' WHERE id=?", (r["id"],))
-                done += 1
+        by = {r["uid"]: r["id"] for r in part}
+
+        def moved(d):                                        # 搬一封記一封，中途斷線也不會記錯
+            nonlocal done
+            db.run("UPDATE mails SET state='trash' WHERE id=?", (by[d["done"]],))
+            done += 1
+        for i in range(0, len(part), 200):
+            man.ask(moved, do="trash", user=user, validity=val, items=[(r["uid"], r["mid"]) for r in part[i:i + 200]])
     return {"done": done, "left": len(ids) - done}
 
 
@@ -157,9 +222,12 @@ def back(db, man, ids) -> dict:
     rows, done = [r for i in ids if (r := db.one("SELECT * FROM mails WHERE id=? AND state='trash'", (int(i),)))], 0
     for user in sorted({r["user"] for r in rows}):
         part = [r for r in rows if r["user"] == user]
-        ok = set(man.ask(do="back", user=user, mids=[r["mid"] for r in part])["done"])
-        for r in part:
-            if r["mid"] in ok:
-                db.run("UPDATE mails SET state='back' WHERE id=?", (r["id"],))
-                done += 1
+        by = {r["mid"]: r["id"] for r in part}
+
+        def moved(d):
+            nonlocal done
+            db.run("UPDATE mails SET state='back' WHERE id=?", (by[d["done"]],))
+            done += 1
+        for i in range(0, len(by), 200):
+            man.ask(moved, do="back", user=user, mids=list(by)[i:i + 200])
     return {"done": done, "left": len(ids) - done}

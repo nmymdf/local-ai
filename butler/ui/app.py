@@ -1,6 +1,7 @@
 """主畫面。左邊六頁：聊天、信件（mail.py）、我的硬碟、整理計畫、行事曆、記憶與安全。"""
 from __future__ import annotations
 import datetime as dt
+import gc
 import os
 import json
 import re
@@ -1385,8 +1386,14 @@ class Main(QMainWindow):
             QMessageBox.information(self, APP_NAME, "檔案還在搬，等它搬完再關。")
             e.ignore()
             return
+        if self.mail.moving:
+            QMessageBox.information(self, APP_NAME, "信還在搬，等它搬完再關。")
+            e.ignore()
+            return
         for j in list(self.jobs):
             j.halt = True
+        if self.mail.man:
+            self.mail.halt()
         if self.talk_:
             self.talk_.shutdown()
         if self.engine:
@@ -1398,6 +1405,19 @@ class Main(QMainWindow):
 
 def data_home():
     return Path(os.environ.get("BUTLER_HOME") or Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local/share")) / "LocalButler")
+
+
+def tidy_here(app):
+    """Python 回收用不到的東西時，可能剛好在背景執行緒，碰到畫面元件會當掉。改成只在畫面這條執行緒定時回收。"""
+    gc.disable()
+    n = [0]
+
+    def go():
+        n[0] += 1
+        gc.collect(2 if n[0] % 30 == 0 else 1)
+    t = QTimer(app)
+    t.timeout.connect(go)
+    t.start(2000)
 
 
 def selftest(app, w, out):
@@ -1465,6 +1485,7 @@ def main():
     w = Main(db, home, base)
     w.resize(1360, 860)
     w.show()
+    tidy_here(app)
     if os.environ.get("BUTLER_SELFTEST"):
         return selftest(app, w, Path(os.environ["BUTLER_SELFTEST"]))
     return app.exec()

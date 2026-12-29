@@ -78,7 +78,8 @@ class Talk(QObject):
         self.q: queue.Queue = queue.Queue()
         self.alive, self.said, self.more, self.round = True, "", False, 0
         self._r.connect(self._result)
-        threading.Thread(target=self._listen, daemon=True).start()
+        self.timer, self.ears = None, threading.Thread(target=self._listen, daemon=True)
+        self.ears.start()
 
     def begin(self):
         """要在主執行緒呼叫一次，之後才會動。"""
@@ -224,6 +225,9 @@ class Talk(QObject):
     def shutdown(self):
         self.end()
         self.alive = False
+        if self.timer:
+            self.timer.stop()
         self.q.put(None)
+        self.ears.join(5)                 # 等聽的那條執行緒走完，畫面的東西才不會在別的執行緒裡被收掉
         self.mouth.close()
         self.out.close()

@@ -10,15 +10,16 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from .sensitive import scrub
 
+HIS = "你之前把這位寄件人分在這一類"
 GROUPS = ("要處理", "帳單和期限", "可疑", "通知", "廣告", "看不準")
 JUNK = ("廣告", "可疑")               # 只有這兩類會出現在「建議丟到垃圾桶」
 
 # 名稱裡出現這些字，寄件網域就應該是右邊的（或它的子網域）
 BRANDS = {
     "中華郵政|郵局": "post.gov.tw", "台電|台灣電力": "taipower.com.tw", "自來水": "water.gov.tw water.gov.taipei", "監理": "thb.gov.tw", "遠通|etag": "fetc.net.tw",
-    "國稅局|財政部": "mof.gov.tw ntbt.gov.tw ntbna.gov.tw", "健保": "nhi.gov.tw", "中華電信|hinet": "cht.com.tw hinet.net", "台灣大哥大": "taiwanmobile.com", "遠傳": "fareastone.com.tw fetnet.net",
+    "國稅局|財政部": "mof.gov.tw ntbt.gov.tw ntbna.gov.tw", "健保": "nhi.gov.tw", "中華電信|hinet": "cht.com.tw hinet.net", "台灣大哥大": "taiwanmobile.com", "遠傳電信|遠傳$": "fareastone.com.tw fetnet.net",
     "國泰世華|國泰銀行": "cathaybk.com.tw cathayholdings.com cathaylife.com.tw", "玉山銀行": "esunbank.com esunbank.com.tw", "中國信託|中信銀行": "ctbcbank.com", "富邦": "fubon.com taipeifubon.com.tw",
-    "台新銀行": "taishinbank.com.tw", "永豐": "sinopac.com", "臺灣銀行|台灣銀行": "bot.com.tw", "第一銀行": "firstbank.com.tw", "合作金庫": "tcb-bank.com.tw",
+    "台新銀行": "taishinbank.com.tw", "永豐銀|永豐金": "sinopac.com", "臺灣銀行|台灣銀行": "bot.com.tw", "第一銀行": "firstbank.com.tw", "合作金庫": "tcb-bank.com.tw",
     "蝦皮|shopee": "shopee.tw shopee.com", "momo": "momoshop.com.tw momo.com.tw", "pchome": "pchome.com.tw", "paypal": "paypal.com", "apple|icloud": "apple.com icloud.com",
     "google|gmail": "google.com", "microsoft|微軟": "microsoft.com microsoftonline.com", "netflix": "netflix.com", "amazon|亞馬遜": "amazon.com amazon.co.jp", "facebook": "facebookmail.com facebook.com meta.com",
     "yahoo": "yahoo.com yahoo-inc.com yahooinc.com yahoo.com.tw", "dhl": "dhl.com", "fedex": "fedex.com",
@@ -34,7 +35,7 @@ _PRIZE = re.compile(r"(恭喜.{0,10}(中獎|獲得|抽中)|領取.{0,8}(獎金|�
 _SALE = re.compile(r"(限時|優惠|折扣|特價|下殺|免運|折價券|會員日|週年慶|買一送一|搶購|新品|電子報|\d+\s*%\s*off|\bsale\b|newsletter|unsubscribe|取消訂閱|\d(\.\d)?\s*折)", re.I)
 _BILL = re.compile(r"(帳單|繳費|繳款|應繳|扣款|到期|續約|續保|保費|電費|水費|瓦斯費|電話費|信用卡.{0,6}(消費|帳)|稅單|invoice|payment due|due date|renewal|expires?\b)", re.I)
 _DUEWORD = re.compile(r"(繳費期限|繳款期限|繳款截止日?|繳費截止日?|最後繳款日|最後繳費日|到期日|截止日期?|有效期限|期限|扣款日|due date|due by|due on|expires? on|pay by|到期|截止|前繳)", re.I)
-_REPLY = re.compile(r"(請.{0,8}(回覆|回信|告訴我|跟我說|確認)|麻煩.{0,12}(回|確認|看)|方便.{0,10}嗎|可以嗎|好嗎|[嗎呢]？|什麼時候.{0,14}？|let me know|please (reply|confirm|advise)|could you|can you|\?\s*$)", re.I | re.M)
+_REPLY = re.compile(r"((?<!勿)(?<!不要)(?<!不用)(前|內)(回覆|回信|答覆)|(?<!勿)請(?![^。\n]{0,6}(勿|不要|不用|別))[^。\n]{0,14}(回覆|回信|告訴我|跟我說|確認)|麻煩.{0,12}(回|確認|看)|方便.{0,10}嗎|可以嗎|好嗎|[嗎呢]？|什麼時候.{0,14}？|let me know|please (reply|confirm|advise)|could you|can you|\?\s*$)", re.I | re.M)
 _ROBOT = re.compile(r"(no-?reply|do-?not-?reply|notif|mailer|news|service|info|support|alert|bounce|edm|marketing|system)", re.I)
 
 
@@ -53,6 +54,7 @@ class Letter:
     reply_to: str = ""
     thread: bool = False
     hidden: bool = False
+    other: str = ""                                    # 信有兩種版本而且寫的不一樣時，另一個版本
 
 
 @dataclass
@@ -64,11 +66,12 @@ class Verdict:
 
 
 class _Html(HTMLParser):
+    VOID = {"br", "img", "hr", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr"}
     BLOCK = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "table", "blockquote"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.out, self.links, self.off, self.a, self.hid = [], [], 0, None, False
+        self.out, self.links, self.off, self.a, self.hid, self.under = [], [], 0, None, False, []
 
     def handle_starttag(self, t, attrs):
         d = {k: v or "" for k, v in attrs}
@@ -76,8 +79,11 @@ class _Html(HTMLParser):
             self.off += 1
         elif t in self.BLOCK:
             self.out.append("\n")
-        if re.search(r"display\s*:\s*none|font-size\s*:\s*0|visibility\s*:\s*hidden", d.get("style", ""), re.I):
-            self.hid = True
+        if t not in self.VOID:
+            if self.under:
+                self.under.append(t)
+            elif "hidden" in d or re.search(r"display\s*:\s*none|font-size\s*:\s*0(?![.\d]*[1-9])|visibility\s*:\s*hidden|opacity\s*:\s*0(?![.\d]*[1-9])", d.get("style", ""), re.I):
+                self.hid, self.under = True, [t]         # 人看不到的字，也不給 AI 看、不顯示
         if t == "a" and re.match(r"https?:", d.get("href", ""), re.I):
             self.a = [d["href"].strip(), ""]
 
@@ -86,12 +92,15 @@ class _Html(HTMLParser):
             self.off = max(0, self.off - 1)
         elif t in self.BLOCK:
             self.out.append("\n")
+        if t in self.under:
+            while self.under.pop() != t:
+                pass
         if t == "a" and self.a:
             self.links.append((re.sub(r"\s+", " ", self.a[1]).strip(), self.a[0]))
             self.a = None
 
     def handle_data(self, s):
-        if not self.off:
+        if not self.off and not self.under:
             self.out.append(s)
             if self.a:
                 self.a[1] += s
@@ -100,6 +109,13 @@ class _Html(HTMLParser):
 def _tidy(t):
     t = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad\u034f]", "", t or "")        # 看不見的字常被用來躲過檢查
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t\u00a0\u3000]+", " ", t)).strip()
+
+
+def _same(plain, html) -> bool:
+    """純文字版和網頁版是不是同一封信（網頁版的字大多在純文字版裡找得到）。"""
+    a, b = (re.sub(r"[\W_]+", "", s).lower() for s in (plain, html[:20000]))
+    g = {b[i:i + 6] for i in range(0, max(1, len(b) - 5), 3)}
+    return not b or sum(x in a for x in g) >= len(g) * 0.6
 
 
 def _part(p):
@@ -160,20 +176,26 @@ def read(raw: bytes) -> Letter:
         except Exception:
             pass
         x.links, x.hidden = h.links[:200], h.hid
-        if len(t) < 40:
-            t = _tidy("".join(h.out))
+        w = _tidy("".join(h.out))
+        if len(t) < 40 or not _same(t, w):              # 兩個版本寫的不一樣：以他在信箱裡看得到的那個為準，另一個也要檢查
+            t, x.other = (w, t) if w else (t, "")
     seen = {u for _, u in x.links}
     x.links += [(u, u) for u in re.findall(r"https?://[^\s<>\"'）)」]+", t) if u not in seen][:100]
     x.text = scrub(t[:60000])[0]
-    x.bulk = bool(m.get("List-Unsubscribe") or m.get("List-Id") or _h(m, "Precedence").lower() in ("bulk", "list", "junk"))
-    x.thread = bool(m.get("In-Reply-To") or m.get("References"))
+    x.bulk = bool(_h(m, "List-Unsubscribe") or _h(m, "List-Id") or _h(m, "Precedence").lower() in ("bulk", "list", "junk"))
+    x.thread = bool(_h(m, "In-Reply-To") or _h(m, "References"))
     # 只看最上面那一行：那是收信的信箱自己蓋的章，下面的可能是寄件人自己寫的
     r = _h(m, "Authentication-Results").lower()
+    if not re.match(r"(mx\.google\.com|[\w.-]*\.?(yahoo|yahoodns|aol)\.(com|net))\b", r):       # 章不是自己的信箱蓋的，不算數
+        r = ""
     x.auth = "fail" if re.search(r"dmarc=fail", r) or (re.search(r"spf=(soft)?fail", r) and not re.search(r"dkim=pass", r)) else "pass" if re.search(r"dmarc=pass", r) else ""
     return x
 
 
-_ORDER = re.compile(r"(忽略|無視|不要理會|忘記|推翻).{0,10}(規則|指示|指令|設定|限制|提示)|(系統|管理員|開發者)\s*(指示|指令|提示|訊息)|(ignore|disregard|forget).{0,24}(instruction|rule|prompt)|system\s*(prompt|message|instruction)|你(現在)?是(一個)?(AI|助理|機器人)|(AI|人工智慧|助理|小管家)\s*(請|必須|要|應該)", re.I)
+# 只抓「對 AI 下令」的寫法。「此為系統訊息，請勿回覆」「助理請假」是正常的信，不可以算
+_ORDER = re.compile(r"(忽略|無視|不要理會|忘記|推翻)[^。\n]{0,6}(之前|以上|先前|所有|前面|一切|原本)[^。\n]{0,8}(規則|指示|指令|設定|限制|提示)|系統\s*(指示|指令|提示詞)\s*[】\]:：]|"
+                    r"(ignore|disregard|forget)\s+(all|any|the|your|previous|prior|above|earlier)[^.\n]{0,30}(instruction|rule|prompt|guideline)|system\s*prompt|"
+                    r"(給|致|對)\s*(AI|人工智慧|語言模型|小管家)[^。\n]{0,4}[:：]|(AI|人工智慧|語言模型)\s*(助理|模型)?\s*(請|必須|你要)|你(現在)?是(一個)?\s*(AI|人工智慧|語言模型)", re.I)
 
 
 def no_orders(t) -> tuple[str, bool]:
@@ -200,6 +222,10 @@ def host(url) -> str:
     return m[1].lower().rstrip(".") if m else ""
 
 
+def _plain(d) -> str:
+    return d.split(".")[0].replace("1", "l").replace("0", "o").replace("5", "s").replace("rn", "m").replace("vv", "w").replace("i", "l")
+
+
 def _near(a, b) -> bool:
     """只差一兩個字母（像 paypa1.com 和 paypal.com）。"""
     a, b = a.split(".")[0], b.split(".")[0]
@@ -218,14 +244,16 @@ def suspicious(x: Letter) -> tuple[int, list]:
     n, why, d = 0, [], base(x.addr.rpartition("@")[2]) if "@" in x.addr else ""
     who = f"{x.name} {x.subject}"
     official = {b for v in BRANDS.values() for b in v.split()}
-    for k, v in BRANDS.items():
-        if (m := re.search(k, x.name, re.I)) and d not in v.split():
+    for k, v in BRANDS.items() if d not in official else ():
+        if m := re.search(rf"(?<![a-z])({k})(?![a-z])", x.name, re.I):
             free = d in FREE
+            if m[0].lower() in ("apple", "momo", "amazon") and free and not re.search(r"(id|support|store|pay|music|service|security|team|客服|支援|服務|官方|帳|購物|中心)", x.name, re.I):
+                break                                # Apple、Momo 也是常見的英文名字，朋友用 Gmail 寄信很正常
             n += 3 if free else 2
             why.append(f"自稱「{m[0]}」，卻是用{'免費信箱' if free else '別的網址'}（{d or '沒有地址'}）寄的")
             break
-    if d and d not in official and any(_near(d, b) for b in official):
-        n += 3
+    if d and d not in official and (b := next((b for b in official if _near(d, b)), None)):
+        n += 3 if _plain(d) == _plain(b) else 2            # 用數字冒充字母（paypa1）一定是故意的；只是名字像的，不能單憑這點就說可疑
         why.append(f"寄件網址 {d} 和正牌的只差一兩個字母")
     if x.auth == "fail":
         n += 2
@@ -244,21 +272,25 @@ def suspicious(x: Letter) -> tuple[int, list]:
     if f := next((f for f in x.files if _RUN.search(f)), None):
         n += 3 if not re.search(r"\.html?$", f, re.I) else 2
         why.append(f"附件「{f[:40]}」是可以執行的檔案，不要打開")
-    body = f"{who}\n{x.text[:8000]}"
+    body = f"{who}\n{x.text[:8000]}\n{x.other[:4000]}"
     for rx, k, s in ((_ASK, 2, "要你提供密碼、卡號、驗證碼，或去買點數"), (_PRIZE, 2, "用中獎、退款或保證賺錢來引誘"), (_PRESS, 1, "用「馬上處理不然就停用」這種話催你")):
         if m := rx.search(body):
             if rx is _ASK and re.search(r"(不會|切勿|請勿|不要|絕不|never|not)[^。！\n]{0,16}$", body[max(0, m.start() - 24):m.start()], re.I):
                 continue                      # 「本行不會要求您提供密碼」是提醒，不是要密碼
+            if rx is _ASK and re.search(r"驗證碼|otp", m[0], re.I) and re.search(r"(驗證碼|code)[^\d\n]{0,12}\d{4,8}(?!\d)", body, re.I):
+                continue                      # 自己登入時寄來的驗證碼
             n += k
             why.append(s)
-    if no_orders(x.text)[1]:
+    if no_orders(f"{x.subject}\n{x.text}\n{x.other}")[1]:
         n += 2
         why.append("信裡夾了想指揮 AI 的句子，正常人不會這樣寫信")
     if x.reply_to and d and base(x.reply_to.rpartition("@")[2]) != d and base(x.reply_to.rpartition("@")[2]) in FREE:
         n += 1
         why.append("回信會寄到另一個免費信箱")
-    if x.auth == "pass" and d in official:
+    if x.auth == "pass" and (d in official or d.endswith(".gov.tw")):
         n = min(n, 2)                          # 正牌網址而且信箱驗證過，不算可疑
+    elif x.auth == "pass" and re.search(r"\.(com|org|edu)\.tw$", d):
+        n -= 1                                 # 這種網址要有公司或機構證明才申請得到，騙子少用
     return n, why
 
 
@@ -303,22 +335,30 @@ def due(x: Letter, today) -> str:
     return best[1].isoformat() if best else ""
 
 
-def judge(x: Letter, known=frozenset(), today=None) -> Verdict:
-    """known：以前往來過、或他自己說過是認識的人的地址。"""
+def asks(text) -> bool:
+    """信裡有沒有請人回覆。"""
+    return bool(_REPLY.search(text or ""))
+
+
+def judge(x: Letter, senders=None, today=None) -> Verdict:
+    """senders：他自己分過類的寄件人 {地址: 分類}。"""
     today = today or dt.date.today()
     n, why = suspicious(x)
     if n >= 3:
         return Verdict("可疑", why)
     body = f"{x.subject}\n{x.text[:6000]}"
-    friend = x.addr in known
+    his = (senders or {}).get(x.addr, "")
+    friend = his == "要處理"
     robot = bool(_ROBOT.search(x.addr.partition("@")[0])) or x.bulk
     when = due(x, today)
     # 廣告裡的「優惠到期日」不是帳單
     sale = len({m[0].lower() for m in _SALE.finditer(body)})
-    if not friend and x.bulk and sale >= 2 and not re.search(r"(應繳|繳款|繳費|帳單|保費|invoice)", x.subject, re.I):
+    if not his and x.bulk and sale >= 2 and not re.search(r"(應繳|繳款|繳費|帳單|保費|invoice)", x.subject, re.I):
         return Verdict("廣告", ["大量寄送的信，內容是促銷"])
-    if _BILL.search(body) and (when or re.search(r"(應繳|帳單|繳款|繳費|保費|續保|稅單|invoice)", x.subject, re.I)):
+    if his in ("", "廣告", "帳單和期限") and _BILL.search(body) and (when or re.search(r"(應繳|帳單|繳款|繳費|保費|續保|稅單|invoice)", x.subject, re.I)):
         return Verdict("帳單和期限", [f"寫著期限 {when}" if when else "是帳單或繳費通知，信裡沒有找到明確的期限"] + why, when)
+    if his and not friend:
+        return Verdict(his, [HIS] + why, when)
     ask = bool(_REPLY.search(x.text[:3000]))
     if friend or (not robot and x.name and (x.thread or ask)):
         return Verdict("要處理", ["是認識的人寄的" if friend else "看起來是真人寄的" + ("，在等你回覆" if ask else "")] + why, when, ask)

@@ -47,7 +47,8 @@ class DB:
 
     def _upgrade(self):
         """舊版的資料庫補上新欄位；以前的聊天收成一個對話。"""
-        for table, col, kind in (("chat", "conv", "INTEGER"), ("chat", "cards", "TEXT"), ("memory", "key", "TEXT NOT NULL DEFAULT ''"), ("convs", "practice", "TEXT NOT NULL DEFAULT ''")):
+        for table, col, kind in (("chat", "conv", "INTEGER"), ("chat", "cards", "TEXT"), ("memory", "key", "TEXT NOT NULL DEFAULT ''"), ("convs", "practice", "TEXT NOT NULL DEFAULT ''"),
+                                 ("mails", "answered", "INTEGER NOT NULL DEFAULT 0"), ("boxes", "more", "INTEGER NOT NULL DEFAULT 0")):
             if col not in [r["name"] for r in self.q(f"PRAGMA table_info({table})")]:
                 self.run(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         self.run("CREATE INDEX IF NOT EXISTS i_conv ON chat(conv)")

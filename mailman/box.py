@@ -39,9 +39,14 @@ class Box:
             raise BoxError("連不上信箱。請看看網路有沒有通，或等一下再試") from e
         try:
             self.m.login(user, password)
+        except imaplib.IMAP4.abort as e:
+            self.close()
+            raise BoxError("連不上信箱。請看看網路有沒有通，或等一下再試") from e
         except imaplib.IMAP4.error as e:
+            self.close()
             raise BoxError("登入沒有成功。請確認信箱地址，而且用的是「應用程式密碼」，不是平常登入的密碼") from e
         except OSError as e:
+            self.close()
             raise BoxError("連不上信箱。請看看網路有沒有通，或等一下再試") from e
         self.caps = set(self._ok(self.m.capability())[0].decode().upper().split())
 
@@ -63,7 +68,7 @@ class Box:
 
     # ---------- 收
     def new(self, last=0, validity=0, days=30, most=300, stop=lambda: False):
-        """回傳（信箱編號版本, 一封一封的信）。第一次只拿最近 days 天、最多 most 封最新的。"""
+        """回傳（信箱編號版本, 一封一封的信, 這次沒拿完還剩幾封）。第一次只拿最近 days 天、最多 most 封最新的。"""
         v = self._open("INBOX")
         first = not last or v != validity
         if first:
@@ -72,25 +77,38 @@ class Box:
         else:
             q = f"UID {last + 1}:*"
         ids = sorted(x for x in map(int, (self._ok(self.m.uid("SEARCH", None, q))[0] or b"").split()) if x > last)
-        return v, self._each(ids[-most:] if first else ids[:most], stop)       # 之後每次從舊的開始，剩下的下次再拿，不會漏
+        return v, self._each(ids[-most:] if first else ids[:most], stop), 0 if first else max(0, len(ids) - most)       # 之後每次從舊的開始，剩下的下次再拿，不會漏
+
+    def now(self, first) -> tuple[list, list]:
+        """收件匣裡從 first 號開始，現在還在的信、已經回覆過的信。你在手機或網頁上刪掉、回過的，這裡才會跟著變。"""
+        def ids(q):
+            return [x for x in map(int, (self._ok(self.m.uid("SEARCH", None, q))[0] or b"").split()) if x >= first]
+        return ids(f"UID {first}:*"), ids(f"UID {first}:* ANSWERED")
 
     def _each(self, ids, stop):
         for u in ids:
             if stop():
                 return
-            head = self._ok(self.m.uid("FETCH", str(u), "(RFC822.SIZE FLAGS)"))
-            line = b" ".join(x if isinstance(x, bytes) else x[0] for x in head if x)
-            m = re.search(rb"RFC822\.SIZE (\d+)", line)
-            if not m:
-                continue
-            n = int(m[1])
-            # 一律用 PEEK，看過也不會變成已讀
-            if n > BIG:
-                raw = self._body(u, "BODY.PEEK[HEADER]") + self._body(u, "BODY.PEEK[TEXT]<0.300000>")
-            else:
-                raw = self._body(u, "BODY.PEEK[]")
-            if raw:
-                yield Mail(u, raw, n, n > BIG, b"\\Seen" in line, b"\\Flagged" in line)
+            try:
+                m = self._one(u)
+            except BoxError:                       # 信箱交不出這一封：記下來往下走，不可以每次都卡在這裡
+                m = Mail(u, b"", 0, False, False, False)
+            if m:
+                yield m
+
+    def _one(self, u):
+        head = self._ok(self.m.uid("FETCH", str(u), "(RFC822.SIZE FLAGS)"))
+        line = b" ".join(x if isinstance(x, bytes) else x[0] for x in head if x)
+        m = re.search(rb"RFC822\.SIZE (\d+)", line)
+        if not m:
+            return None                        # 剛好被他在別的地方刪掉了
+        n = int(m[1])
+        # 一律用 PEEK，看過也不會變成已讀
+        if n > BIG:
+            raw = self._body(u, "BODY.PEEK[HEADER]") + self._body(u, "BODY.PEEK[TEXT]<0.300000>")
+        else:
+            raw = self._body(u, "BODY.PEEK[]")
+        return Mail(u, raw, n, n > BIG, b"\\Seen" in line, b"\\Flagged" in line)
 
     def _body(self, u, what) -> bytes:
         return next((x[1] for x in self._ok(self.m.uid("FETCH", str(u), f"({what})")) if isinstance(x, tuple)), b"")
@@ -101,24 +119,22 @@ class Box:
             m = re.match(rb'\((.*?)\) (?:"[^"]*"|NIL) (.+)$', x if isinstance(x, bytes) else b" ".join(x or ()))
             if m and rb"\trash" in m[1].lower():
                 return m[2].decode("ascii")
-        raise BoxError("找不到這個信箱的垃圾桶，為了安全不動任何信")
+        raise BoxError("找不到這個信箱的垃圾桶，所以不動任何信。如果是 Gmail，請到網頁版的「設定 → 標籤」，把「垃圾桶」的「在 IMAP 中顯示」打勾")
 
     def _message_id(self, u) -> str:
         h = self._body(u, "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]").decode("utf-8", "replace")
         return re.sub(r"\s+", "", h.partition(":")[2])
 
     def _move(self, src, dst, items, validity=None):
-        """items：[(uid, message_id)]。每一封都先核對身分，對不上就不動。回傳成功的 message_id。"""
+        """items：[(uid, message_id)]。每一封都先核對身分，對不上就不動。成功一封就交出那一封的 (uid, message_id)。"""
         if "MOVE" not in self.caps:
             raise BoxError("這個信箱不支援安全的搬移，所以不動任何信")
         v = self._open(src, write=True)
         if validity is not None and v != validity:
             raise BoxError("信箱的編號換過了，請先重新收信")
-        done = []
         for u, mid in items:
             if mid and self._message_id(u) == mid and self.m.uid("MOVE", str(u), dst)[0] == "OK":
-                done.append(mid)
-        return done
+                yield u, mid
 
     def to_trash(self, items, validity):
         return self._move("INBOX", self.trash_name(), items, validity)

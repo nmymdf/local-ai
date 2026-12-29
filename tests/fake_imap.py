@@ -5,7 +5,7 @@ import re, socket, threading
 class FakeBox:
     def __init__(self, user="a@gmail.com", password="app pass word", move=True, trash=True):
         self.user, self.password, self.move, self.trash = user, password, move, trash
-        self.box = {"INBOX": {}, '"[Gmail]/&V4NXPmh2-"': {}, "Work": {}}; self.next, self.validity, self.log, self.seen = 1, 77, [], set()
+        self.box = {"INBOX": {}, '"[Gmail]/&V4NXPmh2-"': {}, "Work": {}}; self.next, self.validity, self.log, self.seen = 1, 77, [], set(); self.answered, self.refuse, self.cut_after = set(), set(), None
         self.s = socket.create_server(("127.0.0.1", 0)); self.port = self.s.getsockname()[1]
         threading.Thread(target=self._serve, daemon=True).start()
 
@@ -29,6 +29,7 @@ class FakeBox:
         say(b"* OK ready")
         for line in f:
             t = line.decode("latin-1").rstrip("\r\n"); self.log.append(re.sub(r"(LOGIN \S+) .*", r"\1 ***", t)); tag, _, rest = t.partition(" "); up = rest.upper()
+            if self.cut_after == 0 and up.startswith("UID MOVE"): break
             if up.startswith("CAPABILITY"): say(b"* CAPABILITY IMAP4REV1 UIDPLUS" + (b" MOVE" if self.move else b"")); say(f"{tag} OK done".encode())
             elif up.startswith("LOGIN"):
                 login = rest.split(" ", 2)[1].strip('"') == self.user and rest.split(" ", 2)[2].strip('"') == self.password
@@ -46,11 +47,13 @@ class FakeBox:
             elif up.startswith("UID SEARCH"):
                 ids = sorted(self.box[cur]); m = re.search(r"UID (\d+):\*", rest)
                 if m: ids = [i for i in ids if i >= int(m[1])] or ids[-1:]           # 真的信箱就是這樣：沒有新信會回最後一封
+                if 'ANSWERED' in rest: ids = [i for i in ids if i in self.answered]
                 m = re.search(r'Message-ID "(.+)"', rest)
                 if m: ids = [i for i in ids if m[1].encode() in self.box[cur][i]]
                 say(("* SEARCH " + " ".join(map(str, ids))).encode()); say(f"{tag} OK done".encode())
             elif up.startswith("UID FETCH"):
                 u = int(rest.split()[2]); raw = self.box[cur].get(u)
+                if u in self.refuse: say(f"{tag} NO [SERVERBUG] internal error".encode()); continue
                 if raw is None: say(f"{tag} OK done".encode()); continue
                 head, _, body = raw.partition(b"\r\n\r\n")
                 if "RFC822.SIZE" in up: say(f"* 1 FETCH (UID {u} RFC822.SIZE {len(raw)} FLAGS ({'\\Seen' if u in self.seen else ''}))".encode())
@@ -62,6 +65,6 @@ class FakeBox:
             elif up.startswith("UID MOVE"):
                 p = rest.split(" ", 3); u, dst = int(p[2]), p[3]
                 if ro or dst not in self.box or u not in self.box[cur]: say(f"{tag} NO refused".encode()); continue
-                self.box[dst][self.next] = self.box[cur].pop(u); self.next += 1; say(f"{tag} OK moved".encode())
+                self.box[dst][self.next] = self.box[cur].pop(u); self.next += 1; self.cut_after = self.cut_after and self.cut_after - 1; say(f"{tag} OK moved".encode())
             else: say(f"{tag} BAD what".encode())
         c.close()

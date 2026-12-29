@@ -166,7 +166,11 @@ class Setup(QWidget):
             w.hide()
             w.setParent(None)
             w.deleteLater()
-        for n in self.keep.names():
+        try:
+            names = self.keep.names()
+        except ValueError as e:
+            return self.say(str(e), True)
+        for n in names:
             f = QFrame()
             f.setObjectName("card")
             h = QHBoxLayout(f)
@@ -178,7 +182,10 @@ class Setup(QWidget):
     def drop(self, u):
         if QMessageBox.question(self, "中斷連接", f"要中斷 {u} 嗎？\n\n收信員會忘掉密碼，小管家也會拿掉存在這台電腦的信。\n信箱裡的信不受影響。",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
-            self.keep.drop(u)
+            try:
+                self.keep.drop(u)
+            except (OSError, ValueError) as e:
+                return self.say(f"沒有成功：{e}", True)
             self.load()
             self.say(f"已經中斷 {u}。如果不再使用，記得也到信箱網站刪掉那組應用程式密碼。")
 
@@ -186,7 +193,11 @@ class Setup(QWidget):
         """先存（會檢查格式）再真的登入一次；登不進去就不留。"""
         if self.t and self.t.isRunning():
             return
-        user, kind, old = self.user.text().strip().lower(), self.kind, {n["user"] for n in self.keep.names()}
+        user, kind, old = self.user.text().strip().lower(), self.kind, set()
+        try:
+            old = {n["user"] for n in self.keep.names()}
+        except ValueError:                         # 設定檔壞了也要能重新連接
+            pass
         try:
             host, pw = self.keep.check(kind, user, self.pw.text())
         except ValueError as e:

@@ -6,12 +6,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 from .. import letters, post, scan
 
 TABS = {"要處理": ("要處理",), "帳單和期限": ("帳單和期限",), "可疑": ("可疑",), "廣告": ("廣告",), "其他": ("通知", "看不準")}
 STEP = 60
+LOST = "找不到收信員（LocalMailman.exe）。請把整個資料夾一起解壓縮，兩支程式要放在一起。"
 
 
 def mailman_cmd(what, home) -> list[str]:
@@ -50,8 +51,7 @@ class Row(QFrame):
         top.addWidget(who, 1)
         top.addWidget(lab((r["user"].split("@")[1].split(".")[0].capitalize() + "　" if many else "") + r["day"][5:10].replace("-", "/"), "sub"), 0, Qt.AlignTop)
         t.addLayout(top)
-        why = json.loads(r["why"])
-        t.addWidget(lab("；".join(why), "bad" if post.group(r) == "可疑" else "sub", True))
+        t.addWidget(lab("；".join(post.why(r)), "bad" if post.group(r) == "可疑" else "sub", True))
         h.addLayout(t, 1)
         self.v.addLayout(h)
 
@@ -73,6 +73,7 @@ class MailPage(QWidget):
         super().__init__()
         from .app import btn, lab, quiet_bar, scroller
         self.m, self.db, self.tab, self.limit, self.picked, self.going, self.setup = main, main.db, "要處理", STEP, set(), None, None
+        self.man, self.stop, self.moving = None, False, False
         self.setObjectName("page")
         v = QVBoxLayout(self)
         v.setContentsMargins(28, 22, 14, 22)        # 右邊 14 留給捲軸
@@ -110,13 +111,13 @@ class MailPage(QWidget):
     # ---------- 顯示
     def rows(self, tab):
         if tab == "垃圾桶":
-            return self.db.q("SELECT * FROM mails WHERE state='trash' ORDER BY day DESC")
+            return post.thrown(self.db)
         return [r for r in self.all_in if post.group(r) in TABS[tab]]
 
     def load(self, keep=False):
         from .app import Card, btn, empty, lab
         boxes = self.db.q("SELECT * FROM boxes ORDER BY user")
-        self.all_in = post.listing(self.db, most=5000)
+        self.all_in = post.listing(self.db)
         n = {t: len(self.rows(t)) for t in (*TABS, "垃圾桶")}
         if not n["垃圾桶"] and self.tab == "垃圾桶":
             self.tab = "要處理"
@@ -160,8 +161,7 @@ class MailPage(QWidget):
         self.b_all.setVisible(bool(rows))
         self.b_back.setVisible(self.tab == "垃圾桶")
         if keep:
-            QApplication.processEvents()
-            self.area.verticalScrollBar().setValue(at)
+            QTimer.singleShot(0, lambda: self.area.verticalScrollBar().setValue(at))       # 等排好版再回到原來的位置
 
     def show_tab(self, t):
         self.tab, self.limit = t, STEP
@@ -195,7 +195,7 @@ class MailPage(QWidget):
             w.body.deleteLater()
             w.body = None
             return
-        r, bad = w.r, post.group(w.r) == "可疑"
+        r, bad = post.one(self.db, w.r["id"]), post.group(w.r) == "可疑"
         w.body = b = QWidget()
         b.setCursor(Qt.ArrowCursor)
         v = QVBoxLayout(b)
@@ -241,7 +241,7 @@ class MailPage(QWidget):
     def regroup(self, r, k):
         post.regroup(self.db, [r["id"]], k)
         self.load(True)
-        self.msg.setText(f"改到「{k}」了。" + (f"以後 {r['addr']} 寄來的都當成認識的人。" if k == "要處理" and r["addr"] else ""))
+        self.msg.setText(f"改到「{k}」了。" + ("" if not r["addr"] or k == "可疑" else f"以後 {r['addr']} 寄來的都當成認識的人。" if k == "要處理" else f"以後 {r['addr']} 寄來的也會分在這裡" + ("，帳單除外。" if k == "廣告" else "。")))
 
     def note(self, r, out):
         t = f"{(r['name'] or r['addr'])[:20]}：{r['subject'][:40]}"
@@ -271,8 +271,17 @@ class MailPage(QWidget):
         self.m.job(lambda j: work(engine, r, what, name, lambda: j.halt), end, fail=lambda m: end("沒有成功：" + m))
 
     # ---------- 收信、丟信
+    def halt(self):
+        """停止收信。就算信箱沒有回應，也會馬上停。"""
+        self.stop = True
+        if self.man:
+            self.man.halt()
+
     def _man(self):
-        return post.Mailman(mailman_cmd("--serve", self.m.data_dir), flags=0x08000000 if os.name == "nt" else 0)
+        try:
+            return post.Mailman(mailman_cmd("--serve", self.m.data_dir), flags=0x08000000 if os.name == "nt" else 0)
+        except OSError as e:
+            raise post.MailError(LOST) from e
 
     def _busy(self, on, text=""):
         self.going = "mail" if on else None
@@ -286,24 +295,29 @@ class MailPage(QWidget):
         if self.setup and self.setup.poll() is None:
             self.msg.setText("「連接信箱」的視窗已經打開了。")
             return
+        if self.going:
+            self.msg.setText("我還在忙上一件事，等一下再按一次。")
+            return
         try:
             self.setup = subprocess.Popen(mailman_cmd("--setup", self.m.data_dir))
         except OSError:
-            self.msg.setText("找不到收信員（LocalMailman.exe）。請把整個資料夾一起解壓縮。")
+            self.msg.setText(LOST)
             return
         self.msg.setText("連接信箱的視窗打開了，設定好就關掉它，我會自動收信。")
         self.going = "setup"
         def wait(j):
             while self.setup.poll() is None and not j.halt:
                 j.msleep(200)
-        def done(_):
+            return not j.halt
+        def done(ok):
             self.going = None
-            self.get()
+            if ok:                                        # 小管家要關了就不要再去收信
+                self.get()
         self.m.job(wait, done)
 
     def get(self):
         if self.going == "mail":
-            self.stop = True
+            self.halt()
             return
         if self.going:
             return
@@ -311,18 +325,27 @@ class MailPage(QWidget):
         self._busy(True, "收信員正在連你的信箱…")
 
         def work(j):
-            man = self._man()
+            man = self.man = self._man()
             try:
                 names = man.ask(do="names")["names"]
                 post.sync(self.db, names)
                 got, bad = 0, []
                 for b in names:
+                    u, base = b["user"], got
                     try:
-                        got += post.fetch(self.db, man, b["user"], lambda n, u=b["user"]: j.progress.emit((u, n)), stop=lambda: self.stop or j.halt)
+                        while True:                       # 積了很多封就一批一批拿，拿完為止
+                            n = post.fetch(self.db, man, u, lambda n: j.progress.emit((u, got - base + n)), stop=lambda: self.stop or j.halt)
+                            got += n
+                            if not n or not self.db.one("SELECT more FROM boxes WHERE user=?", (u,))["more"]:
+                                break
                     except post.MailError as e:
-                        bad.append(f"{b['user']}：{e}")
+                        if man.halted:
+                            bad.append(str(e))
+                            break
+                        bad.append(f"{u}：{e}")
                 return len(names), got, bad
             finally:
+                self.man = None
                 man.close()
 
         def ok(x):
@@ -339,7 +362,8 @@ class MailPage(QWidget):
             return
         names = "\n".join("・" + (r["name"] or r["addr"])[:16] + "　" + (r["subject"] or "")[:24] for r in self.rows(self.tab) if r["id"] in self.picked)
         lines = names.split("\n")
-        q = f"要把這 {len(ids)} 封丟到信箱的垃圾桶嗎？\n\n" + "\n".join(lines[:8]) + (f"\n……還有 {len(lines) - 8} 封" if len(lines) > 8 else "") + "\n\n丟了還可以從「垃圾桶」搬回來。"
+        care = sum(post.group(r) in ("要處理", "帳單和期限") for r in self.rows(self.tab) if r["id"] in self.picked)
+        q = f"要把這 {len(ids)} 封丟到信箱的垃圾桶嗎？\n\n" + "\n".join(lines[:8]) + (f"\n……還有 {len(lines) - 8} 封" if len(lines) > 8 else "") + (f"\n\n注意：裡面有 {care} 封是要處理的信或帳單。" if care else "") + "\n\n丟了還可以從「垃圾桶」搬回來。"
         if QMessageBox.question(self, "丟到垃圾桶", q, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self._move(ids, lambda man: post.to_trash(self.db, man, ids, post.approve(ids)), "丟了 {done} 封。", "正在丟到垃圾桶…")
@@ -355,6 +379,7 @@ class MailPage(QWidget):
     def _move(self, ids, fn, good, doing):
         self._busy(True, doing)
         self.b_get.setEnabled(False)
+        self.moving = True
 
         def work(j):
             man = self._man()
@@ -364,9 +389,10 @@ class MailPage(QWidget):
                 man.close()
 
         def end(t):
+            self.moving = False
             self.b_get.setEnabled(True)
             self._busy(False, t)
             self.picked.clear()
             self.load()
             self.msg.setText(t)
-        self.m.job(work, lambda r: end(good.format(**r) + (f"有 {r['left']} 封對不上，為了安全沒有動。" if r["left"] else "")), fail=lambda t: end(t))
+        self.m.job(work, lambda r: end(good.format(**r) + (f"有 {r['left']} 封核對不到，為了安全沒有動，請到信箱網站處理。" if r["left"] else "")), fail=lambda t: end(t))

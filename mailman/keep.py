@@ -42,6 +42,10 @@ def _open(s: str) -> str:
     return (_dpapi(b, False) if os.name == "nt" else b[::-1]).decode()
 
 
+class Broken(ValueError):
+    pass
+
+
 class Keep:
     def __init__(self, home):
         self.f = Path(home) / "mailman.json"
@@ -49,8 +53,12 @@ class Keep:
     def _load(self) -> dict:
         try:
             return json.loads(self.f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return {}
+        except ValueError as e:                         # 讀不到不等於沒有，不可以當成「都中斷了」，不然存好的信會被拿掉
+            raise Broken("收信員的設定檔壞了，請到「信箱設定」重新連接信箱") from e
+        except OSError as e:
+            raise ValueError("收信員的設定檔暫時讀不到，請等一下再試") from e
 
     def _save(self, d):
         self.f.parent.mkdir(parents=True, exist_ok=True)
@@ -76,7 +84,12 @@ class Keep:
 
     def put(self, kind, user, password):
         user, password = user.strip().lower(), self.check(kind, user, password)[1]
-        self._save({**self._load(), user: {"kind": kind, "seal": _seal(password)}})
+        try:
+            d = self._load()
+        except Broken:                                  # 壞掉的留著備查，從頭存一份新的
+            os.replace(self.f, self.f.with_suffix(".bad"))
+            d = {}
+        self._save({**d, user: {"kind": kind, "seal": _seal(password)}})
 
     def drop(self, user):
         self._save({k: v for k, v in self._load().items() if k != user})
@@ -85,4 +98,7 @@ class Keep:
         v = self._load().get(user)
         if not v:
             raise ValueError("還沒有連接這個信箱")
-        return HOSTS[v["kind"]], _open(v["seal"])
+        try:
+            return HOSTS[v["kind"]], _open(v["seal"])
+        except (OSError, ValueError) as e:
+            raise ValueError("Windows 解不開這個信箱的密碼（換過電腦或重灌會這樣），請到「信箱設定」重新連接") from e

@@ -6,7 +6,7 @@ import re
 from . import care, learn, practice, rules
 from .llm import LLMError
 from .sensitive import scrub
-from . import inside
+from . import inside, post
 from .tools import READING, SPECS, specs, Toolbox, _clean_words as tools_words
 
 WEEK = "一二三四五六日"
@@ -371,6 +371,8 @@ class Agent:
         if not worry and re.search(r"多少|幾|什麼|哪|誰|怎麼|嗎|有沒有|是不是|何時|[？?]|查|找|\b(what|when|where|who|how|which)\b", user, re.I) and (ws := inside.mentioned(self.db, user)):
             self._hint = "\n\n（提示：這台電腦的文件裡有寫到「" + "」「".join(ws) + "」。如果跟問題有關，先用 search_inside 翻過再回答，不要憑印象。）"
         self._mail = not worry and bool(re.search(r"(?<![相自迷誠威守通電中微書])信(?![用任心念義仰託徒號])|郵件|e-?mail|寄來|\bmail|帳單|要繳|繳費|繳款", user, re.I)) and not re.search(r"寫.{0,8}信(?!.{0,6}(寫|說|講)?什麼)", user) and self.db.one("SELECT 1 FROM boxes") is not None
+        if not worry and not self._mail and not self._hint and self.db.one("SELECT 1 FROM boxes") and re.search(r"多少|幾|什麼|哪|誰|嗎|有沒有|何時|[？?]", user) and post.mentioned(self.db, user):
+            self._mail = True                 # 文件裡沒有，但信裡寫過
         if self._mail:
             self._hint = "\n\n（提示：信箱裡的信要用 mail_list 看，不要憑印象。）"
         return self._hint
