@@ -4,13 +4,14 @@ from __future__ import annotations
 import os
 import subprocess
 
-RULE = "LocalButler-Block"      # 用英文，中文名稱在 netsh 會出問題
+RULE = "LocalButler-Block"
 
 
 def rule_names(exes) -> list[tuple[str, str]]:
     return [(f"{RULE}-{os.path.splitext(os.path.basename(e))[0]}-{d}", d) for e in exes for d in ("out", "in")]
 
 
+# 一定要用 realpath：防火牆不認得 C:＼Users＼RUNNER~1 這種短路徑，會加不成功
 def commands(exes) -> list[list[str]]:
     cmds = []
     for e in exes:
@@ -18,7 +19,7 @@ def commands(exes) -> list[list[str]]:
             name = f"{RULE}-{os.path.splitext(os.path.basename(e))[0]}-{d}"
             cmds.append(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={name}"])
             cmds.append(["netsh", "advfirewall", "firewall", "add", "rule", f"name={name}", f"dir={d}",
-                         "action=block", f"program={os.path.abspath(e)}", "enable=yes", "profile=any"])
+                         "action=block", f"program={os.path.realpath(e)}", "enable=yes", "profile=any"])
     return cmds
 
 
