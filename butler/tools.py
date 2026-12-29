@@ -58,14 +58,16 @@ def _clean_words(w):
     if isinstance(w, str):
         w = re.split(r"[\s,，、]+", w)
     drop = {"檔案", "照片", "影片", "文件", "資料", "相片", "圖片", "音樂", "所有", "全部", "的", ""}
-    return [str(x).strip() for x in (w or []) if str(x).strip() not in drop][:6]
+    return list(dict.fromkeys(str(x).strip() for x in (w or []) if str(x).strip() not in drop))[:6]
 
 
-def query(db, a, order="最新"):
+def query(db, a, order="最新", any_word=False):
+    """any_word=False：每個字都要有；True：有其中一個就算。"""
     sql, v = "FROM files WHERE 1=1", []
-    for w in _clean_words(a.get("words")):
-        sql += " AND path LIKE ? ESCAPE '\\'"
-        v.append(like(w))
+    words = _clean_words(a.get("words"))
+    if words:
+        sql += " AND (" + (" OR " if any_word else " AND ").join(["path LIKE ? ESCAPE '\\'"] * len(words)) + ")"
+        v += [like(w) for w in words]
     if a.get("kind") in KIND_LIST:
         sql += " AND kind=?"
         v.append(a["kind"])
@@ -137,11 +139,22 @@ class Toolbox:
             return self.t_overview()
         sql, v, by = query(self.db, a, a.get("order", "最新"))
         t = self.db.one(f"SELECT COUNT(*) n,SUM(size) b {sql}", v)
+        loose = ""
+        if not t["n"]:                   # 一個都沒有時，一步一步放寬，並且老實說放寬了什麼
+            for what, b, anyw in (("只符合其中一個關鍵字", a, True), ("不限種類", {**a, "kind": None, "important": None}, True)):
+                if what == "只符合其中一個關鍵字" and len(_clean_words(a.get("words"))) < 2 or not _clean_words(a.get("words")):
+                    continue
+                s2, v2, _ = query(self.db, b, a.get("order", "最新"), anyw)
+                t2 = self.db.one(f"SELECT COUNT(*) n,SUM(size) b {s2}", v2)
+                if t2["n"]:
+                    sql, v, t, loose = s2, v2, t2, what
+                    break
         rows = self.db.q(f"SELECT * {sql} ORDER BY {by},id LIMIT 200", v)
         card = {"type": "files", "total": t["n"], "bytes": t["b"] or 0, "rows": [dict(r) for r in rows]} if rows else None
-        return {"共找到": t["n"], "總大小": human(t["b"]),
+        return {"共找到": t["n"], "總大小": human(t["b"]), **({"注意": "完全符合的一個都沒有，這些是放寬後的結果：" + loose} if loose else {}),
                 "前幾個": [{"編號": r["id"], "名稱": r["name"], "資料夾": os.path.relpath(r["folder"], r["root"]),
-                         "日期": (r["taken"] or dt.datetime.fromtimestamp(r["mtime"]).strftime("%Y-%m-%d"))[:10], "種類": r["kind"],
+                         **({"拍攝日": r["taken"][:10]} if r["taken"] and "推測" not in r["date_source"] else
+                            {"檔案修改日": dt.datetime.fromtimestamp(r["mtime"]).strftime("%Y-%m-%d")}), "種類": r["kind"],
                          **({"重要": r["important"]} if r["important"] else {})} for r in rows[:8]]}, card
 
     def t_read_document(self, a):

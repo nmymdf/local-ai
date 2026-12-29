@@ -280,3 +280,62 @@ def test_card_number_never_stored(env, tmp_path):
     assert "4111" not in str(e.seen) and "4111" not in str([tuple(r) for r in db.q("SELECT * FROM chat")])
     db.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     assert b"4111 1111" not in Path(db.path).read_bytes()
+
+
+def test_compare_disks(env, tmp_path):
+    db, root = env
+    copy = tmp_path / "copy"
+    shutil.copytree(root, copy)
+    (copy / "音樂" / "老歌.mp3").unlink()
+    (copy / "雜" / "報價單.txt").write_text("二", encoding="utf-8")       # 大小一樣、內容不同
+    scan.scan(db, copy)
+    r = scan.compare(db, root, copy)
+    assert [Path(x).name for x in r["missing"]] == ["老歌.mp3"] and len(r["different"]) == 1 and not r["unread"]
+    assert scan.compare(db, root, copy, content=False)["different"] == []
+
+
+def test_cloud_files_not_read(tmp_path, monkeypatch):
+    p = tmp_path / "d"; p.mkdir(); (p / "a.jpg").write_bytes(b"1"); (p / "b.jpg").write_bytes(b"1")
+    monkeypatch.setattr(guard, "cloud_only", lambda st: True)
+    monkeypatch.setattr(dates, "best_date", lambda *a: pytest.fail("不該讀內容"))
+    db = DB(tmp_path / "x.db"); scan.scan(db, p); scan.hash_duplicates(db)
+    assert not db.q("SELECT 1 FROM files WHERE quick IS NOT NULL OR locked=''")
+
+
+def test_search_relaxes_honestly(env):
+    from butler.tools import Toolbox
+    t = Toolbox(env[0])
+    r, c = t.run("search_files", {"words": ["租約", "租約", "lease"], "kind": "文件"})
+    assert r["共找到"] == 1 and "放寬" in r["注意"]
+    assert "注意" not in t.run("search_files", {"words": ["租約", "租約"]})[0]
+    r, c = t.run("search_files", {"words": ["巴黎"]})
+    assert r["共找到"] == 0 and c is None
+
+
+def test_reply_guards(env):
+    import datetime as dt
+    from butler.agent import Agent, fix_dates
+    db, root = env
+    allow(db, root)
+    tm = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+    assert fix_dates("明天（2000-01-02）") == f"明天（{tm}）" and "2000" in fix_dates("大後天的明天 2000-01-02")
+    e = FakeEngine(("suggest_plan", {"what": "照片影片"}), "計畫列好了。你直接說「同意」，我就開始搬。")
+    out = Agent(db, e).ask("整理照片")
+    assert out.startswith("計畫列好了。") and "直接說" not in out and "再按「同意，開始搬」" in out
+
+
+@pytest.mark.parametrize("s", ["照片已經全部整理好了，共 8 張。", "我都幫你搬完了", "已經刪掉重複的檔案"])
+def test_false_claims_removed(env, s):
+    from butler.agent import Agent
+    out = Agent(env[0], FakeEngine(s)).ask("弄好了嗎")
+    assert "還沒有動任何檔案" in out and s not in out
+
+
+@pytest.mark.parametrize("word", ["同意", "好，開始搬", "可以搬了"])
+def test_typing_agree_never_moves(env, word):
+    from butler.agent import Agent
+    db, root = env
+    allow(db, root)
+    before, cards = snap(root), []
+    a = Agent(db); a.ask("整理照片")
+    assert "打字不算數" in a.ask(word, on_card=cards.append) and cards[0]["type"] == "plan" and snap(root) == before

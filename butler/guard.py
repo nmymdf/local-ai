@@ -44,7 +44,13 @@ def is_link(p) -> bool:
         return True
     if stat.S_ISLNK(st.st_mode):
         return True
-    return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    # 只有這兩種是「通到別處」；OneDrive 的雲端檔案也有特殊標記，但不是連結，不能漏掉
+    return getattr(st, "st_reparse_tag", 0) in (0xA000000C, 0xA0000003)
+
+
+def cloud_only(st) -> bool:
+    """檔案內容只在雲端（OneDrive 等）。一讀就會觸發下載，所以只記名字，不碰內容。"""
+    return bool(getattr(st, "st_file_attributes", 0) & (0x400000 | 0x40000 | 0x1000))
 
 
 def system_reason(path, root=None) -> str:

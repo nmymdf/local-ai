@@ -81,7 +81,7 @@ def _store(con, e, st, root, folder, unit, sid):
     old = con.execute("SELECT id,size,mtime FROM files WHERE path=?", (e.path,)).fetchone()
     kind = classify.kind_of(e.name)
     imp = classify.importance(e.name, kind)
-    locked = guard.system_reason(e.path, root) or unit
+    locked = guard.system_reason(e.path, root) or unit or ("只存在雲端" if guard.cloud_only(st) else "")
     link = f"{st.st_dev}:{st.st_ino}" if st.st_nlink > 1 and st.st_ino else None
     if old and old["size"] == st.st_size and abs(old["mtime"] - st.st_mtime) < 0.001:
         con.execute("UPDATE files SET scan=?,root=?,kind=?,important=?,locked=?,hardlink=? WHERE id=?",
@@ -145,6 +145,38 @@ def hash_duplicates(db, progress=lambda i, n: None, stop=lambda: False):
     rows = con.execute(f"SELECT id,path,size,mtime FROM files WHERE {base} AND full IS NULL AND (size,quick) IN "
                        f"(SELECT size,quick FROM files WHERE {base} AND quick IS NOT NULL GROUP BY size,quick HAVING COUNT(*)>1)").fetchall()
     work("full", rows, lambda r: full_hash(r["path"], stop))
+
+
+def compare(db, src, dst, progress=lambda i, n: None, stop=lambda: False, content=True):
+    """核對複製有沒有完整：src 裡的每個檔案，dst 同樣位置都要有而且一樣。只讀不寫。
+    先各自掃描過才能比。content=True 會把兩邊整個讀一遍，最準但很久。"""
+    def table(root):
+        return {os.path.normcase(os.path.relpath(r["path"], root)): r for r in
+                db.con.execute("SELECT path,size,mtime,locked FROM files WHERE root=?", (root,))}
+    a, b = table(os.path.abspath(str(src))), table(os.path.abspath(str(dst)))
+    out = {"same": 0, "missing": [], "different": [], "unread": [], "extra": len(b.keys() - a.keys()), "checked": content}
+    for i, (rel, r) in enumerate(sorted(a.items())):
+        if stop():
+            raise Stopped()
+        o = b.get(rel)
+        if o is None:
+            out["missing"].append(r["path"])
+        elif o["size"] != r["size"]:
+            out["different"].append(r["path"])
+        elif content:
+            try:
+                same = r["locked"] != "只存在雲端" and full_hash(r["path"], stop) == full_hash(o["path"], stop)
+                if same:
+                    out["same"] += 1
+                else:
+                    out["different" if r["locked"] != "只存在雲端" else "unread"].append(r["path"])
+            except OSError:
+                out["unread"].append(r["path"])
+        else:
+            out["same"] += 1
+        if i % 50 == 0:
+            progress(i, len(a))
+    return out
 
 
 def duplicate_groups(db):
