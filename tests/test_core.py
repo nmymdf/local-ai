@@ -412,3 +412,17 @@ def test_can_refer_to_what_it_really_found(env):
 def test_more_simplified():
     from butler.agent import tw
     assert tw("物价上涨，只有后天") == "物價上漲，只有後天" and tw("乾淨、里程、皇后") == "乾淨、里程、皇后"
+
+
+def test_engine_picks_real_exe(tmp_path):
+    from butler import hardware as h
+    d = tmp_path / "engine" / "vulkan"; d.mkdir(parents=True)
+    for n in ("llama-server-impl.dll", "llama-server.exe", "llama-server.txt"):
+        (d / n).write_text("x")
+    assert h.engines(tmp_path) == [("vulkan", str(d / "llama-server.exe"))]
+
+
+def test_only_recommend_smooth_models():
+    from butler import hardware as h
+    assert "4B" in h.choose([("cpu", "b", [])], 16378, []).better.file
+    assert h.choose([("cpu", "b", [])], 5000, []).better is None

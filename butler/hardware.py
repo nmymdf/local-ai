@@ -69,15 +69,18 @@ def _ask(exe) -> list[GPU]:
 ORDER = ("cuda13", "cuda12", "vulkan", "cpu")
 
 
+def _exe(folder: Path):
+    """只認執行檔本身；旁邊還有 llama-server-impl.dll 這種零件，不能拿錯。"""
+    return next((str(folder / n) for n in ("llama-server.exe", "llama-server") if (folder / n).is_file()), None)
+
+
 def engines(base: Path) -> list[tuple[str, str]]:
     out = []
     for kind in ORDER:
-        exe = next(iter(sorted((base / "engine" / kind).glob("llama-server*"))), None)
-        if exe:
-            out.append((kind, str(exe)))
-    single = next(iter(sorted((base / "engine").glob("llama-server*"))), None)
-    if single:
-        out.append(("single", str(single)))
+        if exe := _exe(base / "engine" / kind):
+            out.append((kind, exe))
+    if exe := _exe(base / "engine"):
+        out.append(("single", exe))
     return out
 
 
@@ -139,7 +142,8 @@ def choose(gpus_by_engine, ram, models: list[Path], prefer="") -> Choice:
         c.model = str(pick)
     have = {p.name.lower() for p in models}
     now = known.get(Path(c.model).name.lower()).smart if c.model and Path(c.model).name.lower() in known else 0
-    up = [m for m in CATALOG if m.file.lower() not in have and m.smart > now and rate(m.mib, m.moe, c.gpu, ram)[0] >= (2 if now else 1)]
+    up = [m for m in CATALOG if m.file.lower() not in have and m.smart > now]
+    up = [m for m in up if rate(m.mib, m.moe, c.gpu, ram)[0] >= 2]          # 只推薦跑得順的
     c.better = max(up, key=lambda m: m.smart) if up else None
     if c.gpu:
         # 讓引擎自己把顯示卡塞滿，剩下放記憶體；小卡少留一點空間，才不會浪費
