@@ -320,7 +320,9 @@ def test_reply_guards(env):
     tm = (dt.date.today() + dt.timedelta(days=1)).isoformat()
     assert fix_dates("明天（2000-01-02）") == f"明天（{tm}）" and "2000" in fix_dates("大後天的明天 2000-01-02")
     e = FakeEngine(("suggest_plan", {"what": "照片影片"}), "計畫列好了。你直接說「同意」，我就開始搬。")
-    out = Agent(db, e).ask("整理照片")
+    a = Agent(db, e); out = a.ask("整理照片")
+    assert out.startswith("計畫列好了：8 個檔案") and "還沒有動任何檔案" in out and "再按「同意，開始搬」" in out
+    out = a._check2("計畫列好了。你直接說「同意」，我就開始搬。", True, lambda t: None, None)      # 小模型自己說的時候，照樣把關
     assert out.startswith("計畫列好了。") and "直接說" not in out and "再按「同意，開始搬」" in out
 
 
@@ -850,7 +852,7 @@ def test_plan_instead_of_asking_back(env):
     from butler.agent import Agent
     db, root = env; allow(db, root); cards = []
     e = ToolEngine(("overview", {}), "要按年份還是地點？", ("suggest_plan", {"what": "照片影片"}), "列好了，你看看。")
-    out = Agent(db, e).ask("幫我整理照片", on_card=cards.append); assert any(c["type"] == "plan" for c in cards) and e.musts == [False, False, True, False] and "看計畫" in out
+    out = Agent(db, e).ask("幫我整理照片", on_card=cards.append); assert any(c["type"] == "plan" for c in cards) and e.musts == [False, False, True] and "看計畫" in out
     e = ToolEngine("要按年份還是地點？", "還是想問你"); Agent(db, e).ask("幫我整理照片"); assert len(e.musts) == 2
 
 

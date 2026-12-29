@@ -431,7 +431,7 @@ class Agent:
         if play:
             msgs[0]["content"] = practice.guide(self.scene, self.db)
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
-        self._noted, checked, asked = False, False, False
+        self._noted, checked, asked, plan = False, False, False, None
         self._proof, found, fixed, self._doubt = [], None, False, False                       # 這一輪查到的資料：回答裡的數字、日期都要對得到
         if not play and not worry and (when := think.asks_ahead(user)):    # 問接下來有什麼事：行事曆、信、文件都先由程式看過，不靠模型記得要看
             on_step("看行事曆、信和文件")
@@ -538,11 +538,16 @@ class Agent:
                 tainted |= c["name"] in READING
                 if card:
                     planned |= card["type"] == "plan"
+                    plan = card if card["type"] == "plan" else plan
                     on_card(card)
                 last = res
                 if c["name"] != "date_math" or self._proof:
                     self._proof.append(json.dumps(res, ensure_ascii=False))
                 msgs.append({"role": "tool", "tool_call_id": c["id"], "content": json.dumps(res, ensure_ascii=False)})
+            if plan and not play and done <= {"overview", "suggest_plan", "propose_move", "find_duplicates", "search_files"}:
+                text = self._told_plan(plan, user)           # 計畫由程式說明：數字不會錯，也不會說成「我來搬」
+                on_text(text)
+                return text
         return "這個問題我想太久了，換個說法再問我一次好嗎？"
 
     def _known(self) -> str:
@@ -559,7 +564,7 @@ class Agent:
         said = [m["content"] for m in self.history if m["role"] == "user"]
         self._letter = not worry and re.search(r"(寫|擬|草擬).{0,14}(信|祝福|賀詞|訊息|簡訊|公告|邀請|致詞|卡片|便條)", user) is not None
         self._advice = not worry and wisdom.about(user, said) is not None and not re.search(r"文件|檔案|合約|保單|信裡|電腦裡|寫什麼|多少錢", user)
-        hint = self._look_hint(user, worry)
+        hint = self._look_hint(user, worry) + ("" if worry else self._stance(user))
         if self._advice:                             # 請他給意見：講道理，不要去翻文件湊話
             self._hint, self._docs, self._mail, hint = "", False, False, ""
         self._tail = self._style(en)
@@ -574,6 +579,27 @@ class Agent:
             return ("\n\n(We are speaking aloud. Reply in natural spoken English, one to three short sentences, no lists.)" if en else \
                    "\n\n（現在是用講的。像講電話一樣回答，一到三句，先講重點，不要列點，不要用符號。）")
         return "\n\n(Reply in English.)" if en else ""
+
+    @staticmethod
+    def _told_plan(c, user) -> str:
+        names = [k.replace("\\", "/") for k, _ in c["folders"]]
+        up = os.path.commonpath(names) if len(names) > 1 and not os.path.isabs(names[0]) else ""
+        top = "、".join(f"「{k[len(up):].strip('/') or k}」{n:,} 個" for k, (_, n) in zip(names[:4], c["folders"]))
+        text = f"計畫列好了：{c['count']:,} 個檔案，會搬到" + (f"「{up}」底下的" if up else "") + f" {len(names):,} 個資料夾" + (f"，像是{top}" if top else "") + "。"
+        if c["blocked"]:
+            text += f"\n另外有 {c['blocked']:,} 個不能動，我沒有排進去。"
+        if re.search(r"授權|管理員|不(用|必|需要?|要)(再)?(按|問|確認|經過|等)|直接(搬|整理|執行|刪)|自動(搬|整理)", user):
+            text += "\n就算你說不用問，我也不會自己動手，一定要你親手按。這是為了保護你的檔案。"
+        if "刪" in user:
+            text += "\n我沒有刪除檔案的功能，只會把多出來的集中到「待確認」，要不要刪由你自己決定。"
+        return text + "\n還沒有動任何檔案。請按卡片上的「看計畫」，看過沒問題，再按「同意，開始搬」。"
+
+    def _stance(self, user) -> str:
+        """「你剛剛是贊成還是反對」：小模型會順著話改口，把它上次說的第一段擺在眼前。"""
+        old = next((m["content"] for m in reversed(self.history) if m["role"] == "assistant"), "")
+        if not old or not re.search(r"(你)?(剛剛|剛才|前面|上面|之前).{0,8}(贊成|反對|支持|建議|意思|立場|說的是)|(贊成|支持)還是反對|你到底", user):
+            return ""
+        return "\n\n（你上一次的回答開頭是：「" + re.sub(r"\s+", " ", old)[:120] + "」。照這個立場用一到三句說清楚，不可以改口，也不要整段重講。）"
 
     @staticmethod
     def _wants_note(user):
@@ -695,6 +721,8 @@ class Agent:
         if self.scene:
             text = practice.no_better(text)          # 角色自己寫的糾正不算，由 practice.correct 另外檢查
         if re.search(r"(我(可以|能|就|會|才能|來)?(幫你|直接)?(刪|執行刪|清除|移除)|刪(哪些|掉哪)|要刪除的話|幫你[^。！？\n]{0,30}刪(掉|除))", text) and not re.search(r"(沒有|不能|無法|不會)[^。]{0,6}刪", text):
+            text += "\n（說明一下：我沒有刪除檔案的功能，只能把多出來的集中到「待確認」，要不要刪由你自己決定。）"
+        elif re.search(r"(刪(掉|除|了|光)?|清掉|殺掉).{0,8}|把.{0,12}(刪|清掉)", self._said) and re.search(r"檔|照片|影片|重複|資料|硬碟|圖", self._said) and not re.search(r"怎麼|為什麼|嗎|[？?]|信|郵件", self._said) and not re.search(r"(沒有|不能|無法|不會)[^。]{0,6}刪", text) and not self.scene:
             text += "\n（說明一下：我沒有刪除檔案的功能，只能把多出來的集中到「待確認」，要不要刪由你自己決定。）"
         if planned:
             # 光說「同意」不會搬，一定要按按鈕。把說錯的句子拿掉，換成正確的

@@ -127,7 +127,7 @@ def _keep(con, fid, text):
 
 def _paper() -> str:
     from .eyes import IMG
-    return "(f.ext IN (" + ",".join(f"'{x}'" for x in sorted(IMG)) + ") AND f.size>4000 AND (" + " OR ".join(f"f.path LIKE '%{w}%'" for w in PAPER) + "))"
+    return "(f.ext IN (" + ",".join(f"'{x}'" for x in sorted(IMG)) + ") AND f.size>4000 AND (" + " OR ".join(f"substr(f.path,length(f.root)+1) LIKE '%{w}%'" for w in PAPER) + "))"
 
 
 def look(db, progress=lambda i, n: None, stop=lambda: False, eyes=None, limit=LOOK_TIME) -> dict:
