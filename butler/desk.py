@@ -9,10 +9,11 @@ import os
 import re
 import shutil
 from pathlib import Path
-from . import guard, hands, plans, reader, think
+from . import guard, hands, inside, plans, reader, think
 from .letters import no_orders
 
 IMG = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".gif"}
+DOCS = set(inside.KINDS)
 _HEAD = r"^\s*(?:小管家)?[，, ]*(?:請|麻煩)?(?:你)?(?:幫我|替我|可以)?\s*(?:把|將)?\s*"
 _TAIL = r"\s*(?:給我|好嗎|可以嗎|吧|嗎|一下|，?謝謝)?[。！!？?\s]*$"
 _N = r"[\d一二兩三四五六七八九十]{1,4}"
@@ -455,7 +456,7 @@ def do(db, engine, job, last=(), on_card=lambda c: None, on_step=lambda s: None,
             on_card({"type": "plan", "plan": pid, "title": f"改名：{m['n'].strip()}", "count": len(mv), "blocked": len(bad), "folders": []})
             return "改名的計畫列好了，還沒有動任何檔案：\n" + "\n".join(f"・{os.path.basename(x['src'])} → {os.path.basename(x['dst'])}" for x in mv[:6]) + (f"\n・……一共 {len(mv)} 個" if len(mv) > 6 else "") + "\n請按「看計畫」，看過沒問題，再按「同意，開始搬」。改完也可以整批復原。"
         if k == "compare":
-            a, b = (pick(db, m[x], None, last, many=False)[0] for x in ("a", "b"))
+            a, b = (pick(db, m[x], DOCS | IMG, last, many=False)[0] for x in ("a", "b"))
             if a["path"] == b["path"]:
                 raise Unsure("這兩個名字找到的是同一個檔案。另一份的檔名是什麼？", [a])
             on_step("比對兩份文件")
@@ -479,13 +480,17 @@ def do(db, engine, job, last=(), on_card=lambda c: None, on_step=lambda s: None,
             t = hands.target(db, what) if not _IT.match(what) else {}
             if t.get("none") or (not t and not last):
                 return None                                     # 不是在講檔案，例如「幫我抓這本書的重點」
-            r = pick(db, what, None, last, many=False)[0]
+            r = pick(db, what, DOCS | IMG, last, many=False)[0]
+            if re.search(r"人生|生命|這本書|這部|比賽|規則|課|演講", what) and r["ext"] in IMG:
+                return None
             x = reader.read(r["path"], 60_000, look=True, stop=stop, tell=lambda i, n: on_step(f"看掃描件 {i}／{n} 頁"))
             on_card(_files([r]))
             if not x["ok"]:
                 return f"「{r['name']}」我讀不到：{x['why']}。"
             return gist(engine, r["name"], x["text"], stop, lambda i, n: on_step(f"讀第 {i} 段，共 {n} 段")) + ("\n（文件很長，只讀了前面六萬字。）" if x["cut"] else "") if engine else None
     except Unsure as e:
+        if k in ("compare", "gist", "small") and not re.search(r"檔|文件|照片|圖|pdf|合約|租約|保單|[「『\"]|\.\w{3,4}\b|剛才|這[幾些份張個]|那[幾些份張個]", m[0], re.I):
+            return None                                         # 「比較日本和韓國的泡麵」：就算有很多日本的檔案，也不是在講檔案
         if not e.rows and (k == "merge" and m["k"] and "合" not in m[0] or not re.search(r"檔|文件|照片|圖|pdf|資料|合約|租約|保單|[「『\"]|\.\w{3,4}\b|剛才|這|那", m[0], re.I)):
             return None                                         # 「比較日本和韓國」「寫封信存成 PDF」：不是在講電腦裡的檔案
         if e.rows:

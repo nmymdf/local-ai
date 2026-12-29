@@ -140,3 +140,20 @@ def test_many_steps_in_chat(desk):
     assert [c["type"] for c in cards] == ["files", "files", "open"] and cards[-1]["path"].endswith(".pdf") and r.startswith("1. 做好了，3 張") and "一共 3 頁" in r and "3. 好，打開" in r
     n = len(list(out.rglob("*"))); r = a.ask("把水費和瓦斯費的檔案合併，再複製一份"); assert "先不做" in r and len(list(out.rglob("*"))) == n
     cards.clear(); a.ask("把租約書第2頁拆出來"); r = a.ask("打開它", on_card=cards.append); assert cards[0]["type"] == "open" and "第2頁" in r
+
+
+SMALL_TALK = """這家店幾點打開|你明天有空嗎|打開電腦就當機|Word 打不開|你可以提醒我什麼|提醒我自己要多喝水|記住密碼好難|別忘了自己的初衷是什麼意思|記得帶傘這句英文怎麼說|今天天氣真好|我想打開心房跟女兒好好談|把心情記下來很重要|這個月花太多錢了|下週要去日本好期待|下個月我生日|明天要早起
+|幫我整理一下思緒|幫我把這段話改短一點|把語氣改成客氣一點|我想改名字|把火關小一點|這張照片真美|幫我翻譯成英文|怎麼合併兩個資料夾|硬碟快滿了怎麼辦|我要回信給銀行嗎|存成習慣就好了|先洗米再煮飯對嗎|先休息一下，再繼續|我先去洗澡，然後再聊|複製人可能嗎|拆開包裹要小心什麼|第三頁寫錯了
+|謝謝你提醒我|有什麼事情比健康重要|有什麼事嗎|今天要穿什麼|週末去哪裡玩好|過年要準備什麼|待辦清單要怎麼寫才有效|早知道就不去了|早餐吃什麼好|早點睡對身體好嗎|收據要留幾年|這兩個字怎麼唸|兩個公司合併會怎樣|開始吧|開冷氣|幫我開燈|開個玩笑|好的""".replace("\n", "").split("|")
+def test_small_talk_is_never_taken_as_work():
+    from butler import remind, think
+    from butler.agent import Agent
+    for s in SMALL_TALK: assert not (hands.wants_open(s) or K.steps(s) or K.wants(s) or hands.wants_file(s) or think.asks_ahead(s) or Agent._to_remember(s) or remind.parse(s)), s
+
+
+def test_travel_photos_do_not_hijack_talk(desk):
+    db, d, _ = desk
+    for n in ("日本", "韓國"):
+        for i in range(3): (d / f"{n}_{i}.jpg").write_bytes(bytes([i]) * 50)
+    scan.scan(db, d); db.renamed = 1
+    for q in ("比較一下日本跟韓國的泡麵", "日本和韓國有什麼不同？", "日本的重點是什麼", "棒球規則的重點", "這本書的重點是什麼"): assert go(db, q)[0] is None, q
