@@ -19,6 +19,7 @@
 - [x] 難題 tests/eval_hard.py（32 題）
 - [x] 核對備份的畫面；舊 Office 格式
 - [ ] 「慢慢想」：讓 32GB 記憶體的電腦可以選更聰明的大模型（Gemma 4 26B）回答難題
+- [ ] 計畫回覆有時重複兩次「還沒有動任何檔案」，要去掉一次
 - 語音實測（雲端 2 核）：kokoro-multi-lang-v1_1 一句約 1–2 秒產生完、比講話快；SenseVoice 聽一句 0.1–0.2 秒；melo 慢且差，不用。模型在 /home/claude/voice。試聽檔已給 Archie：中文 1–6 號 = sid 3,12,21,32,43,50；英文老師 A,B,C = sid 0,1,2，等他選
 - 注意授權：sherpa-onnx 內含 espeak-ng（GPL-3）要確認分享時的義務；SenseVoice 是 FunASR 自訂授權，分享前要讀
 
