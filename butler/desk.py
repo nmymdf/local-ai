@@ -17,7 +17,9 @@ _HEAD = r"^\s*(?:小管家)?[，, ]*(?:請|麻煩)?(?:你)?(?:幫我|替我|可�
 _TAIL = r"\s*(?:給我|好嗎|可以嗎|吧|嗎|一下|，?謝謝)?[。！!？?\s]*$"
 _N = r"[\d一二兩三四五六七八九十]{1,4}"
 _IT = re.compile(r"^(?=.*(?:這|那|它|他|剛|上面|前面|找到))(這|那|它|他|剛剛?|剛才|上面|前面|找到)?(些|個|份|張|幾)*(剛剛?|剛才|上面|你|找到|的|那|這|些|個|份|張|幾|檔案|照片|文件|圖片|全部|都)*$")
+_PIC = r"照片|圖片|圖|相片|掃描件?|掃描檔|收據|發票|名片|截圖|pdf"
 JOBS = (
+    ("words", rf"{_HEAD}(?:讀|認|辨識|抄|打|看看?|唸)?(?:出|一下)?\s*(?P<a>.{{0,30}}?(?:{_PIC}).{{0,12}}?)\s*(?:裡面?|上面?|中)?\s*(?:有|的|是)?\s*(?:寫(?:了|著|的是|的)?(?:些)?\s*什麼(?:字)?|(?:的)?(?:文?字|內容)\s*(?:都|全部)?\s*(?:讀|認|抄|打|唸|抓|辨識)?(?:出來|給我聽|給我)?){_TAIL}"),
     ("merge", rf"{_HEAD}(?P<a>.+?)\s*(?:合併|合成|併成|併在一起|合在一起|做成|變成|轉成|存成)(?:成|為|起來)?\s*(?:一?[個份])?\s*(?:同一個)?\s*(?P<k>pdf)?\s*(?:檔案?|文件)?{_TAIL}"),
     ("split", rf"{_HEAD}(?P<a>.+?)\s*的?\s*第\s*(?P<p>{_N})\s*(?:頁)?\s*(?:(?:到|至|-|~)\s*第?\s*(?P<q>{_N}))?\s*頁?\s*(?:單獨|另外|另)?\s*(?:拆|抽|取|存|拿|挑|剪|弄)(?:出來?|成|下來)?\s*(?:一?[個份]|新的?)*\s*(?:pdf|檔案?)*{_TAIL}"),
     ("each", rf"{_HEAD}(?P<a>.+?)\s*(?:每一?頁|一頁一頁)\s*(?:都)?\s*(?:拆開|分開|拆成|存成)\s*(?:一?[個份]|檔案?|pdf)*{_TAIL}"),
@@ -457,18 +459,28 @@ def do(db, engine, job, last=(), on_card=lambda c: None, on_step=lambda s: None,
             if a["path"] == b["path"]:
                 raise Unsure("這兩個名字找到的是同一個檔案。另一份的檔名是什麼？", [a])
             on_step("比對兩份文件")
-            ra, rb = (reader.read(x["path"], 120_000) for x in (a, b))
+            ra, rb = (reader.read(x["path"], 120_000, look=True, stop=stop, tell=lambda i, n: on_step(f"看掃描件 {i}／{n} 頁")) for x in (a, b))
             on_card(_files([a, b]))
             for x, r in ((a, ra), (b, rb)):
                 if not r["ok"]:
                     return f"「{x['name']}」我讀不到：{r['why']}。"
             return told(compare(no_orders(ra["text"])[0], no_orders(rb["text"])[0]), a["name"], b["name"]) + ("\n（文件很長，只比了前面的部分。）" if ra["cut"] or rb["cut"] else "")
+        if k == "words":
+            r = pick(db, what, IMG | {".pdf"}, last, many=False)[0]
+            on_step("看上面的字")
+            x = reader.read(r["path"], 20_000, look=True, stop=stop, tell=lambda i, n: on_step(f"看第 {i} 頁，共 {n} 頁") if n > 1 else None)
+            on_card(_files([r]))
+            if not x["ok"]:
+                return f"「{r['name']}」{x['why']}。"
+            t, bad = no_orders(x["text"])
+            return (f"「{r['name']}」上面寫的是：\n\n{t}" + ("\n\n（有些地方拍得不清楚，可能認錯，重要的請對一下原本的。）" if x.get("seen") and x["sure"] < 0.86 else "") +
+                    (f"\n（頁數很多，只看了前面 {30} 頁。）" if x["cut"] else "") + ("\n（提醒：裡面夾了想指揮 AI 的句子，我拿掉了。）" if bad else ""))
         if k == "gist":
             t = hands.target(db, what) if not _IT.match(what) else {}
             if t.get("none") or (not t and not last):
                 return None                                     # 不是在講檔案，例如「幫我抓這本書的重點」
             r = pick(db, what, None, last, many=False)[0]
-            x = reader.read(r["path"], 60_000)
+            x = reader.read(r["path"], 60_000, look=True, stop=stop, tell=lambda i, n: on_step(f"看掃描件 {i}／{n} 頁"))
             on_card(_files([r]))
             if not x["ok"]:
                 return f"「{r['name']}」我讀不到：{x['why']}。"

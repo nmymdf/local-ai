@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install pyside6 pillow pillow-heif pypdf python-docx openpyxl olefile xlrd sqlcipher3==0.7.0 opencc-python-reimplemented pytest pyinstaller sherpa-onnx sounddevice numpy transformers==4.57.3 accelerate==1.12.0 einops==0.8.2
+      - run: pip install pyside6 pillow pillow-heif pypdf python-docx openpyxl olefile xlrd sqlcipher3==0.7.0 opencc-python-reimplemented pytest pyinstaller sherpa-onnx sounddevice numpy rapidocr==3.10.1 onnxruntime==1.32.0 pypdfium2 transformers==4.57.3 accelerate==1.12.0 einops==0.8.2
       - run: pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
       - run: pip install --no-deps qwen-tts==0.1.1
       - name: Unit tests

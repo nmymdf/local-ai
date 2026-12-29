@@ -41,8 +41,16 @@ def _safe_zip(p):
             raise ValueError("檔案展開後太大")
 
 
-def read(path, limit=6000) -> dict:
+def read(path, limit=6000, look=False, **how) -> dict:
+    """look=True：文字讀不到的照片和掃描件，用眼睛（eyes）看上面的字。比較慢，只在他問到那一份時才做。"""
     ext = os.path.splitext(path)[1].lower()
+    if look:
+        from . import eyes
+        got = None if ext in eyes.IMG else read(path, limit)
+        if got is None or ext == ".pdf" and not got["ok"] and "掃描" in got["why"]:
+            r = eyes.read(path, **how)
+            return {**r, "seen": True, "text": r["text"][:limit], "cut": r["cut"] or len(r["text"]) > limit} if r["ok"] else r
+        return got
     if os.path.getsize(path) > LIMIT:
         return {"ok": False, "why": "檔案太大"}
     try:

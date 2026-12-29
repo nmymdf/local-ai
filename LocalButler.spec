@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules, copy_metadata
 datas = [("butler/ui/assets", "butler/ui/assets"), ("butler/assets", "butler/assets"), *collect_data_files("opencc")]
 binaries, hidden = [], ["sqlcipher3.dbapi2", "olefile", "xlrd"]
-for p in ("qwen_tts", "sherpa_onnx", "_sounddevice_data", "pillow_heif"):
+for p in ("qwen_tts", "sherpa_onnx", "_sounddevice_data", "pillow_heif", "rapidocr", "onnxruntime", "pypdfium2", "pypdfium2_raw"):
     d, b, h = collect_all(p); datas += d; binaries += b; hidden += h
 for p in "transformers torch tqdm regex requests packaging filelock numpy tokenizers huggingface-hub safetensors accelerate pyyaml".split():
     datas += copy_metadata(p)

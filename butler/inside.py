@@ -70,11 +70,13 @@ def worker(inp, out):
 
 
 class Reader:
+    what = "--read"
+
     def __init__(self, wait=40):
         self.wait, self.p = wait, None
 
     def _start(self):
-        cmd = [sys.executable, "--read"] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).parent.parent / "main.py"), "--read"]
+        cmd = [sys.executable, self.what] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).parent.parent / "main.py"), self.what]
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x08004000 if os.name == "nt" else 0)
         self.q = queue.Queue()
 
@@ -85,10 +87,13 @@ class Reader:
         threading.Thread(target=pump, args=(self.p.stdout, self.q), daemon=True).start()
 
     def read(self, path, limit=MOST) -> dict:
+        return self.send({"path": path, "limit": limit})
+
+    def send(self, d) -> dict:
         if self.p is None:
             self._start()
         try:
-            self.p.stdin.write(json.dumps({"path": path, "limit": limit}).encode() + b"\n")
+            self.p.stdin.write(json.dumps(d).encode() + b"\n")
             self.p.stdin.flush()
             line = self.q.get(timeout=self.wait)
         except queue.Empty:
