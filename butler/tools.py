@@ -341,14 +341,17 @@ class Toolbox:
             f = self.db.one("SELECT taken FROM files WHERE path=?", (r["src"],))
             return (f and f["taken"] or "")[:4] in years or any(w.lower() in cut(r["src"]) + cut(r["dst"]) for w in ws if not re.fullmatch(r"(19|20)\d\d\s*年?", w))
         n = self.db.one("SELECT COUNT(*) c FROM moves WHERE plan=?", (card["plan"],))["c"]
-        rows = [r for r in self.db.q("SELECT * FROM moves WHERE plan=? AND chosen=1", (card["plan"],)) if hit(r)]
+        every = self.db.q("SELECT * FROM moves WHERE plan=? AND chosen=1", (card["plan"],))
+        pair = lambda r: os.path.splitext(r["src"])[0].lower()
+        both = {pair(r) for r in every if hit(r)}            # 照片旁邊的附屬檔（.AAE、.XMP）一定跟著照片走，不能拆散
+        rows = [r for r in every if pair(r) in both]
         say = "、".join(ws)
         if not rows:
             return f"剛才那份計畫裡沒有「{say}」的檔案，所以我沒有改。要整理別的，再告訴我一次要哪一部分。", None
         if not only and len(rows) == n:
             return f"整份計畫都是「{say}」的檔案，那就不用搬了。你不按同意，就什麼都不會動。", None
         name = card["title"].split("（")[0] + (f"（只有{say}）" if only else f"（不含{say}）")
-        new = plans.narrow(self.db, card["plan"], hit if only else lambda r: not hit(r), name)
+        new = plans.narrow(self.db, card["plan"], (lambda r: pair(r) in both) if only else (lambda r: pair(r) not in both), name)
         if not new:
             return "那份計畫已經不能改了，要的話請再叫我列一份。", None
         folders: dict[str, int] = {}

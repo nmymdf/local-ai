@@ -352,3 +352,16 @@ def test_letter_does_not_invent_an_attachment(tmp_path):
 
 @pytest.mark.parametrize("a,b", [("是去年十月拍的", "是今年十月拍的"), ("去年 10 月拍的", "今年 10 月拍的"), ("今年三月拍的", "2015 年三月拍的"), ("去年五月去的", "去年五月去的"), ("前年八月", "前年八月")])
 def test_right_year(a, b): assert th.right_year(a, '{"拍攝日": "2026-10-23"} {"拍攝日": "2015-03-02"} 2024-08-01', T) == b
+
+
+def test_side_file_stays_with_its_photo(tmp_path):
+    from butler import scan
+    from butler.agent import Agent
+    from butler.db import DB
+    from butler.tools import Toolbox
+    d = tmp_path / "碟"; (d / "雜").mkdir(parents=True)
+    for n in ("IMG_20150302_1.jpg", "IMG_20150302_1.AAE", "IMG_20190801_3.jpg", "IMG_20190801_3.AAE"): (d / "雜" / n).write_bytes(n.encode())
+    for q in ("只要 2015 年的就好", "2015 年的不要搬"):
+        db = DB(tmp_path / f"{len(q)}.db"); db.set("name", "A"); scan.scan(db, d); db.run("UPDATE roots SET can_move=1"); _, c = Toolbox(db).t_suggest_plan({"what": "照片影片"}); assert c["count"] == 4
+        a = Agent(db, None); a._before = ("整理照片", "好", [c]); got = []; a._change_plan(q, got.append)
+        names = {Path(r["src"]).stem for r in db.q("SELECT src FROM moves WHERE plan=?", (got[0]["plan"],))}; assert got[0]["count"] == 2 and len(names) == 1
