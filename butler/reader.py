@@ -1,0 +1,88 @@
+"""在本機讀文件的文字。讀出來先遮號碼再往外給；內容一律當「資料」，不當命令。"""
+from __future__ import annotations
+import os
+import zipfile
+from .sensitive import scrub
+
+TEXT = {".txt", ".md", ".csv", ".srt", ".lrc", ".log", ".json", ".xml", ".ini", ".eml"}
+LIMIT = 200 << 20
+
+
+def _text(p):
+    with open(p, "rb") as f:
+        raw = f.read(400_000)
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", "replace")
+    for enc in ("utf-8-sig", "cp950", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError as e:
+            if e.start > len(raw) - 4:          # 只是剛好切在字中間
+                return raw[:e.start].decode(enc)
+    return raw.decode("utf-8", "replace")
+
+
+def _eml(p):
+    import email
+    from email import policy
+    with open(p, "rb") as f:
+        m = email.message_from_binary_file(f, policy=policy.default)
+    body = m.get_body(("plain", "html"))
+    t = body.get_content() if body else ""
+    if body and body.get_content_type() == "text/html":
+        import re
+        t = re.sub(r"(?s)<(script|style).*?</\1>|<[^>]+>", " ", t)
+    return f"寄件人：{m['from']}\n日期：{m['date']}\n主旨：{m['subject']}\n\n{t}"
+
+
+def _safe_zip(p):
+    with zipfile.ZipFile(p) as z:
+        if sum(i.file_size for i in z.infolist()) > 500 << 20:
+            raise ValueError("檔案展開後太大")
+
+
+def read(path, limit=6000) -> dict:
+    ext = os.path.splitext(path)[1].lower()
+    if os.path.getsize(path) > LIMIT:
+        return {"ok": False, "why": "檔案太大"}
+    try:
+        if ext == ".eml":
+            t = _eml(path)
+        elif ext in TEXT:
+            t = _text(path)
+        elif ext == ".pdf":
+            from pypdf import PdfReader
+            t, r = "", PdfReader(path)
+            for pg in r.pages[:40]:
+                t += (pg.extract_text() or "") + "\n"
+                if len(t) > limit * 2:
+                    break
+            if not t.strip():
+                return {"ok": False, "why": "這份 PDF 是掃描圖片，目前還讀不到文字"}
+        elif ext == ".docx":
+            _safe_zip(path)
+            import docx
+            d = docx.Document(path)
+            t = "\n".join(x.text for x in d.paragraphs)
+            for tb in d.tables:
+                t += "\n" + "\n".join(" | ".join(c.text for c in row.cells) for row in tb.rows)
+        elif ext in (".xlsx", ".xlsm"):
+            _safe_zip(path)
+            import openpyxl
+            wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+            t = ""
+            for ws in wb.worksheets:
+                t += f"【{ws.title}】\n"
+                for row in ws.iter_rows(max_row=200, values_only=True):
+                    if any(c is not None for c in row):
+                        t += " | ".join("" if c is None else str(c) for c in row) + "\n"
+                    if len(t) > limit * 2:
+                        break
+            wb.close()
+        else:
+            return {"ok": False, "why": f"還不會讀 {ext or '這種'} 檔案"}
+    except Exception as e:
+        return {"ok": False, "why": f"打不開（{type(e).__name__}）"}
+    # 先遮再切，免得號碼剛好被切一半而沒認出來
+    t, kinds = scrub(t)
+    return {"ok": True, "text": t[:limit], "cut": len(t) > limit, "hidden": kinds}

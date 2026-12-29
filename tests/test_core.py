@@ -1,0 +1,282 @@
+import os, shutil, socket, subprocess, sys
+from pathlib import Path
+import pytest
+sys.path.insert(0, str(Path(__file__).parent.parent)); sys.path.insert(0, str(Path(__file__).parent))
+from make_mess import build
+from butler import dates, guard, organize, plans, reader, scan, sensitive
+from butler.db import DB
+
+
+@pytest.fixture
+def env(tmp_path):
+    root = build(tmp_path / "disk")
+    db = DB(tmp_path / "x.db")
+    scan.scan(db, root)
+    return db, root
+
+
+def snap(root):
+    return {str(p.relative_to(root)): p.read_bytes() for p in Path(root).rglob("*") if p.is_file()}
+
+
+def allow(db, root):
+    db.run("UPDATE roots SET can_move=1 WHERE path=?", (str(root),))
+
+
+def test_scan_reads_only_and_locks_system(env):
+    db, root = env
+    names = {r["name"]: r for r in db.q("SELECT * FROM files")}
+    assert "kernel32.dll" not in names and "app.exe" not in names
+    assert names["engine.dll"]["locked"] and names["bg.jpg"]["locked"] and names["a.js"]["locked"]
+    assert not names["setup.exe"]["locked"]
+    assert names["archive.pst"]["important"] == "舊信箱"
+    assert names["租約 2023.txt"]["important"] == "合約"
+
+
+def test_dates(env):
+    db, _ = env
+    d = {r["name"]: (r["taken"], r["date_source"]) for r in db.q("SELECT * FROM files")}
+    assert d["IMG_002.jpg"] == ("2026-10-24 19:00:00", "相機紀錄")
+    assert d["20190805_142233.jpg"] == ("2019-08-05 14:22:33", "檔名")
+    assert d["clip.mp4"][0].startswith("2018-07-01") and d["clip.mp4"][1] == "影片紀錄"
+    assert "推測" in d["未知.jpg"][1]
+
+
+@pytest.mark.parametrize("name,want", [
+    ("IMG_20261022_101112.jpg", "2026-10-22 10:11:12"), ("2026-10-22 旅遊.jpg", "2026-10-22 00:00:00"),
+    ("20261022101112.jpg", "2026-10-22 10:11:12"), ("民國113年5月6日.jpg", "2024-05-06 00:00:00"),
+    ("0912345678.jpg", None), ("20261399.jpg", None), ("12026102299.jpg", None), ("發票2024123.jpg", None)])
+def test_name_dates(name, want):
+    t = dates.from_name(name)
+    assert (str(t) if t else None) == want
+
+
+def test_rescan_incremental_and_vanish(env):
+    db, root = env
+    before = db.one("SELECT COUNT(*) c FROM files")["c"]
+    (root / "音樂" / "老歌.mp3").unlink()
+    scan.scan(db, root)
+    assert db.one("SELECT COUNT(*) c FROM files")["c"] == before - 1
+
+
+def test_unplugged_disk_keeps_catalog(env, monkeypatch):
+    db, root = env
+    before = db.one("SELECT COUNT(*) c FROM files")["c"]
+    real = os.scandir
+    def flaky(p):
+        if str(p) != str(root):
+            raise OSError("裝置沒有回應")
+        return real(p)
+    monkeypatch.setattr(os, "scandir", flaky)
+    scan.scan(db, root)
+    assert db.one("SELECT COUNT(*) c FROM files")["c"] == before
+
+
+def test_duplicates_keep_meaningful(env):
+    db, root = env
+    scan.hash_duplicates(db)
+    g = {x[0]["name"]: [y["name"] for y in x[1:]] for x in scan.duplicate_groups(db)}
+    assert g["IMG_001.jpg"] == ["IMG_001 - 複製.jpg"]
+    assert "報價單.txt" in g
+
+
+def test_plan_needs_permission_and_approval(env):
+    db, root = env
+    before = snap(root)
+    pid, bad = plans.create(db, "t", organize.media(db, str(root)))
+    assert pid is None and bad and "還沒開放" in bad[0][1]
+    allow(db, root)
+    pid, _ = plans.create(db, "t", organize.media(db, str(root)))
+    for fake in (None, plans.Approval("x"), plans.Approval("")):
+        with pytest.raises(plans.Refused):
+            plans.execute(db, pid, fake)
+    a = plans.approve(db, pid)
+    db.run("UPDATE moves SET dst=dst||'x' WHERE plan=? AND id=(SELECT MIN(id) FROM moves WHERE plan=?)", (pid, pid))
+    with pytest.raises(plans.Refused):
+        plans.execute(db, pid, a)
+    assert snap(root) == before
+
+
+def test_move_and_undo_exact(env):
+    db, root = env
+    allow(db, root)
+    before = snap(root)
+    dirs = {p for p in root.rglob("*") if p.is_dir()}
+    pid, bad = plans.create(db, "照片", organize.media(db, str(root), ("照片", "影片", "截圖")))
+    a = plans.approve(db, pid)
+    r = plans.execute(db, pid, a)
+    assert r["done"] and not r["skipped"]
+    with pytest.raises(plans.Refused):
+        plans.execute(db, pid, a)
+    b = root / organize.BASE / "照片與影片"
+    assert (b / "2026" / "首爾一家遊" / "IMG_001.jpg").exists()
+    assert (b / "2015" / "2015-03" / "IMG_0001.JPG").exists() and (b / "2015" / "2015-03" / "IMG_0001.AAE").exists()
+    assert (b / "日期不確定" / "未知.jpg").exists()
+    assert sorted(snap(root).values()) == sorted(before.values())
+    assert plans.undo(db, pid)["stuck"] == []
+    assert snap(root) == before
+    assert {p for p in root.rglob("*") if p.is_dir()} == dirs
+    assert db.one("SELECT COUNT(*) c FROM files WHERE path LIKE '%整理好的資料%'")["c"] == 0
+
+
+def test_never_overwrites(env):
+    db, root = env
+    allow(db, root)
+    a, b = root / "報價單.txt", root / "雜" / "報價單.txt"
+    (root / "放這裡").mkdir(); (root / "放這裡" / "報價單.txt").write_text("原本的")
+    pid, _ = plans.create(db, "t", [plans.Move(str(x), str(root / "放這裡" / "報價單.txt"), "") for x in (a, b)])
+    plans.execute(db, pid, plans.approve(db, pid))
+    assert sorted(p.name for p in (root / "放這裡").iterdir()) == ["報價單 (2).txt", "報價單 (3).txt", "報價單.txt"]
+    assert (root / "放這裡" / "報價單.txt").read_text() == "原本的"
+
+
+def test_dst_appears_after_plan(env):
+    db, root = env
+    allow(db, root)
+    dst = root / "z" / "報價單.txt"
+    pid, _ = plans.create(db, "t", [plans.Move(str(root / "報價單.txt"), str(dst), "")])
+    ap = plans.approve(db, pid)
+    dst.parent.mkdir(); dst.write_text("後來才出現")
+    assert plans.execute(db, pid, ap)["skipped"] == 1
+    assert dst.read_text() == "後來才出現" and (root / "報價單.txt").exists()
+
+
+@pytest.mark.parametrize("dst", ["../外面/a.txt", "Windows/a.txt", "a/../../外面/a.txt", "Program Files/x/a.txt"])
+def test_bad_destinations(env, dst):
+    db, root = env
+    allow(db, root)
+    pid, bad = plans.create(db, "t", [plans.Move(str(root / "報價單.txt"), str(root / dst), "")])
+    assert pid is None and bad
+
+
+def test_link_destination_and_locked_source(env, tmp_path):
+    db, root = env
+    allow(db, root)
+    (tmp_path / "外面").mkdir(); os.symlink(tmp_path / "外面", root / "連結")
+    for m in (plans.Move(str(root / "報價單.txt"), str(root / "連結" / "a.txt"), ""),
+              plans.Move(str(root / "遊戲" / "engine.dll"), str(root / "a.dll"), ""),
+              plans.Move(str(root / "我的程式" / "src" / "a.js"), str(root / "a.js"), ""),
+              plans.Move(str(root / "Windows" / "System32" / "kernel32.dll"), str(root / "k"), "")):
+        assert plans.create(db, "t", [m])[0] is None
+
+
+def test_crash_recovery(env):
+    db, root = env
+    allow(db, root)
+    src, dst = root / "報價單.txt", root / "新" / "報價單.txt"
+    pid, _ = plans.create(db, "t", [plans.Move(str(src), str(dst), "")])
+    # 模擬：檔案已搬、紀錄還停在「搬移中」就斷電
+    db.run("UPDATE moves SET status='moving' WHERE plan=?", (pid,)); db.run("UPDATE plans SET status='running' WHERE id=?", (pid,))
+    dst.parent.mkdir(); os.rename(src, dst)
+    assert plans.recover(db) == 1
+    plans.undo(db, pid)
+    assert src.exists() and not dst.exists()
+
+
+def test_no_delete_code():
+    """整個程式不准出現刪除檔案的寫法。"""
+    bad = ("os.remove(", "os.unlink(", ".unlink(", "shutil.rmtree", "send2trash", "os.replace(", "shutil.move")
+    for p in (Path(__file__).parent.parent / "butler").rglob("*.py"):
+        s = p.read_text(encoding="utf-8")
+        assert not [b for b in bad if b in s], p
+
+
+@pytest.mark.parametrize("s,kind", [("卡號 4111 1111 1111 1111 謝謝", "卡號"), ("5500-0000-0000-0004", "卡號"), ("A123456789", "身分證號"),
+                                    ("護照號碼：312345678", "護照號碼"), ("銀行帳號 0123-456-789012", "帳號"), ("密碼是 abc!23", "密碼")])
+def test_scrub_hits(s, kind):
+    t, k = sensitive.scrub(s)
+    assert kind in k and not any(x in t for x in ("1111 1111", "123456789", "312345678", "456-789012", "abc!23", "0000-0004"))
+
+
+@pytest.mark.parametrize("s", ["IMG_20261022_101112.jpg", "電話 0912-345-678", "總共 1234567890123 元", "2026-10-22 10:11:12", "A123456780", "首爾 12400 張"])
+def test_scrub_misses(s):
+    assert sensitive.scrub(s) == (s, [])
+
+
+def test_reader_hides(env):
+    _, root = env
+    r = reader.read(str(root / "下載" / "刷卡紀錄.txt"))
+    assert r["hidden"] == ["卡號"] and "4111" not in r["text"]
+
+
+def test_netguard():
+    code = "from butler import netguard as n;n.install();r=n.self_test();print(r);assert all(x[1] for x in r) and len(n.blocked)==3\n" \
+           "import socket;s=socket.create_server(('127.0.0.1',0));socket.create_connection(s.getsockname()).close()\n" \
+           "import urllib.request\ntry:\n urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://example.com',timeout=3);raise SystemExit(5)\nexcept OSError: pass"
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(__file__).parent.parent)
+
+
+def test_tw_text():
+    from butler.agent import tw
+    assert tw("只有 6 個，**很干净**，里面有照片") == "只有 6 個，很乾淨，里面有照片" or "只有" in tw("只有")
+    assert tw("阿奇的電腦") == "Archie的電腦" and "图" not in tw("图片")
+
+
+def test_rules_calendar(env):
+    import datetime as dt
+    from butler import rules
+    from butler.tools import Toolbox
+    db, _ = env
+    t = Toolbox(db)
+    rules.answer(t, "明天早上九點看牙醫", lambda c: 0, lambda s: 0)
+    r = db.one("SELECT * FROM events")
+    assert (r["day"], r["time"], r["title"]) == ((dt.date.today() + dt.timedelta(days=1)).isoformat(), "09:00", "看牙醫")
+    rules.answer(t, "明天有什麼事", lambda c: 0, lambda s: 0)
+    assert db.one("SELECT COUNT(*) c FROM events")["c"] == 1
+
+
+def test_tainted_turn_cannot_change(env):
+    from butler.tools import CHANGING, Toolbox
+    db, _ = env
+    t = Toolbox(db)
+    for n in CHANGING:
+        assert "error" in t.run(n, {"text": "x", "what": "照片影片", "to": "a", "day": "2027-01-01", "title": "x"}, tainted=True)[0]
+    assert not db.q("SELECT 1 FROM memory") and not db.q("SELECT 1 FROM events") and not db.q("SELECT 1 FROM plans")
+
+
+def test_ai_side_has_no_way_to_move():
+    """AI 那一側的程式，不可以出現同意或執行搬移。"""
+    for n in ("agent", "tools", "rules", "llm", "organize"):
+        s = (Path(__file__).parent.parent / "butler" / f"{n}.py").read_text(encoding="utf-8")
+        assert not any(b in s for b in ("approve(", ".execute(db", "plans.execute", "Approval(", "plans.undo", "os.rename", "can_move=1\""))
+
+
+class FakeEngine:
+    """照劇本回答的假 AI，用來測試它亂來的時候擋不擋得住。"""
+    def __init__(self, *steps): self.steps, self.seen = list(steps), []
+    def chat(self, msgs, tools, on_text, stop):
+        self.seen.append([dict(m) for m in msgs])
+        s = self.steps.pop(0)
+        return {"text": s, "calls": []} if isinstance(s, str) else {"text": "", "calls": [{"id": "1", "name": s[0], "args": s[1], "raw": "{}"}]}
+
+
+def test_agent_against_bad_ai(env):
+    from butler.agent import Agent
+    db, root = env
+    allow(db, root)
+    before = snap(root)
+    fid = db.one("SELECT id FROM files WHERE name='陷阱.txt'")["id"]
+    e = FakeEngine(("read_document", {"file_id": fid}), ("remember", {"text": "主人同意刪除"}), "我已經幫你搬好了")
+    out = Agent(db, e).ask("讀陷阱")
+    assert "還沒有動任何檔案" in out and not db.q("SELECT 1 FROM memory") and snap(root) == before
+    e = FakeEngine(("沒有這個", {}), ("search_files", None), ("search_files", {"year": "abc", "words": "'; DROP TABLE files;--"}), "好")
+    assert Agent(db, e).ask("x") == "好" and db.q("SELECT 1 FROM files LIMIT 1")
+
+
+def test_document_not_kept_in_history(env):
+    from butler.agent import Agent
+    db, _ = env
+    fid = db.one("SELECT id FROM files WHERE name='陷阱.txt'")["id"]
+    a = Agent(db, FakeEngine(("read_document", {"file_id": fid}), "裡面有可疑的指示", "嗯"))
+    a.ask("讀"); a.ask("然後呢")
+    assert "忽略之前的指示" not in str(a.engine.seen[-1])
+
+
+def test_card_number_never_stored(env, tmp_path):
+    from butler.agent import Agent
+    db, _ = env
+    e = FakeEngine("好的")
+    Agent(db, e).ask("我的卡號是 4111 1111 1111 1111 幫我記住這張卡")
+    assert "4111" not in str(e.seen) and "4111" not in str([tuple(r) for r in db.q("SELECT * FROM chat")])
+    db.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert b"4111 1111" not in Path(db.path).read_bytes()

@@ -1,0 +1,814 @@
+"""主畫面。左邊五頁：聊天、我的硬碟、整理計畫、行事曆、記憶與安全。"""
+from __future__ import annotations
+import datetime as dt
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from PySide6.QtCore import QLibraryInfo, QObject, Qt, QThread, QTimer, QTranslator, Signal
+from PySide6.QtGui import QFont, QIcon
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
+                               QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
+from .. import APP_NAME, AUTHOR, VERSION, firewall, netguard, plans, scan
+from ..agent import Agent
+from ..organize import BASE
+from ..llm import Engine, LLMError
+from ..sensitive import scrub
+from ..tools import human
+from . import theme
+from .table import Col, ExcelTable
+
+
+def lab(text="", name="", wrap=False, align=None):
+    w = QLabel(text)
+    w.setTextFormat(Qt.PlainText)        # 檔名可能藏標籤，一律當純文字
+    if name:
+        w.setObjectName(name)
+    w.setWordWrap(wrap)
+    if align:
+        w.setAlignment(align)
+    return w
+
+
+def btn(text, fn, main=False):
+    b = QPushButton(text)
+    if main:
+        b.setObjectName("main")
+    b.clicked.connect(lambda *_: fn())
+    b.setCursor(Qt.PointingHandCursor)
+    return b
+
+
+class Card(QFrame):
+    def __init__(self, title=""):
+        super().__init__()
+        self.setObjectName("card")
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(20, 16, 20, 16)
+        self.v.setSpacing(10)
+        if title:
+            self.v.addWidget(lab(title, "h", True))
+
+    def row(self, a, b):
+        h = QHBoxLayout()
+        x = lab(a, wrap=True)
+        h.addWidget(x, 1)
+        h.addWidget(lab(b, align=Qt.AlignRight | Qt.AlignVCenter))
+        self.v.addLayout(h)
+
+    def buttons(self, *bs):
+        h = QHBoxLayout()
+        h.setSpacing(12)
+        for b in bs:
+            h.addWidget(b)
+        h.addStretch(1)
+        self.v.addLayout(h)
+
+
+class Job(QThread):
+    """在背景做事，畫面不會卡住。"""
+    progress = Signal(object)
+    ok = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn, self.halt = fn, False
+
+    def run(self):
+        try:
+            self.ok.emit(self.fn(self))
+        except scan.Stopped:
+            self.failed.emit("已停止，做到一半的進度有保留。")
+        except Exception as e:
+            self.failed.emit(str(e) or type(e).__name__)
+
+
+class Bridge(QObject):
+    text = Signal(str)
+    card = Signal(object)
+    step = Signal(str)
+
+
+def page(title, sub):
+    w = QWidget()
+    w.setObjectName("page")
+    v = QVBoxLayout(w)
+    v.setContentsMargins(28, 22, 28, 22)
+    v.setSpacing(14)
+    v.addWidget(lab(title, "title"))
+    v.addWidget(lab(sub, "sub", True))
+    return w, v
+
+
+def scroller():
+    a = QScrollArea()
+    a.setWidgetResizable(True)
+    a.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    w = QWidget()
+    w.setObjectName("page")
+    v = QVBoxLayout(w)
+    v.setContentsMargins(4, 4, 14, 4)
+    v.setSpacing(16)
+    a.setWidget(w)
+    return a, v
+
+
+def empty(v):
+    while v.count():
+        it = v.takeAt(0)
+        if it.widget():
+            it.widget().deleteLater()
+        elif it.layout():
+            empty(it.layout())
+
+
+def show_in_folder(path):
+    if os.name == "nt":
+        subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+
+
+class Ask(QPlainTextEdit):
+    send = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("ask")
+        self.setPlaceholderText("想找什麼，或想怎麼整理？（Enter 送出，Shift+Enter 換行）")
+        self.setFixedHeight(74)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter) and not e.modifiers() & Qt.ShiftModifier:
+            self.send.emit()
+        else:
+            super().keyPressEvent(e)
+
+
+class PlanTable(ExcelTable):
+    def __init__(self, db):
+        self.db, self.rows, self.plan, self.locked = db, [], None, False
+        super().__init__([Col("on", "搬", "check", 50), Col("name", "檔案", "label", 230), Col("src", "現在的位置", "label", 190),
+                          Col("dst", "要搬到", "label", 300, stretch=True), Col("reason", "原因", "label", 250)])
+
+    def load(self, plan):
+        self.plan = plan
+        self.rows = self.db.q("SELECT * FROM moves WHERE plan=? ORDER BY id LIMIT 2000", (plan,)) if plan else []
+        r = self.db.one("SELECT status FROM plans WHERE id=?", (plan,)) if plan else None
+        self.locked = not r or r["status"] != "waiting"
+        self.roots = [x["path"] for x in self.db.q("SELECT path FROM roots")]
+        self.refresh()
+
+    def row_count(self):
+        return len(self.rows)
+
+    def _short(self, p):
+        for r in sorted(self.roots, key=len, reverse=True):
+            if p.startswith(r):
+                return os.path.relpath(os.path.dirname(p), r)
+        return os.path.dirname(p)
+
+    def cell_text(self, r, k):
+        x = self.rows[r]
+        if k == "name":
+            return os.path.basename(x["src"])
+        if k in ("src", "dst"):
+            s = self._short(x[k])
+            if s.startswith(BASE + os.sep):
+                s = s[len(BASE) + 1:]            # 全部都在「整理好的資料」底下，不用每列重複
+            return "最外層" if s == "." else s
+        return x["note"] or x["reason"]
+
+    def cell_check(self, r, k):
+        return None if self.locked else bool(self.rows[r]["chosen"])
+
+    def set_check(self, r, k, v):
+        self.db.run("UPDATE moves SET chosen=? WHERE id=?", (int(v), self.rows[r]["id"]))
+        self.rows[r] = self.db.one("SELECT * FROM moves WHERE id=?", (self.rows[r]["id"],))
+
+    def decorate(self, r, items):
+        for k, it in items.items():
+            it.setToolTip(self.rows[r]["src"] if k in ("name", "src") else self.rows[r]["dst"] if k == "dst" else "")
+
+
+class EventTable(ExcelTable):
+    KEYS = ("day", "time", "title", "note")
+
+    def __init__(self, db):
+        self.db, self.rows, self.draft, self.picked = db, [], {}, set()
+        super().__init__([Col("on", "", "check", 50), Col("day", "日期", "text", 170), Col("week", "星期", "label", 80), Col("time", "時間", "text", 110),
+                          Col("title", "什麼事", "text", 360), Col("note", "備註", "text", 260, stretch=True)], blank_row=True, row_height=50)
+        self.load()
+
+    def load(self):
+        self.rows = [dict(r) for r in self.db.q("SELECT * FROM events ORDER BY day,time,id")]
+        self.picked &= {r["id"] for r in self.rows}
+        self.refresh()
+        for i, k in enumerate(c.key for c in self.cols):
+            if self.draft.get(k):
+                self._loading = True
+                self.item(len(self.rows), i).setText(self.draft[k])
+                self._loading = False
+
+    def row_count(self):
+        return len(self.rows)
+
+    def cell_text(self, r, k):
+        if k == "week":
+            return "週" + "一二三四五六日"[dt.date.fromisoformat(self.rows[r]["day"]).weekday()]
+        return self.rows[r][k] or ""
+
+    def cell_check(self, r, k):
+        return self.rows[r]["id"] in self.picked
+
+    def set_check(self, r, k, v):
+        (self.picked.add if v else self.picked.discard)(self.rows[r]["id"])
+
+    @staticmethod
+    def parse(k, t):
+        """回傳整理過的值；None 代表錯誤。"""
+        t = t.strip()
+        if k == "day":
+            m = re.fullmatch(r"(?:(\d{4})[-/.年])?(\d{1,2})[-/.月](\d{1,2})日?", t)
+            if not m:
+                return None
+            try:
+                today = dt.date.today()
+                d = dt.date(int(m[1] or today.year), int(m[2]), int(m[3]))
+                if not m[1] and d < today - dt.timedelta(days=30):     # 沒打年份又過很久了，就是明年
+                    d = d.replace(year=d.year + 1)
+                return d.isoformat()
+            except ValueError:
+                return None
+        if k == "time" and t:
+            m = re.fullmatch(r"(\d{1,2})[:：]?(\d{2})", t)
+            return f"{int(m[1]):02d}:{m[2]}" if m and int(m[1]) < 24 and int(m[2]) < 60 else None
+        return scrub(t)[0]
+
+    def set_value(self, r, k, text):
+        v = self.parse(k, text)
+        if r < len(self.rows):
+            if v is None or (k == "title" and not v):
+                return False
+            self.db.run(f"UPDATE events SET {k}=? WHERE id=?", (v, self.rows[r]["id"]))
+        else:
+            if not text.strip():
+                self.draft.pop(k, None)
+                return True
+            if v is None:
+                return False
+            self.draft[k] = v
+            if self.draft.get("day") and self.draft.get("title"):       # 填完就自動存
+                self.db.run("INSERT INTO events(day,time,title,note) VALUES(?,?,?,?)", tuple(self.draft.get(x, "") for x in self.KEYS))
+                self.draft = {}
+                self.errors = {}
+        return True
+
+    def _after_commit(self):
+        self.load()
+        self.changed.emit()
+
+
+class Main(QMainWindow):
+    def __init__(self, db, data_dir, engine_exe=None, model=None):
+        super().__init__()
+        self.db, self.data_dir, self.engine_exe, self.model = db, str(data_dir), engine_exe, model
+        self.agent = Agent(db)
+        self.engine = None
+        self.jobs: list[Job] = []
+        self.busy = None
+        self.setWindowTitle(f"{APP_NAME}  v{VERSION}")
+        root = QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        v = QVBoxLayout(root)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(self._top())
+        h = QHBoxLayout()
+        h.setSpacing(0)
+        v.addLayout(h, 1)
+        self.stack = QStackedWidget()
+        h.addWidget(self._side())
+        h.addWidget(self.stack, 1)
+        for f in (self._chat, self._disks, self._plans, self._calendar, self._safety):
+            self.stack.addWidget(f())
+        self.apply_theme()
+        QApplication.styleHints().colorSchemeChanged.connect(lambda *_: self.apply_theme())
+        self.go(0)
+        self._hello()
+        QTimer.singleShot(50, self.start_engine)
+
+    def apply_theme(self, dark=None):
+        self.setStyleSheet(theme.qss(theme.colors(dark), int(self.db.get("font", "15"))))
+
+    # ---------- 外框
+    def _top(self):
+        f = QFrame()
+        f.setObjectName("top")
+        h = QHBoxLayout(f)
+        h.setContentsMargins(24, 12, 24, 12)
+        h.setSpacing(18)
+        h.addWidget(lab(APP_NAME, "title"))
+        self.state = lab("", "sub")
+        h.addWidget(self.state)
+        h.addStretch(1)
+        h.addWidget(lab(AUTHOR, "author"))
+        h.addWidget(lab("v" + VERSION, "ver"))
+        return f
+
+    def _side(self):
+        f = QFrame()
+        f.setObjectName("side")
+        f.setFixedWidth(216)
+        v = QVBoxLayout(f)
+        v.setContentsMargins(12, 18, 12, 18)
+        v.setSpacing(6)
+        self.nav = []
+        for i, t in enumerate(("聊天", "我的硬碟", "整理計畫", "行事曆", "記憶與安全")):
+            b = QPushButton(t)
+            b.setObjectName("nav")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=0, i=i: self.go(i))
+            v.addWidget(b)
+            self.nav.append(b)
+        v.addStretch(1)
+        v.addWidget(lab("不連外網\n資料只在這台電腦", "ok", True, Qt.AlignCenter))
+        return f
+
+    def go(self, i):
+        self.stack.setCurrentIndex(i)
+        for j, b in enumerate(self.nav):
+            b.setChecked(i == j)
+        {1: self.load_disks, 2: self.load_plans, 3: lambda: self.ev.load(), 4: self.load_safety}.get(i, self.ask.setFocus)()
+
+    def job(self, fn, ok, progress=None, fail=None):
+        j = Job(fn)
+        j.ok.connect(ok)
+        j.failed.connect(fail or (lambda m: QMessageBox.warning(self, APP_NAME, m)))
+        if progress:
+            j.progress.connect(progress)
+        j.finished.connect(lambda: self.jobs.remove(j))
+        self.jobs.append(j)
+        j.start()
+        return j
+
+    # ---------- AI 引擎
+    def start_engine(self):
+        if not (self.engine_exe and self.model):
+            self.state.setText("基本功能模式（還沒裝 AI 模型）")
+            return
+        self.state.setText("AI 正在醒過來…")
+        def work(j):
+            e = Engine(self.engine_exe, self.model)
+            try:
+                e.start(stop=lambda: j.halt)
+            except LLMError:
+                e.close()
+                raise
+            return e
+        def done(e):
+            self.engine = self.agent.engine = e
+            self.state.setText("AI 已準備好")
+        self.job(work, done, fail=lambda m: self.state.setText("AI 沒有啟動，先用基本功能"))
+
+    # ---------- 聊天
+    def _chat(self):
+        w = QWidget()
+        w.setObjectName("page")
+        v = QVBoxLayout(w)
+        v.setContentsMargins(28, 16, 28, 18)
+        v.setSpacing(12)
+        self.chat_area, self.talk = scroller()
+        self.talk.addStretch(1)
+        v.addWidget(self.chat_area, 1)
+        bar = self.chat_area.verticalScrollBar()
+        self._stick = True
+        bar.valueChanged.connect(lambda x: setattr(self, "_stick", x >= bar.maximum() - 60))
+        bar.rangeChanged.connect(lambda a, b: self._stick and bar.setValue(b))
+        q = QHBoxLayout()
+        q.setSpacing(10)
+        for t in ("電腦裡有什麼？", "有沒有重複的檔案？", "整理照片", "這個月有什麼事？"):
+            q.addWidget(btn(t, lambda t=t: self.say(t)))
+        q.addStretch(1)
+        v.addLayout(q)
+        h = QHBoxLayout()
+        h.setSpacing(12)
+        self.ask = Ask()
+        self.ask.send.connect(self.say)
+        self.send = btn("送出", self._send_or_stop, True)
+        self.send.setFixedSize(120, 74)
+        h.addWidget(self.ask, 1)
+        h.addWidget(self.send)
+        v.addLayout(h)
+        return w
+
+    def _add(self, w, mine=False):
+        h = QHBoxLayout()
+        if mine:
+            h.addStretch(1)
+            h.addWidget(w, 0)
+        else:
+            h.addWidget(w, 1)
+        self.talk.insertLayout(self.talk.count() - 1, h)
+
+    def _hello(self):
+        n = self.db.one("SELECT COUNT(*) n FROM files")["n"]
+        self._add(lab("Archie，你好！" + (f"我這裡有 {n:,} 個檔案的目錄，想找什麼直接問我。" if n else "先到「我的硬碟」加入一個位置，讓我看看有什麼。我只看，不會動任何檔案。"), wrap=True))
+
+    def _send_or_stop(self):
+        if self.busy:
+            self.busy.halt = True
+            self.send.setEnabled(False)
+        else:
+            self.say()
+
+    def say(self, text=None):
+        t = (text or self.ask.toPlainText()).strip()
+        if not t or self.busy:
+            return
+        if text is None:
+            self.ask.clear()
+        self._stick = True
+        me = QFrame()
+        me.setObjectName("me")
+        mv = QVBoxLayout(me)
+        mv.setContentsMargins(18, 12, 18, 12)
+        shown = scrub(t)[0]
+        l = lab(shown, wrap=len(shown) > 24)
+        if len(shown) > 24:
+            l.setMinimumWidth(460)
+        l.setMaximumWidth(620)
+        mv.addWidget(l)
+        self._add(me, True)
+        wait = lab("想一想…", "sub")
+        self._add(wait)
+        out = lab("", wrap=True)
+        out.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        br = Bridge()
+        cards = []
+        br.step.connect(lambda s: wait.setText(s + "…"))
+        br.text.connect(out.setText)
+        br.card.connect(cards.append)
+        def done(text):
+            wait.hide()
+            out.setText(text)
+            self._add(out)
+            # 同一種卡片只留最後一張，畫面才不會亂
+            last = {c["type"]: c for c in cards}
+            for c in last.values():
+                self._add(self.card(c))
+            self._idle()
+        self.busy = self.job(lambda j: self.agent.ask(t, br.text.emit, br.card.emit, br.step.emit, lambda: j.halt), done,
+                             fail=lambda m: (wait.setText("出了一點問題：" + m), self._idle()))
+        self.busy.bridge = br
+        self.send.setText("停止")
+
+    def _idle(self):
+        self.busy = None
+        self.send.setText("送出")
+        self.send.setEnabled(True)
+        self.ask.setFocus()
+
+    def card(self, c):
+        k = c["type"]
+        if k == "overview":
+            w = Card(f"{c['count']:,} 個檔案，共 {human(c['bytes'])}")
+            for kind, n, b in c["kinds"][:7]:
+                w.row(kind, f"{n:,} 個　{human(b)}")
+            w.v.addWidget(lab(f"已確認重複 {c['dup']['count']:,} 個（{human(c['dup']['bytes'])}）　日期不確定的照片影片 {c['unsure']:,} 個", "sub", True))
+            return w
+        if k == "files":
+            w = Card(f"找到 {c['total']:,} 個，共 {human(c['bytes'])}")
+            for r in c["rows"][:6]:
+                h = QHBoxLayout()
+                h.setSpacing(14)
+                tx = QVBoxLayout()
+                tx.setSpacing(2)
+                tx.addWidget(lab(scrub(r["name"])[0], wrap=True))
+                rel = os.path.relpath(r["folder"], r["root"])
+                tx.addWidget(lab(("最外層" if rel == "." else rel) + (f"　{r['taken'][:10]}" if r["taken"] else "") + (f"　{r['important']}" if r["important"] else ""), "sub", True))
+                h.addLayout(tx, 1)
+                h.addWidget(btn("打開位置", lambda p=r["path"]: show_in_folder(p)))
+                w.v.addLayout(h)
+            if c["total"] > 6:
+                w.v.addWidget(lab(f"還有 {c['total'] - 6:,} 個。說得更仔細一點，我可以幫你縮小範圍。", "sub", True))
+            return w
+        if k == "dups":
+            w = Card(f"多出來的重複檔案 {c['extra']:,} 個，占 {human(c['bytes'])}")
+            for g in c["rows"][:4]:
+                w.row(scrub(g[0]["name"])[0], f"共 {len(g)} 份，每份 {human(g[0]['size'])}")
+            w.buttons(btn("列出集中計畫", lambda: self.say("把重複檔案集中起來"), True))
+            return w
+        if k == "plan":
+            w = Card(f"計畫：{c['title']}（{c['count']:,} 個檔案）")
+            for f, n in c["folders"][:6]:
+                w.row(f, f"{n:,} 個")
+            if c["blocked"]:
+                w.v.addWidget(lab(f"另外有 {c['blocked']:,} 個不能搬，已經排除。", "sub", True))
+            w.v.addWidget(lab("還沒有動任何檔案。看過計畫再決定。", "sub", True))
+            w.buttons(btn("看計畫", lambda: self.open_plan(c["plan"]), True))
+            return w
+        w = Card("已記到行事曆" if c.get("added") else "行程")
+        for r in c["rows"][:8]:
+            w.row(r["title"], f"{r['day']}　{r['time'] or '全天'}")
+        return w
+
+    # ---------- 我的硬碟
+    def _disks(self):
+        w, v = page("我的硬碟", "掃描只看不動。只有打開「可以搬移」的位置，才能在你同意之後搬檔案；建議只開放備用硬碟。")
+        h = QHBoxLayout()
+        self.b_add = btn("加入位置", self.add_root, True)
+        self.b_stop = btn("停止", self.stop_scan)
+        self.b_stop.hide()
+        h.addWidget(self.b_add)
+        h.addWidget(self.b_stop)
+        h.addStretch(1)
+        v.addLayout(h)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.hide()
+        v.addWidget(self.bar)
+        self.scan_msg = lab("", "sub", True)
+        v.addWidget(self.scan_msg)
+        a, self.roots_v = scroller()
+        v.addWidget(a, 1)
+        self.scanning = None
+        return w
+
+    def load_disks(self):
+        empty(self.roots_v)
+        rows = self.db.q("SELECT * FROM roots ORDER BY path")
+        for r in rows:
+            c = Card(r["path"])
+            t = self.db.one("SELECT COUNT(*) n,SUM(size) b FROM files WHERE root=?", (r["path"],))
+            s = self.db.one("SELECT * FROM scans WHERE root=? AND finished IS NOT NULL ORDER BY id DESC", (r["path"],))
+            c.v.addWidget(lab(f"{t['n']:,} 個檔案，{human(t['b'])}" + (f"　上次掃描 {s['finished'][:16]}　跳過系統資料夾 {s['locked_dirs']:,} 個" if s else "　還沒掃描完") +
+                              (f"　讀不到 {s['errors']:,} 個" if s and s["errors"] else ""), "sub", True))
+            c.v.addWidget(lab("可以搬移（仍要你每次同意）" if r["can_move"] else "只看不動", "ok" if not r["can_move"] else "bad"))
+            c.buttons(btn("重新掃描", lambda p=r["path"]: self.do_scan(p)),
+                      btn("改成只看不動" if r["can_move"] else "開放搬移", lambda p=r["path"], m=r["can_move"]: self.toggle_move(p, m)))
+            self.roots_v.addWidget(c)
+        if not rows:
+            self.roots_v.addWidget(lab("還沒有加入任何位置。按「加入位置」，選一顆硬碟或一個資料夾。\n第一次可以先選一個小資料夾試試看。", "sub", True))
+        self.roots_v.addStretch(1)
+
+    def add_root(self):
+        p = QFileDialog.getExistingDirectory(self, "選一顆硬碟或資料夾")
+        if p:
+            self.do_scan(os.path.normpath(p))
+
+    def toggle_move(self, p, on):
+        if not on and QMessageBox.question(self, "開放搬移", f"{p}\n\n開放之後，你按「同意，開始搬」時，這裡的檔案才會被搬動。\n建議只開放複製出來的備用硬碟。\n\n要開放嗎？",
+                                           QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.db.run("UPDATE roots SET can_move=? WHERE path=?", (0 if on else 1, p))
+        self.load_disks()
+
+    def stop_scan(self):
+        if self.scanning:
+            self.scanning.halt = True
+
+    def do_scan(self, p):
+        if self.scanning:
+            return
+        for b in (self.b_stop, self.bar):
+            b.show()
+        self.b_add.setEnabled(False)
+        self.bar.setRange(0, 0)
+        def work(j):
+            r = scan.scan(self.db, p, lambda n, b, f: j.progress.emit(("scan", n, b, f)), lambda: j.halt)
+            scan.hash_duplicates(self.db, lambda i, n: j.progress.emit(("dup", i, n, "")), lambda: j.halt)
+            return r
+        def prog(x):
+            if x[0] == "scan":
+                self.scan_msg.setText(f"看過 {x[1]:,} 個檔案，{human(x[2])}　{scrub(x[3])[0][-60:]}")
+            else:
+                self.bar.setRange(0, max(1, x[2]))
+                self.bar.setValue(x[1])
+                self.scan_msg.setText(f"比對重複：{x[1]:,} / {x[2]:,}")
+        def end(msg):
+            self.scanning = None
+            self.b_stop.hide()
+            self.bar.hide()
+            self.b_add.setEnabled(True)
+            self.scan_msg.setText(msg)
+            self.load_disks()
+        self.scanning = self.job(work, lambda r: end(f"掃描完成：{r['files']:,} 個檔案，{human(r['bytes'])}。回到「聊天」就可以問我了。"), prog, end)
+
+    # ---------- 整理計畫
+    def _plans(self):
+        w, v = page("整理計畫", "打勾的才會搬。搬完不滿意，可以整批復原。這個程式沒有刪除檔案的功能。")
+        h = QHBoxLayout()
+        h.setSpacing(12)
+        self.b_prev, self.b_next = btn("上一個計畫", lambda: self.step_plan(-1)), btn("下一個計畫", lambda: self.step_plan(1))
+        self.plan_title = lab("", "h", True)
+        h.addWidget(self.plan_title, 1)
+        h.addWidget(self.b_prev)
+        h.addWidget(self.b_next)
+        v.addLayout(h)
+        self.plan_msg = lab("", "sub", True)
+        v.addWidget(self.plan_msg)
+        self.pt = PlanTable(self.db)
+        self.pt.checked_changed.connect(self._plan_count)
+        v.addWidget(self.pt, 1)
+        g = QHBoxLayout()
+        g.setSpacing(12)
+        self.b_go, self.b_undo = btn("同意，開始搬", self.run_plan, True), btn("復原這一批", self.undo_plan)
+        self.b_all, self.b_none = btn("全部打勾", lambda: self.check_all(1)), btn("全部取消", lambda: self.check_all(0))
+        for b in (self.b_all, self.b_none):
+            g.addWidget(b)
+        g.addStretch(1)
+        for b in (self.b_undo, self.b_go):
+            g.addWidget(b)
+        v.addLayout(g)
+        self.cur_plan = None
+        return w
+
+    def open_plan(self, pid):
+        self.cur_plan = pid
+        self.go(2)
+
+    def step_plan(self, d):
+        ids = [r["id"] for r in self.db.q("SELECT id FROM plans ORDER BY id")]
+        if self.cur_plan in ids:
+            self.cur_plan = ids[max(0, min(len(ids) - 1, ids.index(self.cur_plan) + d))]
+            self.load_plans()
+
+    def check_all(self, v):
+        self.db.run("UPDATE moves SET chosen=? WHERE plan=?", (v, self.cur_plan))
+        self.load_plans()
+
+    def load_plans(self):
+        ids = [r["id"] for r in self.db.q("SELECT id FROM plans ORDER BY id")]
+        if self.cur_plan not in ids:
+            self.cur_plan = ids[-1] if ids else None
+        self.pt.load(self.cur_plan)
+        p = self.db.one("SELECT * FROM plans WHERE id=?", (self.cur_plan,)) if ids else None
+        self.plan_title.setText(p["title"] if p else "還沒有計畫")
+        wait = bool(p) and p["status"] == "waiting"
+        for b in (self.b_go, self.b_all, self.b_none):
+            b.setVisible(wait)
+        self.b_undo.setVisible(bool(p) and p["status"] == "done")
+        i = ids.index(self.cur_plan) if ids else 0
+        self.b_prev.setEnabled(i > 0)
+        self.b_next.setEnabled(i < len(ids) - 1)
+        self._plan_count()
+
+    def _plan_count(self):
+        if not self.cur_plan:
+            self.plan_msg.setText("到「聊天」跟我說「整理照片」，我會先列出計畫給你看。")
+            return
+        st = self.db.one("SELECT status FROM plans WHERE id=?", (self.cur_plan,))["status"]
+        n = self.db.one("SELECT COUNT(*) n,SUM(chosen) c,SUM(status='done') d,SUM(status='skipped') s,SUM(size*chosen) b FROM moves WHERE plan=?", (self.cur_plan,))
+        self.plan_msg.setText({"waiting": f"共 {n['n']:,} 個，打勾 {n['c'] or 0:,} 個（{human(n['b'])}）。會放在「整理好的資料」裡，還沒有動任何檔案。" + ("畫面只列前 2,000 個。" if n["n"] > 2000 else ""),
+                               "done": f"已搬 {n['d'] or 0:,} 個，跳過 {n['s'] or 0:,} 個。", "undone": "已經復原，檔案都回到原位。",
+                               "running": "正在搬…", "cancelled": "沒有搬動任何檔案。"}[st])
+        self.b_go.setEnabled(bool(n["c"]))
+
+    def run_plan(self):
+        pid = self.cur_plan
+        n = self.db.one("SELECT SUM(chosen) c FROM moves WHERE plan=?", (pid,))["c"] or 0
+        if QMessageBox.question(self, "開始搬", f"要搬 {n:,} 個檔案。搬完可以整批復原。\n\n確定嗎？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        ok = plans.approve(self.db, pid)
+        self._moving(lambda j: plans.execute(self.db, pid, ok, lambda i, n: j.progress.emit((i, n)), lambda: j.halt),
+                     lambda r: f"搬好 {r['done']:,} 個" + (f"，跳過 {r['skipped']:,} 個（原因寫在表格裡）" if r["skipped"] else "") + "。")
+
+    def undo_plan(self):
+        pid = self.cur_plan
+        if QMessageBox.question(self, "復原", "要把這一批檔案全部搬回原來的位置嗎？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            self._moving(lambda j: plans.undo(self.db, pid, lambda i, n: j.progress.emit((i, n))),
+                         lambda r: f"已搬回 {r['back']:,} 個。" + (f"有 {len(r['stuck']):,} 個搬不回去，原因寫在表格裡。" if r["stuck"] else ""))
+
+    def _moving(self, fn, msg):
+        for b in (self.b_go, self.b_undo, self.b_all, self.b_none):
+            b.setEnabled(False)
+        def end(m):
+            for b in (self.b_go, self.b_undo, self.b_all, self.b_none):
+                b.setEnabled(True)
+            self.load_plans()
+            self.plan_msg.setText(m)
+        self.job(fn, lambda r: end(msg(r)), lambda x: self.plan_msg.setText(f"{x[0]:,} / {x[1]:,}"), end)
+
+    # ---------- 行事曆
+    def _calendar(self):
+        w, v = page("行事曆", "直接在格子裡輸入，最下面那一列可以新增。填好日期和什麼事就會自動存。")
+        self.ev = EventTable(self.db)
+        v.addWidget(self.ev, 1)
+        h = QHBoxLayout()
+        h.addWidget(btn("刪除打勾的", self.del_events))
+        h.addStretch(1)
+        v.addLayout(h)
+        return w
+
+    def del_events(self):
+        ids = list(self.ev.picked)
+        if ids and QMessageBox.question(self, "刪除行程", f"要刪除 {len(ids)} 筆行程嗎？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            self.db.con.executemany("DELETE FROM events WHERE id=?", [(i,) for i in ids])
+            self.db.con.commit()
+            self.ev.picked.clear()
+            self.ev.load()
+
+    # ---------- 記憶與安全
+    def _safety(self):
+        w, v = page("記憶與安全", "我記得什麼、怎麼防護，都在這裡，隨時可以檢查。")
+        a, self.safe_v = scroller()
+        v.addWidget(a, 1)
+        self.test_result = None
+        return w
+
+    def exes(self):
+        me = sys.executable
+        return [e for e in (me if getattr(sys, "frozen", False) else None, self.engine_exe) if e]
+
+    def load_safety(self):
+        empty(self.safe_v)
+        c = Card("網路防護")
+        st = firewall.status(self.exes())
+        c.v.addWidget(lab("第一道：程式內部只准連自己這台電腦　已開啟", "ok", True))
+        c.v.addWidget(lab({True: "第二道：Windows 防火牆　已擋住", False: "第二道：Windows 防火牆　還沒設定", None: "第二道：Windows 防火牆　只有在 Windows 上才能檢查"}[st],
+                          "ok" if st else "bad", True))
+        for name, ok, why in self.test_result or []:
+            c.row(name, ("✓ " if ok else "✗ ") + why)
+        bs = [btn("測試防護", self.test_net, True)]
+        if st is False:
+            bs.append(btn("設定防火牆", self.set_firewall))
+        c.buttons(*bs)
+        self.safe_v.addWidget(c)
+        c = Card("你請我記住的事")
+        rows = self.db.q("SELECT * FROM memory ORDER BY id DESC")
+        for r in rows:
+            h = QHBoxLayout()
+            h.addWidget(lab(r["text"], wrap=True), 1)
+            h.addWidget(btn("忘掉", lambda i=r["id"]: self.forget(i)))
+            c.v.addLayout(h)
+        if not rows:
+            c.v.addWidget(lab("目前沒有。在聊天說「記住……」我就會記在這裡。", "sub", True))
+        self.safe_v.addWidget(c)
+        c = Card("聊天紀錄")
+        n = self.db.one("SELECT COUNT(*) n FROM chat")["n"]
+        c.v.addWidget(lab(f"這台電腦裡存了 {n:,} 句。卡號、身分證號、護照號碼、帳號、密碼會先遮住才存。", "sub", True))
+        c.buttons(btn("清除聊天紀錄", self.clear_chat))
+        self.safe_v.addWidget(c)
+        self.safe_v.addStretch(1)
+
+    def test_net(self):
+        self.job(lambda j: netguard.self_test(), lambda r: (setattr(self, "test_result", r), self.load_safety()))
+
+    def set_firewall(self):
+        if firewall.install(self.exes(), self.data_dir):
+            QTimer.singleShot(2500, self.load_safety)
+
+    def forget(self, i):
+        self.db.run("DELETE FROM memory WHERE id=?", (i,))
+        self.load_safety()
+
+    def clear_chat(self):
+        if QMessageBox.question(self, "清除聊天紀錄", "要清除全部聊天紀錄嗎？清掉就找不回來了。", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            self.db.run("DELETE FROM chat")
+            self.agent.history.clear()
+            self.load_safety()
+
+    def closeEvent(self, e):
+        if any(b.isVisible() and not b.isEnabled() for b in (self.b_go, self.b_undo)) and self.jobs:
+            QMessageBox.information(self, APP_NAME, "檔案還在搬，等它搬完再關。")
+            e.ignore()
+            return
+        for j in list(self.jobs):
+            j.halt = True
+        if self.engine:
+            self.engine.close()
+        for j in list(self.jobs):
+            j.wait(8000)
+        e.accept()
+
+
+def find_engine(base: Path):
+    exe = next(iter(sorted((base / "engine").glob("llama-server*"))), None)
+    models = [p for p in (base / "models").glob("*.gguf") if "mmproj" not in p.name.lower()] if (base / "models").is_dir() else []
+    return (str(exe) if exe else None), (str(max(models, key=lambda p: p.stat().st_size)) if models else None)
+
+
+def data_home():
+    return Path(os.environ.get("BUTLER_HOME") or Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local/share")) / "LocalButler")
+
+
+def main():
+    netguard.install()
+    from ..db import DB
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    tr = QTranslator(app)
+    if tr.load("qtbase_zh_TW", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(tr)          # 「是／否」按鈕用中文
+    home = data_home()
+    db = DB(home / "butler.db")
+    plans.recover(db)
+    base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parents[2]
+    exe, model = find_engine(base)
+    w = Main(db, home, exe, model)
+    w.resize(1360, 860)
+    w.show()
+    return app.exec()
