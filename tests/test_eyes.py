@@ -67,6 +67,16 @@ def test_scans_can_be_searched(tmp_path):
     page("換過的收據", "洗衣機維修", "合計 1,800 元", "日期 2026 年 5 月 2 日").save(d / "收據" / "IMG_01.png"); os.utime(d / "收據" / "IMG_01.png", (1, 1)); scan.scan(db, d); inside.build(db); assert not inside.find(db, ["保固"]); inside.look(db); assert inside.find(db, ["換過的收據"])
 
 
+def test_small_clean_scan_is_not_skipped(tmp_path):
+    from butler import inside
+    from butler.db import DB
+    db = DB(tmp_path / "x.db")
+    for n, size in (("收據.png", 9000), ("收據圖示.png", 900)): (tmp_path / n).write_bytes(b"x"); db.run("INSERT INTO files(path,root,folder,name,ext,size,mtime,kind,scan) VALUES(?,'r','r',?,'.png',?,1,'照片',1)", (str(tmp_path / n), n, size))
+    class E:
+        def look(self, p, i): return {"ok": True, "text": "字", "sure": 1, "n": 1}
+    assert inside.look(db, eyes=E()) == {"read": 1, "left": 0}
+
+
 def test_looking_has_a_time_limit(tmp_path):
     from butler import inside
     from butler.db import DB
