@@ -108,12 +108,12 @@
 - [x] `mailman/box.py` 收信（不會變已讀、第一次只拿 30 天）、搬到垃圾桶、搬回來；每封先核對 Message-ID，不確定就不動；沒有寄信、沒有永久刪除
 - [x] `mailman/onlyhost.py` 只准連選定的信箱主機 993
 - [x] `butler/letters.py` 讀信、分六類、說得出可疑的理由、抓繳費期限；假信箱與 17 種信的測試 tests/test_mail.py
-- [ ] 畫面（示意圖給 Archie 看過才做）：信件頁、連接信箱
+- [x] 畫面（Archie 12/29 看過示意圖說可以動手）：信件頁 ui/mail.py、連接信箱 mailman/setup.py；真的操作一遍 tests/shots_mail.py
 - [x] 收信員和小管家用管線交換（`mailman/serve.py`、`butler/post.py`），信不經過暫存檔；密碼用 DPAPI 封存，只在收信員那邊（`mailman/keep.py`）；非 16 個字母的一律不收，免得輸入真正的密碼
-- [ ] 收信員獨立 exe（防火牆只放行它）、連接信箱的小視窗（屬於收信員，不屬於小管家）
+- [x] 收信員獨立 exe（LocalButler.spec 一次包兩支），tests/win_mailman.py
 - [x] 丟信的同意機制：一張同意只管那幾封、只能用一次；AI 的程式裡碰不到（有測試）
-- [ ] 給 AI 看信的工具（要放進 tools.READING）
-- [ ] 用真的 AI 摘要信、草擬回信；信裡藏指令的攻擊測試
+- [x] 給 AI 看信的工具 mail_list、mail_read（連了信箱才給）；看重點、草擬回信 letters_ai.py（不給任何工具）
+- [x] 真模型考試 tests/eval_mail.py，含信裡藏指令
 - [ ] Outlook：微軟不收密碼，要用微軟登入（裝置代碼）；需要一個登記過的應用程式編號，做法要再查
 - 還沒連過真的 Gmail／Yahoo
 

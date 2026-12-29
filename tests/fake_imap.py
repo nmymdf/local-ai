@@ -18,7 +18,10 @@ class FakeBox:
             except OSError: return
             threading.Thread(target=self._talk, args=(c,), daemon=True).start()
 
-    def close(self): self.s.close()
+    def close(self):
+        try: self.s.shutdown(socket.SHUT_RDWR)          # 光關掉，正在等的那個執行緒還會再接一次
+        except OSError: pass
+        self.s.close()
 
     def _talk(self, c):
         f = c.makefile("rwb"); cur, ro, login = None, True, False

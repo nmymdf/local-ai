@@ -7,7 +7,7 @@ from . import care, learn, practice, rules
 from .llm import LLMError
 from .sensitive import scrub
 from . import inside
-from .tools import READING, SPECS, Toolbox, _clean_words as tools_words
+from .tools import READING, SPECS, specs, Toolbox, _clean_words as tools_words
 
 WEEK = "一二三四五六日"
 
@@ -152,7 +152,7 @@ class Agent:
 
     def __init__(self, db, engine=None):
         self.db, self.engine, self.conv, self.scene, self.aloud = db, engine, None, "", False
-        self._hint, self._docs = "", False
+        self._hint, self._docs, self._mail = "", False, False
         self.tools = Toolbox(db)
         self.history: list[dict] = []
         self.looked = 0            # 最近幾輪有沒有真的用過工具
@@ -201,7 +201,7 @@ class Agent:
     def warm(self, engine):
         """開程式時先讓 AI 讀過開場白和工具說明，之後每句話就不用重讀。"""
         try:
-            engine.chat([{"role": "system", "content": self.system()}, {"role": "user", "content": "你好"}], SPECS, max_tokens=1)
+            engine.chat([{"role": "system", "content": self.system()}, {"role": "user", "content": "你好"}], specs(self.db), max_tokens=1)
         except LLMError:
             pass
 
@@ -284,7 +284,7 @@ class Agent:
         def show(t):
             on_text(self._live(scrub(tw(t))[0], looked))
         for step in range(self.MAX_STEPS):
-            r = self.engine.chat(msgs, SPECS if step < self.MAX_STEPS - 1 and not play else None, show, stop, max_tokens=1200)
+            r = self.engine.chat(msgs, specs(self.db) if step < self.MAX_STEPS - 1 and not play else None, show, stop, max_tokens=1200)
             if stop():
                 return tw(r["text"]) or "（已停止）"
             if not play and not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]) and not self._wants_note(user):
@@ -297,10 +297,11 @@ class Agent:
                 msgs += [{"role": "assistant", "content": r["text"]},
                          {"role": "user", "content": "（系統檢查：你剛才沒有真的記。請現在用 calendar_add 記下我說的每一件事；不是行程的才用 remember。）"}]
                 r = self.engine.chat(msgs, [s for s in SPECS if s["function"]["name"] in ("calendar_add", "remember")], lambda t: None, stop, max_tokens=400, must=True)
-            if not play and not worry and not r["calls"] and not looked and not checked and inside.ready(self.db) and (self._hint or self.EMPTY.search(tw(r["text"]))):
+            if not play and not worry and not r["calls"] and not looked and not checked and (inside.ready(self.db) or self._mail) and (self._hint or self.EMPTY.search(tw(r["text"]))):
+                look = "mail_list" if self._mail else "search_inside"
                 checked = True               # 該翻文件卻沒翻，就叫它真的去翻一次
-                msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：你還沒有翻過文件。請先用 search_inside 找，再回答我剛才的問題。）"}]
-                r = self.engine.chat(msgs, [s for s in SPECS if s["function"]["name"] == "search_inside"], lambda t: None, stop, max_tokens=200, must=True)
+                msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：你還沒有真的看過。請先用 " + look + " 找，再回答我剛才的問題。）"}]
+                r = self.engine.chat(msgs, [s for s in specs(self.db) if s["function"]["name"] == look], lambda t: None, stop, max_tokens=200, must=True)
             if not play and not worry and not r["calls"] and not planned and not asked and "suggest_plan" not in done and self._wants_plan(user):
                 asked = True                 # 他說要整理，就直接列計畫，不要反問
                 msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：對方要你整理，請直接用 suggest_plan 或 propose_move 列計畫，不要反問。列計畫不會動到檔案。）"}]
@@ -346,7 +347,7 @@ class Agent:
     def _manner(self, user, worry=False):
         """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
         en = bool(re.search(r"[A-Za-z]{2}", user)) and not re.search(r"[\u4e00-\u9fff]", user)
-        self._hint, self._docs = "", False
+        self._hint, self._docs, self._mail = "", False, False
         if self.scene and not worry:
             return practice.HELP if re.search(r"[\u4e00-\u9fff]", user) else ""
         hint = self._look_hint(user, worry)
@@ -369,6 +370,9 @@ class Agent:
         self._hint, self._docs = "", not worry and inside.ready(self.db)
         if not worry and re.search(r"多少|幾|什麼|哪|誰|怎麼|嗎|有沒有|是不是|何時|[？?]|查|找|\b(what|when|where|who|how|which)\b", user, re.I) and (ws := inside.mentioned(self.db, user)):
             self._hint = "\n\n（提示：這台電腦的文件裡有寫到「" + "」「".join(ws) + "」。如果跟問題有關，先用 search_inside 翻過再回答，不要憑印象。）"
+        self._mail = not worry and bool(re.search(r"(?<![相自迷誠威守通電中微書])信(?![用任心念義仰託徒號])|郵件|e-?mail|寄來|\bmail", user, re.I)) and not re.search(r"寫.{0,8}信(?!.{0,6}(寫|說|講)?什麼)", user) and self.db.one("SELECT 1 FROM boxes") is not None
+        if self._mail:
+            self._hint = "\n\n（提示：信箱裡的信要用 mail_list 看，不要憑印象。）"
         return self._hint
 
     def _live(self, text, used):
@@ -435,5 +439,5 @@ class Agent:
         return text
 
 
-STEP = {"search_inside": "翻文件的內容", "overview": "看整台電腦的狀況", "search_files": "找檔案", "read_document": "讀文件", "find_duplicates": "找重複檔案",
+STEP = {"mail_list": "看信", "mail_read": "讀信", "search_inside": "翻文件的內容", "overview": "看整台電腦的狀況", "search_files": "找檔案", "read_document": "讀文件", "find_duplicates": "找重複檔案",
         "suggest_plan": "列整理計畫", "propose_move": "列搬移計畫", "calendar_add": "記行事曆", "calendar_list": "看行事曆", "calculate": "算一算", "date_math": "看日曆", "remember": "記下來"}

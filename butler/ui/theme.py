@@ -36,6 +36,17 @@ QLabel#ver {{ color:{c['sub']}; font-size:{pt - 1}pt; }}
 QLabel#ok {{ color:{c['ok']}; }} QLabel#bad {{ color:{c['bad']}; }}
 QLabel#big {{ font-size:{pt + 9}pt; font-weight:600; }}
 QFrame#card {{ background:{c['card']}; border:1px solid {c['line']}; border-radius:12px; }}
+QFrame#mail {{ background:{c['card']}; border:1px solid {c['line']}; border-radius:12px; }}
+QFrame#mail:hover, QFrame#mail:focus {{ border-color:{c['gold']}; }}
+QLabel#strong {{ font-weight:600; }}
+QLabel#draft {{ background:{c['bg']}; border:1px solid {c['line']}; border-radius:9px; padding:12px 14px; }}
+QPushButton#tab {{ padding:7px 15px; }}
+QPushButton#tab:checked {{ background:{c['gold']}; color:{c['goldink']}; border-color:{c['gold']}; font-weight:600; }}
+QCheckBox::indicator {{ width:24px; height:24px; border:2px solid {c['sub']}; border-radius:6px; background:{c['bg']}; }}
+QCheckBox::indicator:checked {{ background:{c['gold']}; border-color:{c['gold']}; image:url({CHECK}); }}
+QCheckBox:focus::indicator {{ border-color:{c['gold']}; }}
+QLineEdit#in {{ background:{c['card']}; border:1px solid {c['line']}; border-radius:9px; padding:9px 12px; }}
+QLineEdit#in:focus {{ border:2px solid {c['gold']}; }}
 QFrame#me {{ background:{c['me']}; border-radius:14px; }}
 QPushButton {{ background:{c['card']}; border:1px solid {c['line']}; border-radius:9px; padding:8px 18px; min-height:28px; }}
 QPushButton:hover {{ background:{c['hover']}; }}

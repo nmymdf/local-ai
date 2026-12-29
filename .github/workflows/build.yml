@@ -28,6 +28,8 @@ jobs:
         run: |
           python tests/shots.py shots dark 1360x860
           python tests/shots.py shots light 1180x760
+          python tests/shots_mail.py shots dark 1360x860
+          python tests/shots_mail.py shots light 1180x760
       - name: Engine
         env: { GH_TOKEN: "${{ github.token }}" }
         run: python tools/get_engine.py base/engine
@@ -48,7 +50,7 @@ jobs:
         shell: bash
         run: |
           VER=$(grep -oP '^VERSION = "\K[^"]+' butler/__init__.py); echo "VER=$VER" >> $GITHUB_ENV
-          pyinstaller --noconfirm --windowed --name LocalButler --add-data "butler/ui/assets;butler/ui/assets" --add-data "butler/assets;butler/assets" --collect-all qwen_tts --collect-all sherpa_onnx --collect-all _sounddevice_data --copy-metadata transformers --copy-metadata torch --copy-metadata tqdm --copy-metadata regex --copy-metadata requests --copy-metadata packaging --copy-metadata filelock --copy-metadata numpy --copy-metadata tokenizers --copy-metadata huggingface-hub --copy-metadata safetensors --copy-metadata accelerate --copy-metadata pyyaml --collect-submodules einops --collect-submodules transformers.models.auto --collect-submodules transformers.models.mimi --collect-submodules transformers.models.qwen2 --collect-submodules transformers.models.qwen3 --collect-submodules transformers.models.whisper --collect-submodules transformers.generation --exclude-module gradio --exclude-module tensorflow --exclude-module matplotlib --collect-data opencc --hidden-import sqlcipher3.dbapi2 --hidden-import olefile --hidden-import xlrd --collect-all pillow_heif main.py
+          pyinstaller --noconfirm LocalButler.spec
           mkdir -p dist/LocalButler/models && cp -r base/engine dist/LocalButler/engine
           I=dist/LocalButler/_internal/PySide6; rm -rf $I/Qt6Quick*.dll $I/Qt6Qml*.dll $I/Qt6Pdf*.dll $I/Qt6VirtualKeyboard*.dll $I/opengl32sw.dll $I/qml
           du -sh dist/LocalButler
@@ -63,6 +65,8 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "exe 自我測試失敗" }
           if (Get-Process llama-server -ErrorAction SilentlyContinue) { throw "AI 引擎沒有關掉" }
           Remove-Item dist/LocalButler/models/*.gguf
+      - name: Packaged mail collector
+        run: python tests/win_mailman.py dist/LocalButler/LocalMailman.exe shots
       - uses: actions/cache@v4
         id: v
         with: { path: vmodels, key: voice-qwen3tts-06-cv-1 }

@@ -36,13 +36,13 @@ class Box:
         try:
             self.m = open_(host)
         except (OSError, imaplib.IMAP4.error) as e:
-            raise BoxError(f"連不上信箱：{e}") from e
+            raise BoxError("連不上信箱。請看看網路有沒有通，或等一下再試") from e
         try:
             self.m.login(user, password)
         except imaplib.IMAP4.error as e:
             raise BoxError("登入沒有成功。請確認信箱地址，而且用的是「應用程式密碼」，不是平常登入的密碼") from e
         except OSError as e:
-            raise BoxError(f"連不上信箱：{e}") from e
+            raise BoxError("連不上信箱。請看看網路有沒有通，或等一下再試") from e
         self.caps = set(self._ok(self.m.capability())[0].decode().upper().split())
 
     @staticmethod

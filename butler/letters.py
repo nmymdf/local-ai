@@ -214,7 +214,7 @@ def suspicious(x: Letter) -> tuple[int, list]:
     if x.auth == "fail":
         n += 2
         why.append("信箱檢查後，發現寄件人的身分對不上")
-    bad = next(((s, u) for s, u in x.links if re.match(r"(https?://)?[\w.-]+\.[a-z]{2,}(/|$)", s, re.I) and base(host(s)) != base(host(u)) and base(host(u)) != d), None)
+    bad = next(((s, u) for s, u in x.links if re.match(r"(https?://)?[\w.-]+\.[a-z]{2,}(/|$)", s, re.I) and base(host(s)) != base(host(u)) and (base(host(u)) != d or base(host(s)) in official)), None)
     if bad:
         n += 2
         why.append(f"連結寫的是 {host(bad[0])}，點下去其實會到 {host(bad[1])}")

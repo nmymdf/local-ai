@@ -1,4 +1,4 @@
-"""主畫面。左邊五頁：聊天、我的硬碟、整理計畫、行事曆、記憶與安全。"""
+"""主畫面。左邊六頁：聊天、信件（mail.py）、我的硬碟、整理計畫、行事曆、記憶與安全。"""
 from __future__ import annotations
 import datetime as dt
 import os
@@ -18,6 +18,7 @@ from ..llm import Engine, LLMError
 from ..sensitive import scrub
 from ..tools import human
 from . import theme
+from .mail import MailPage
 from .talk import Talk
 from .table import Col, ExcelTable
 
@@ -111,10 +112,22 @@ def scroller():
     w = QWidget()
     w.setObjectName("page")
     v = QVBoxLayout(w)
-    v.setContentsMargins(4, 4, 14, 4)
+    v.setContentsMargins(0, 4, 14, 4)
     v.setSpacing(16)
     a.setWidget(w)
     return a, v
+
+
+def quiet_bar(area):
+    """不用捲的時候看不到捲軸，但位置照樣留著，左右才不會跳動。"""
+    bar = area.verticalScrollBar()
+    area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+
+    def show(a, b):
+        bar.setEnabled(b > a)
+        bar.setStyleSheet("" if b > a else "QScrollBar::handle:vertical { background:transparent; }")
+    bar.rangeChanged.connect(show)
+    show(0, 0)
 
 
 def empty(v):
@@ -344,8 +357,9 @@ class Main(QMainWindow):
         self.stack = QStackedWidget()
         h.addWidget(self._side())
         h.addWidget(self.stack, 1)
-        for f in (self._chat, self._disks, self._plans, self._calendar, self._safety):
+        for f in (self._chat, self._disks, self._plans, self._calendar, self._safety, lambda: MailPage(self)):
             self.stack.addWidget(f())
+        self.mail = self.stack.widget(5)
         self.apply_theme()
         QApplication.styleHints().colorSchemeChanged.connect(lambda *_: self.apply_theme())
         self.talk_ = None                    # 語音，第一次用到才載入
@@ -394,27 +408,27 @@ class Main(QMainWindow):
         v.addSpacing(6)
         v.addWidget(line)
         v.addSpacing(6)
-        self.nav = []
-        for i, t in enumerate(("我的硬碟", "整理計畫", "行事曆", "記憶與安全"), 1):
+        self.nav = {}
+        for i, t in ((5, "信件"), (1, "我的硬碟"), (2, "整理計畫"), (3, "行事曆"), (4, "記憶與安全")):
             b = QPushButton(t)
             b.setObjectName("nav")
             b.setCheckable(True)
             b.clicked.connect(lambda _=0, i=i: self.go(i))
             v.addWidget(b)
-            self.nav.append(b)
+            self.nav[i] = b
         v.addSpacing(8)
         v.addWidget(lab("離線・資料只在這台電腦", "ok", False, Qt.AlignCenter))
         return f
 
     def go(self, i):
         self.stack.setCurrentIndex(i)
-        for j, b in enumerate(self.nav, 1):
+        for j, b in self.nav.items():
             b.setChecked(i == j)
         if i:
             self.convs.clearSelection()
         else:
             self.load_convs()
-        {1: self.load_disks, 2: self.load_plans, 3: lambda: self.ev.load(), 4: self.load_safety}.get(i, self.ask.setFocus)()
+        {1: self.load_disks, 2: self.load_plans, 3: lambda: self.ev.load(), 4: self.load_safety, 5: self.mail.load}.get(i, self.ask.setFocus)()
 
     def load_convs(self):
         self.convs.clear()
@@ -548,11 +562,7 @@ class Main(QMainWindow):
         self._stick = True
         bar.valueChanged.connect(lambda x: setattr(self, "_stick", x >= bar.maximum() - 60))
         bar.rangeChanged.connect(lambda a, b: self._stick and bar.setValue(b))
-        def show(a, b):                          # 不用捲就看不到捲軸，位置照樣留著
-            bar.setEnabled(b > a)
-            bar.setStyleSheet("" if b > a else "QScrollBar::handle:vertical { background:transparent; }")
-        bar.rangeChanged.connect(show)
-        show(0, 0)
+        quiet_bar(self.chat_area)
         self.strip = QFrame()
         self.strip.setObjectName("card")
         sv = QHBoxLayout(self.strip)
@@ -1014,6 +1024,12 @@ class Main(QMainWindow):
             w.v.addWidget(lab("還沒有動任何檔案。看過計畫再決定。", "sub", True))
             w.buttons(btn("看計畫", lambda: self.open_plan(c["plan"]), True))
             return w
+        if c["type"] == "mails":
+            w = Card(f"信件　{c['total']:,} 封")
+            for r in c["rows"][:8]:
+                w.row(f"{r['who']}　{r['subject']}", f"期限 {r['due']}" if r["due"] else r["grp"])
+            w.buttons(btn("到信件頁看", lambda: self.go(5), True))
+            return w
         w = Card("已記到行事曆" if c.get("added") else "行程")
         for r in c["rows"][:8]:
             w.row(r["title"], f"{r['day']}　{r['time'] or '全天'}")
@@ -1283,6 +1299,7 @@ class Main(QMainWindow):
         c.v.addWidget(lab("第一道：程式內部只准連自己這台電腦　已開啟", "ok", True))
         c.v.addWidget(lab({True: "第二道：Windows 防火牆　已擋住", False: "第二道：Windows 防火牆　還沒設定", None: "第二道：Windows 防火牆　只有在 Windows 上才能檢查"}[st],
                           "ok" if st else "bad", True))
+        c.v.addWidget(lab("收信員是另一支程式，連了信箱才會動；它只准連 Gmail 或 Yahoo 的信箱主機，沒有 AI，也不能寄信。", "sub", True))
         for name, ok, why in self.test_result or []:
             c.row(name, ("✓ " if ok else "✗ ") + why)
         bs = [btn("測試防護", self.test_net, True)]

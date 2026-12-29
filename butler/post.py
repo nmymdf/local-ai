@@ -30,7 +30,7 @@ class Mailman:
         self.p = popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
         self.lock = threading.Lock()
 
-    def ask(self, each=lambda d: None, **d) -> dict:
+    def ask(self, each=lambda d: None, stop=lambda: False, **d) -> dict:
         with self.lock:
             try:
                 self.p.stdin.write(json.dumps(d).encode() + b"\n")
@@ -42,6 +42,9 @@ class Mailman:
                     if r.get("end"):
                         return r
                     each(r)
+                    if stop():                    # 停下來就整支關掉，下次從斷掉的地方接著拿
+                        self.p.kill()
+                        raise MailError("已停止，收到一半的都有留著")
             except (OSError, ValueError) as e:
                 raise MailError("收信員沒有回應") from e
         raise MailError("收信員停了，請再試一次")
@@ -58,7 +61,18 @@ def known(db) -> frozenset:
     return frozenset(r["addr"] for r in db.q("SELECT addr FROM friends"))
 
 
-def fetch(db, man, user, progress=lambda n: None, today=None) -> int:
+def sync(db, names):
+    """收信員那邊有哪些信箱。已經中斷連接的，連同存在這裡的信一起拿掉（信箱裡的信不受影響）。"""
+    have = {n["user"] for n in names}
+    for r in db.q("SELECT user FROM boxes"):
+        if r["user"] not in have:
+            db.run("DELETE FROM mails WHERE user=?", (r["user"],))
+            db.run("DELETE FROM boxes WHERE user=?", (r["user"],))
+    for n in names:
+        db.run("INSERT OR IGNORE INTO boxes(user,kind) VALUES(?,?)", (n["user"], n["kind"]))
+
+
+def fetch(db, man, user, progress=lambda n: None, today=None, stop=lambda: False) -> int:
     """拿一個信箱的新信。每一封存好才往下，中途斷掉下次從斷掉的地方接著拿。"""
     b = db.one("SELECT * FROM boxes WHERE user=?", (user,))
     if not b:
@@ -84,7 +98,7 @@ def fetch(db, man, user, progress=lambda n: None, today=None) -> int:
         db.run("UPDATE boxes SET last=MAX(last,?) WHERE user=?", (m["uid"], user))
         n[0] += 1
         progress(n[0])
-    man.ask(got, do="new", user=user, last=b["last"], validity=b["validity"])
+    man.ask(got, stop, do="new", user=user, last=b["last"], validity=b["validity"])
     db.run("UPDATE boxes SET checked=? WHERE user=?", (dt.datetime.now().isoformat(" ", "minutes"), user))
     return n[0]
 

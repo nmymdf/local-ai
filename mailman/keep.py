@@ -62,7 +62,9 @@ class Keep:
         """給小管家看的：只有哪一家和信箱地址，沒有密碼。"""
         return [{"kind": v["kind"], "user": k} for k, v in self._load().items()]
 
-    def put(self, kind, user, password):
+    @staticmethod
+    def check(kind, user, password):
+        """格式不對就不收。回傳（主機, 整理過的密碼）。"""
         user, password = user.strip().lower(), re.sub(r"\s", "", password)      # Google 顯示時中間有空格，要拿掉
         if kind not in HOSTS:
             raise ValueError("還不支援這個信箱")
@@ -70,6 +72,10 @@ class Keep:
             raise ValueError("信箱地址的格式不對")
         if not re.fullmatch(r"[A-Za-z]{16}", password):
             raise ValueError("應用程式密碼是 16 個英文字母。這看起來不是，請不要輸入平常登入的密碼")
+        return HOSTS[kind], password
+
+    def put(self, kind, user, password):
+        user, password = user.strip().lower(), self.check(kind, user, password)[1]
         self._save({**self._load(), user: {"kind": kind, "seal": _seal(password)}})
 
     def drop(self, user):
