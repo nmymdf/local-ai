@@ -34,6 +34,11 @@ jobs:
       - if: steps.m.outputs.cache-hit != 'true'
         shell: bash
         run: mkdir -p base/models && curl -sSfL -o base/models/Qwen3.5-2B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+      - name: Engine check
+        shell: bash
+        run: |
+          base/engine/vulkan/llama-server.exe --version; echo "code $?"
+          base/engine/vulkan/llama-server.exe --list-devices; echo "code $?"
       - name: Real AI on Windows (small model)
         run: python tests/e2e.py base shots
       - name: Package

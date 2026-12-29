@@ -277,6 +277,7 @@ class Main(QMainWindow):
         self.db, self.data_dir, self.base, self.engine_exe, self.hw = db, str(data_dir), base, None, None
         self.agent = Agent(db)
         self.engine = None
+        self.engine_error = ""
         self.jobs: list[Job] = []
         self.busy = None
         self.setMinimumSize(1100, 700)
@@ -397,7 +398,10 @@ class Main(QMainWindow):
             if not r[1]:
                 c.mode, c.speed = "只用處理器（顯示卡沒有啟動成功）", "很慢"
             self.state.setText("AI 已準備好")
-        self.job(work, done, fail=lambda m: self.state.setText("AI 沒有啟動，先用基本功能"))
+        def fail(m):
+            self.engine_error = m
+            self.state.setText("AI 沒有啟動，先用基本功能（原因在「記憶與安全」）")
+        self.job(work, done, fail=fail)
 
     # ---------- 聊天
     def _chat(self):
@@ -771,6 +775,8 @@ class Main(QMainWindow):
             c.row("AI 模型", Path(h.model).stem if h.model else "還沒裝")
             if h.model:
                 c.row("運作方式", f"{h.mode}，{h.speed}")
+            if self.engine_error:
+                c.v.addWidget(lab("AI 沒有啟動的原因：" + self.engine_error, "bad", True))
             if h.better:
                 c.v.addWidget(lab(f"這台電腦跑得動更聰明的「{h.better.title}」，要下載 {human(h.better.mib << 20)}。", "sub", True))
         else:

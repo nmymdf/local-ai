@@ -36,7 +36,7 @@ class Engine:
         end = time.time() + wait
         while time.time() < end:
             if stop() or (self.proc and self.proc.poll() is not None):
-                raise LLMError("AI 引擎沒有啟動成功：" + " ".join(self.log[-3:])[-300:])
+                raise LLMError("AI 引擎沒有啟動成功：" + (f"代碼 {self.proc.poll()}　" if self.proc else "") + "\n".join([x for x in self.log if "error" in x.lower()][-3:] or self.log[-3:])[-500:])
             if self.ready():
                 return
             time.sleep(0.5)

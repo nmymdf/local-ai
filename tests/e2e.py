@@ -16,7 +16,8 @@ def pump(c, sec=300):
     for _ in range(30): app.processEvents(); time.sleep(.01)
 d = Path(tempfile.mkdtemp()); root = build(d / "備用硬碟"); out = Path(sys.argv[2])
 w = Main(DB(d / "x.db"), d, Path(sys.argv[1])); w.apply_theme(True); w.resize(1360, 860); w.show(); t = time.time()
-pump(lambda: w.engine); print("開機到 AI 準備好", round(time.time() - t), "秒", w.state.text(), w.hw.mode)
+pump(lambda: w.engine or w.engine_error); assert w.engine, (w.engine_error, w.hw)
+print("開機到 AI 準備好", round(time.time() - t), "秒", w.state.text(), w.hw.mode)
 w.do_scan(str(root)); pump(lambda: not w.scanning); w.toggle_move(str(root), 0)
 for i, s in enumerate(["幫我找首爾的照片", "很好，那把照片都整理一下"]):
     t = time.time(); w.say(s); pump(lambda: not w.busy); w.grab().save(str(out / f"真AI_{i}.png")); print(round(time.time() - t), "秒")
