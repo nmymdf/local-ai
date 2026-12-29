@@ -26,6 +26,9 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 空白列在最下面，填完自動存；錯誤標紅不存；數字靠右、千分位；先勾選再按按鈕；刪除前確認；不跳大視窗。
 右上角斜體金色「作者：ArchieKUO」＋版本。深淺色跟 Windows。改版面前先給他看示意圖。
 
+## 收信員（mailman/）
+唯一可以連外的程式，和小管家分開：不准 import butler 的 AI，不能寄信、不能永久刪信，刪信＝搬到信箱的垃圾桶，而且要使用者按按鈕。小管家（butler/）照樣完全不上網，也不准碰信箱密碼。
+
 ## 程式
 butler/：guard 路徑保護｜sensitive 遮號碼｜netguard、firewall 擋網路｜db SQLite｜classify 分類｜dates 日期｜scan 掃描與重複｜plans 計畫／同意／搬／復原／斷電修復｜
 organize 產生建議｜reader 讀文件｜tools AI 工具｜llm 連 llama-server｜agent 對話｜rules 沒有模型時的基本對話｜ui/ 畫面
