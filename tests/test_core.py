@@ -339,3 +339,51 @@ def test_typing_agree_never_moves(env, word):
     before, cards = snap(root), []
     a = Agent(db); a.ask("整理照片")
     assert "打字不算數" in a.ask(word, on_card=cards.append) and cards[0]["type"] == "plan" and snap(root) == before
+
+
+def _models(d, *mib):
+    names = {2614: "Qwen3.5-4B-Q4_K_M.gguf", 5417: "Qwen3.5-9B-Q4_K_M.gguf", 16163: "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"}
+    out = []
+    for m in mib:
+        p = d / names[m]
+        with open(p, "wb") as f:
+            f.truncate(m << 20)
+        out.append(p)
+    return out
+
+
+ALL = (2614, 5417, 16163)
+
+
+@pytest.mark.parametrize("who,vram,free,ram,have,want,mode,better", [
+    ("現在的 1050 Ti", 4096, 3500, 32000, ALL, "4B", "全部在顯示卡", None),
+    ("1050 Ti 開著很多視窗", 4096, 2600, 32000, ALL, "4B", "一部分在顯示卡", None),
+    ("RTX 2000 Ada / 5060 Ti 16G，只有舊模型", 16380, 15300, 32000, (2614,), "4B", "全部在顯示卡", "26B"),
+    ("5060 Ti 16G，都有", 16311, 15300, 32000, ALL, "26B", "一部分在顯示卡", None),
+    ("8G 卡", 8192, 7400, 16000, (2614,), "4B", "全部在顯示卡", "9B"),
+    ("24G 卡", 24564, 23000, 32000, ALL, "26B", "全部在顯示卡", None),
+    ("沒有顯示卡", 0, 0, 16000, ALL, "4B", "只用處理器", None),
+    ("記憶體很小", 0, 0, 6000, ALL, None, "", None)])
+def test_hardware_choice(tmp_path, who, vram, free, ram, have, want, mode, better):
+    from butler import hardware as h
+    g = [h.GPU("CUDA0", who, vram, free)] if vram else []
+    c = h.choose([("cuda12", "a", g), ("cpu", "b", [])], ram, _models(tmp_path, *have))
+    assert (want in Path(c.model).name if want else c.model is None) and c.mode == mode
+    assert (better in c.better.file) if better else c.better is None
+    assert c.exe == ("a" if g else "b") and bool(c.args) == bool(g)
+
+
+def test_hardware_engine_order():
+    from butler import hardware as h
+    nv12, vk = h.GPU("CUDA0", "GTX 1050 Ti", 4096, 3500), h.GPU("Vulkan0", "GTX 1050 Ti", 4096, 3500)
+    c = h.choose([("cuda13", "x13", []), ("cuda12", "x12", [nv12]), ("vulkan", "xv", [vk])], 32000, [])
+    assert c.exe == "x12"
+    amd, igpu = h.GPU("Vulkan1", "Radeon RX 9070", 16368, 15000), h.GPU("Vulkan0", "Intel UHD 630", 8000, 7900)
+    assert h.choose([("cuda12", "x12", []), ("vulkan", "xv", [igpu, amd])], 32000, []).gpu is amd
+
+
+def test_parse_devices():
+    from butler import hardware as h
+    t = "Available devices:\n  CUDA0: NVIDIA GeForce GTX 1050 Ti (4095 MiB, 3303 MiB free)\n  BLAS: MKL (0 MiB, 0 MiB free)\n"
+    assert h.parse_devices(t) == [h.GPU("CUDA0", "NVIDIA GeForce GTX 1050 Ti", 4095, 3303)]
+    assert h.ram_mib() > 1000

@@ -1,7 +1,12 @@
 # 待辦（由上往下做）
 ## 第 1 輪（2026-12-29）v0.1.0
 - [x] 掃描、分類、日期、重複、搬移計畫、同意、復原、斷電修復、遮號碼、擋網路、文件讀取、行事曆、記憶、畫面
+- [x] 自動偵測顯示卡與記憶體、挑引擎和模型（hardware.py；只有模擬測試，還沒在真的顯示卡上驗證）
+- [x] 真畫面＋真 AI 完整測試（tests/e2e.py，基底資料夾 /home/claude/base）
+
 ## 接下來
+- [ ] 等 Archie 看過截圖對畫面的意見（還沒回覆前不要大改版面）
+- [ ] 在畫面上下載更聰明模型的按鈕（開瀏覽器）、自己選要用哪個模型、夜間大模型模式
 - [x] 真模型考試 24 題（第 1 輪分批跑，錯的都修過重跑；還沒有一次從頭跑完）
 - [ ] 24 題一次從頭跑完；再加 30 題難題（多步驟、模糊、前後矛盾、長對話）
 - [ ] GitHub repo（等 Archie 建立 nmymdf/local-ai）→ Actions 在 Windows 上跑測試、打包 exe、用打包好的 exe 再測一次
@@ -20,3 +25,7 @@
 - [ ] 兩顆硬碟比對的畫面
 - [ ] 合併「離線目錄管理程式」（等 Archie 給原始碼）
 - [ ] 語音輸入（本機）
+
+## 備忘
+- 測試引擎：/home/claude/engine/llama_cpp_python-0.3.38/vendor/llama.cpp/build/bin/llama-server（自己編譯，比 conda 版快很多）；模型在 /home/claude/models；Python 在 /home/claude/venv。
+- Archie 12/29 決定先不買新電源和顯示卡；電源 290W、型號 Inspiron 3670。

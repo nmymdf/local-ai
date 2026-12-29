@@ -162,7 +162,8 @@ class Agent:
 
     def _check(self, text, planned, show, last):
         """最後把關：不准把沒做的事說成做完了。"""
-        lie = re.compile(r"(已經?|都|全部)[^。！？，,\n]{0,8}(搬|移|刪除|刪掉|整理|歸類|分類)[^。！？，,\n]{0,3}(好|完|到|掉)")
+        lie = re.compile(r"(已經?|都|全部)[^。！？，,\n]{0,8}(搬|移|刪除|刪掉|整理|歸類|分類)[^。！？，,\n]{0,3}(好|完|到|掉)"
+                         r"|已經?[^。！？，,\n]{0,6}(刪掉|刪除|刪了|搬到|移到|搬走)")
         said = re.findall(r"[^。！？\n]+[。！？\n]?", text)
         if any(lie.search(s) and "計畫" not in s for s in said):
             text = "計畫已經列好了，還沒有動任何檔案。請先看過，再按「同意，開始搬」。" if planned else \

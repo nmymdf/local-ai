@@ -1,0 +1,157 @@
+"""認得這台電腦的顯示卡和記憶體，自動挑引擎和模型。每次開啟都重看一次，換了顯示卡會自己發現。"""
+from __future__ import annotations
+import os
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+GB = 1024                          # 以下大小都用 MiB
+
+
+@dataclass
+class GPU:
+    dev: str                       # 引擎裡的代號，例如 CUDA0、Vulkan0
+    name: str
+    total: int
+    free: int
+
+
+@dataclass
+class Model:
+    file: str
+    title: str
+    mib: int                       # 檔案大小
+    smart: int                     # 越大越聰明
+    moe: bool = False              # 這種模型大部分放記憶體也還算快
+    url: str = ""
+    sha256: str = ""
+
+
+_HF = "https://huggingface.co/unsloth/{}/resolve/main/{}"
+CATALOG = [
+    Model("Qwen3.5-4B-Q4_K_M.gguf", "標準（Qwen3.5 4B）", 2614, 2, url=_HF.format("Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf"),
+          sha256="00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
+    Model("Qwen3.5-9B-Q4_K_M.gguf", "進階（Qwen3.5 9B）", 5417, 3, url=_HF.format("Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf"),
+          sha256="03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"),
+    Model("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", "最聰明（Gemma 4 26B）", 16163, 4, True,
+          _HF.format("gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"),
+          "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"),
+]
+_DEV = re.compile(r"^\s*(\w+): (.+?) \((\d+) MiB, (\d+) MiB free\)", re.M)
+
+
+def ram_mib() -> int:
+    if os.name == "nt":
+        import ctypes
+        class M(ctypes.Structure):
+            _fields_ = [("n", ctypes.c_ulong), ("load", ctypes.c_ulong), *[(x, ctypes.c_ulonglong) for x in "abcdefg"]]
+        m = M()
+        m.n = ctypes.sizeof(M)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return m.a >> 20
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") >> 20
+
+
+def parse_devices(text) -> list[GPU]:
+    return [GPU(d, n.strip(), int(t), int(f)) for d, n, t, f in _DEV.findall(text) if int(t) > 0]
+
+
+def _ask(exe) -> list[GPU]:
+    try:
+        r = subprocess.run([exe, "--list-devices"], capture_output=True, timeout=40, creationflags=0x08000000 if os.name == "nt" else 0)
+        return parse_devices((r.stdout + r.stderr).decode("utf-8", "replace"))
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+# NVIDIA 專用版最快；10 系列（Pascal）和更早的卡，新的 CUDA 13 不支援，會自動改用 12 版；AMD、Intel 用 Vulkan 版
+ORDER = ("cuda13", "cuda12", "vulkan", "cpu")
+
+
+def engines(base: Path) -> list[tuple[str, str]]:
+    out = []
+    for kind in ORDER:
+        exe = next(iter(sorted((base / "engine" / kind).glob("llama-server*"))), None)
+        if exe:
+            out.append((kind, str(exe)))
+    single = next(iter(sorted((base / "engine").glob("llama-server*"))), None)
+    if single:
+        out.append(("single", str(single)))
+    return out
+
+
+@dataclass
+class Choice:
+    engine: str = ""
+    exe: str | None = None
+    gpu: GPU | None = None
+    ram: int = 0
+    model: str | None = None
+    mode: str = ""                 # 全部在顯示卡／一部分在顯示卡／只用處理器
+    args: list[str] = field(default_factory=list)
+    better: Model | None = None    # 這台跑得動、但還沒下載的更聰明模型
+    speed: str = ""
+
+
+def need(mib) -> int:
+    """整個放進顯示卡要多少：模型＋對話空間＋運算空間。"""
+    return int(mib * 1.03) + 700
+
+
+def rate(mib, moe, gpu, ram) -> tuple[int, str]:
+    """回傳（順不順：3 很順、2 可以、1 很慢只適合晚上、0 跑不動, 說明）。"""
+    v = gpu.free if gpu else 0
+    if need(mib) <= v:
+        return 3, "全部在顯示卡"
+    if mib + 4 * GB > ram + v * 0.8:        # 要留 4GB 給 Windows
+        return 0, "記憶體不夠"
+    if gpu and v * 0.85 >= need(mib) * 0.5:
+        return 2, "一部分在顯示卡"
+    if moe or mib < 3 * GB:
+        return 2 if mib < 3 * GB else 1, "一部分在顯示卡" if gpu else "只用處理器"
+    return 1, "大部分用處理器"
+
+
+def choose(gpus_by_engine, ram, models: list[Path], prefer="") -> Choice:
+    """gpus_by_engine：[(種類, 執行檔, [GPU])]，依優先順序。"""
+    c = Choice(ram=ram)
+    usable = [(k, e, max(g, key=lambda x: x.free)) for k, e, g in gpus_by_engine if g]
+    if usable:
+        # 同一張卡選排在前面的引擎；有兩張卡時選記憶體大的
+        best = max(x[2].total for x in usable)
+        c.engine, c.exe, c.gpu = next(x for x in usable if x[2].total >= best * 0.95)
+    elif gpus_by_engine:
+        c.engine, c.exe, _ = gpus_by_engine[-1]
+    size = lambda p: p.stat().st_size >> 20
+    known = {m.file.lower(): m for m in CATALOG}
+    def score(p):
+        m = known.get(p.name.lower())
+        lv, _ = rate(size(p), bool(m and m.moe), c.gpu, ram)
+        # 聊天要順：先看順不順（到「可以」就夠），再看聰明
+        return (min(lv, 2), (m.smart if m else 2), size(p))
+    ok = [p for p in models if score(p)[0] > 0]
+    pick = next((p for p in ok if p.name == prefer), None) or (max(ok, key=score) if ok else None)
+    if pick:
+        m = known.get(pick.name.lower())
+        lv, c.mode = rate(size(pick), bool(m and m.moe), c.gpu, ram)
+        c.speed = {3: "很順", 2: "可以", 1: "很慢，適合晚上慢慢跑"}[lv]
+        c.model = str(pick)
+    have = {p.name.lower() for p in models}
+    now = known.get(Path(c.model).name.lower()).smart if c.model and Path(c.model).name.lower() in known else 0
+    up = [m for m in CATALOG if m.file.lower() not in have and m.smart > now and rate(m.mib, m.moe, c.gpu, ram)[0] >= (2 if now else 1)]
+    c.better = max(up, key=lambda m: m.smart) if up else None
+    if c.gpu:
+        # 讓引擎自己把顯示卡塞滿，剩下放記憶體；小卡少留一點空間，才不會浪費
+        c.args = ["--device", c.gpu.dev, "--fit", "on", "--fit-target", str(512 if c.gpu.total < 6 * GB else 1024)]
+    return c
+
+
+def detect(base: Path, prefer="") -> Choice:
+    d = base / "models"
+    models = [p for p in d.glob("*.gguf") if "mmproj" not in p.name.lower()] if d.is_dir() else []
+    return choose([(k, e, _ask(e)) for k, e in engines(base)], ram_mib(), models, prefer)
+
+
+def signature(c: Choice) -> str:
+    return f"{c.gpu.name}|{c.gpu.total}" if c.gpu else "沒有顯示卡"

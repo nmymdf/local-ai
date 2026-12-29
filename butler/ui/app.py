@@ -10,7 +10,7 @@ from PySide6.QtCore import QLibraryInfo, QObject, Qt, QThread, QTimer, QTranslat
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import APP_NAME, AUTHOR, VERSION, firewall, netguard, plans, scan
+from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, netguard, plans, scan
 from ..agent import Agent
 from ..organize import BASE
 from ..llm import Engine, LLMError
@@ -272,9 +272,9 @@ class EventTable(ExcelTable):
 
 
 class Main(QMainWindow):
-    def __init__(self, db, data_dir, engine_exe=None, model=None):
+    def __init__(self, db, data_dir, base=None):
         super().__init__()
-        self.db, self.data_dir, self.engine_exe, self.model = db, str(data_dir), engine_exe, model
+        self.db, self.data_dir, self.base, self.engine_exe, self.hw = db, str(data_dir), base, None, None
         self.agent = Agent(db)
         self.engine = None
         self.jobs: list[Job] = []
@@ -358,21 +358,44 @@ class Main(QMainWindow):
 
     # ---------- AI 引擎
     def start_engine(self):
-        if not (self.engine_exe and self.model):
+        self.state.setText("正在看這台電腦的顯示卡…")
+        base, prefer = self.base, self.db.get("model")
+        def look(j):
+            return hardware.detect(base, prefer) if base else None
+        self.job(look, self._hw_ready, fail=lambda m: self.state.setText("基本功能模式"))
+
+    def _hw_ready(self, c):
+        self.hw = c
+        if c:
+            sig, old = hardware.signature(c), self.db.get("gpu")
+            if sig != old:
+                self.db.set("gpu", sig)
+                if old and c.gpu:
+                    self._add(lab(f"我發現顯示卡換成 {c.gpu.name} 了，已經自動調整好。" +
+                                  (f"這張卡跑得動更聰明的模型，可以到「記憶與安全」看看。" if c.better else ""), wrap=True))
+        if not (c and c.exe and c.model):
             self.state.setText("基本功能模式（還沒裝 AI 模型）")
             return
+        self.engine_exe = c.exe
         self.state.setText("AI 正在醒過來…")
         def work(j):
-            e = Engine(self.engine_exe, self.model)
-            try:
-                e.start(stop=lambda: j.halt)
-                self.agent.warm(e)          # 先讀一次開場白，第一句話才不用等
-            except LLMError:
-                e.close()
-                raise
-            return e
-        def done(e):
-            self.engine = self.agent.engine = e
+            # 先照挑好的方式開；顯示卡那條路開不起來，就退回只用處理器，不讓使用者卡住
+            for extra in ([c.args, ["--device", "none"]] if c.gpu else [c.args]):
+                e = Engine(c.exe, c.model, extra=extra)
+                try:
+                    e.start(stop=lambda: j.halt)
+                    self.agent.warm(e)          # 先讀一次開場白，第一句話才不用等
+                    return e, extra is c.args
+                except LLMError as err:
+                    e.close()
+                    last = err
+                    if j.halt:
+                        break
+            raise last
+        def done(r):
+            self.engine = self.agent.engine = r[0]
+            if not r[1]:
+                c.mode, c.speed = "只用處理器（顯示卡沒有啟動成功）", "很慢"
             self.state.setText("AI 已準備好")
         self.job(work, done, fail=lambda m: self.state.setText("AI 沒有啟動，先用基本功能"))
 
@@ -740,6 +763,19 @@ class Main(QMainWindow):
             bs.append(btn("設定防火牆", self.set_firewall))
         c.buttons(*bs)
         self.safe_v.addWidget(c)
+        c = Card("這台電腦和 AI")
+        h = self.hw
+        if h:
+            c.row("顯示卡", f"{h.gpu.name}（{human(h.gpu.total << 20)}）" if h.gpu else "沒有可用的顯示卡")
+            c.row("記憶體", human(h.ram << 20))
+            c.row("AI 模型", Path(h.model).stem if h.model else "還沒裝")
+            if h.model:
+                c.row("運作方式", f"{h.mode}，{h.speed}")
+            if h.better:
+                c.v.addWidget(lab(f"這台電腦跑得動更聰明的「{h.better.title}」，要下載 {human(h.better.mib << 20)}。", "sub", True))
+        else:
+            c.v.addWidget(lab("還沒裝 AI 模型，目前用基本功能。", "sub", True))
+        self.safe_v.addWidget(c)
         c = Card("你請我記住的事")
         rows = self.db.q("SELECT * FROM memory ORDER BY id DESC")
         for r in rows:
@@ -788,12 +824,6 @@ class Main(QMainWindow):
         e.accept()
 
 
-def find_engine(base: Path):
-    exe = next(iter(sorted((base / "engine").glob("llama-server*"))), None)
-    models = [p for p in (base / "models").glob("*.gguf") if "mmproj" not in p.name.lower()] if (base / "models").is_dir() else []
-    return (str(exe) if exe else None), (str(max(models, key=lambda p: p.stat().st_size)) if models else None)
-
-
 def data_home():
     return Path(os.environ.get("BUTLER_HOME") or Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local/share")) / "LocalButler")
 
@@ -810,8 +840,7 @@ def main():
     db = DB(home / "butler.db")
     plans.recover(db)
     base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parents[2]
-    exe, model = find_engine(base)
-    w = Main(db, home, exe, model)
+    w = Main(db, home, base)
     w.resize(1360, 860)
     w.show()
     return app.exec()
