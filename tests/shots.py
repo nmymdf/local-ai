@@ -43,4 +43,8 @@ copy = d / "備份"; shutil.copytree(root, copy); (copy / "報價單.txt").unlin
 w.do_compare(str(root), str(copy)); pump(lambda: not w.scanning); assert "少了 1 個" in w.scan_msg.text(), w.scan_msg.text(); shot("9_核對備份")
 shutil.copy(root / "報價單.txt", copy); w.do_compare(str(root), str(copy)); pump(lambda: not w.scanning); assert "備份完整" in w.scan_msg.text(), w.scan_msg.text()
 w.agent.drop(first); w.new_chat(); assert w.convs.count() == 1
+w.practice_menu(); shot("10_練英文")
+w.start_practice("coffee"); pump(sec=.2); shot("11_練英文對話")
+w.new_chat(); w.toggle_voice(); shot("12_裝聲音")
+w._strip("在聽：我想找去年的照片", True); shot("13_在聽"); w._strip("說話中。點一下畫面，我就停下來聽你說。"); shot("14_說話中"); w.strip.hide()
 w.close(); assert not bad, "畫面有錯誤"; print("畫面測試全部通過")

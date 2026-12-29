@@ -7,17 +7,18 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from PySide6.QtCore import QLibraryInfo, QObject, QStandardPaths, Qt, QThread, QTimer, QTranslator, QUrl, Signal
+from PySide6.QtCore import QEvent, QLibraryInfo, QObject, QStandardPaths, Qt, QThread, QTimer, QTranslator, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, plans, scan, vault
+from .. import APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, plans, practice, scan, vault, voice
 from ..agent import Agent, parse_name
 from ..organize import BASE
 from ..llm import Engine, LLMError
 from ..sensitive import scrub
 from ..tools import human
 from . import theme
+from .talk import Talk
 from .table import Col, ExcelTable
 
 
@@ -347,8 +348,10 @@ class Main(QMainWindow):
             self.stack.addWidget(f())
         self.apply_theme()
         QApplication.styleHints().colorSchemeChanged.connect(lambda *_: self.apply_theme())
+        self.talk_ = None                    # 語音，第一次用到才載入
         self.asking = not self.db.get("name")
         self.new_chat()
+        QApplication.instance().installEventFilter(self)
         QTimer.singleShot(50, self.start_engine)
 
     def apply_theme(self, dark=None):
@@ -543,6 +546,20 @@ class Main(QMainWindow):
         self._stick = True
         bar.valueChanged.connect(lambda x: setattr(self, "_stick", x >= bar.maximum() - 60))
         bar.rangeChanged.connect(lambda a, b: self._stick and bar.setValue(b))
+        self.strip = QFrame()
+        self.strip.setObjectName("card")
+        self.strip.setMaximumWidth(912)
+        sv = QHBoxLayout(self.strip)
+        sv.setContentsMargins(18, 10, 12, 10)
+        sv.setSpacing(12)
+        self.strip_msg = lab("", wrap=True)
+        self.b_said = btn("我講完了", lambda: self.talk_ and self.talk_.finish(), True)
+        self.b_over = btn("結束", lambda: self.talk_ and self.talk_.end())
+        sv.addWidget(self.strip_msg, 1)
+        sv.addWidget(self.b_said)
+        sv.addWidget(self.b_over)
+        self.strip.hide()
+        v.addLayout(self._center(self.strip))
         box = QWidget()
         box.setMaximumWidth(920)
         h = QHBoxLayout(box)
@@ -552,7 +569,10 @@ class Main(QMainWindow):
         self.ask.send.connect(self.say)
         self.send = btn("送出", self._send_or_stop, True)
         self.send.setFixedSize(112, 74)
+        self.b_mic = btn("用講的", self.toggle_voice)
+        self.b_mic.setFixedSize(112, 74)
         h.addWidget(self.ask, 1)
+        h.addWidget(self.b_mic)
         h.addWidget(self.send)
         v.addLayout(self._center(box))
         v.addWidget(lab("小管家是離線的小型 AI，會說錯。重要的事請再查證。", "tiny", False, Qt.AlignCenter))
@@ -579,11 +599,13 @@ class Main(QMainWindow):
         empty(self.talk)
         self.talk.addStretch(1)
 
-    CHIPS = ("陪我聊聊天", "幫我寫一段話", "給我一點建議", "電腦裡有什麼？", "有沒有重複的檔案？", "整理照片")
+    CHIPS = ("陪我聊聊天", "幫我寫一段話", "練英文", "電腦裡有什麼？", "有沒有重複的檔案？", "整理照片")
 
     def new_chat(self):
         if self.busy:
             return
+        if self.talk_ and self.talk_.now != "off":
+            self.talk_.end()
         self.agent.open(None)
         self._clear_talk()
         self.go(0)
@@ -608,7 +630,7 @@ class Main(QMainWindow):
             g = QGridLayout()
             g.setSpacing(12)
             for i, t in enumerate(self.CHIPS):
-                b = btn(t, lambda t=t: self.say(t))
+                b = btn(t, lambda t=t: self.practice_menu() if t == "練英文" else self.say(t))
                 b.setMinimumWidth(210)
                 g.addWidget(b, i // 3, i % 3 + 1)
             g.setColumnStretch(0, 1)
@@ -618,6 +640,173 @@ class Main(QMainWindow):
         if getattr(self, "hw", None) and not self.hw.model and self.hw.exe and self.hw.better:
             self._add(self.install_card(self.hw.better))
         self.ask.setFocus()
+
+    # ---------- 練英文
+    def practice_menu(self):
+        if self.busy:
+            return
+        self.agent.open(None)
+        self._clear_talk()
+        self.go(0)
+        self.chat_title.setText("")
+        self.b_drop.hide()
+        self.hello = w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 60, 0, 0)
+        v.setSpacing(14)
+        v.addWidget(lab("想練哪一種情境？", "big", True, Qt.AlignCenter))
+        v.addWidget(lab("我會先用英文開口。講錯沒關係，我會先回答你，再告訴你更好的說法。聽不懂就說中文。", "sub", True, Qt.AlignCenter))
+        v.addSpacing(8)
+        g = QGridLayout()
+        g.setSpacing(12)
+        items = [(k, x[0]) for k, x in practice.SCENES.items()]
+        if self.db.one("SELECT 1 FROM practice"):
+            items.append(("review", "複習講錯的"))
+        for i, (k, t) in enumerate(items):
+            b = btn(t, lambda k=k: self.start_practice(k))
+            b.setMinimumWidth(210)
+            g.addWidget(b, i // 3, i % 3 + 1)
+        g.setColumnStretch(0, 1)
+        g.setColumnStretch(4, 1)
+        v.addLayout(g)
+        self._add(w)
+
+    def start_practice(self, k):
+        if self.busy:
+            return
+        first = self.agent.practice(k)
+        self.open_chat(self.agent.conv)
+        if not self.engine:
+            self._add(lab("還沒裝 AI 模型，目前沒辦法跟你對話。按「新對話」可以看怎麼安裝。", "bad", True))
+        elif not voice.missing(self.data_dir):
+            self.toggle_voice(first)
+
+    # ---------- 語音
+    def toggle_voice(self, first=""):
+        """first：小管家先開口說的話。"""
+        t = self.talk_
+        if t and t.now != "off" and not first:
+            return t.end()
+        if self.busy:
+            return
+        need = voice.missing(self.data_dir)
+        if need:
+            if getattr(self, "hello", None):
+                self.hello.hide()
+                self.hello = None
+            self._add(self.voice_card(need))
+            return
+        if t is None:
+            self.b_mic.setEnabled(False)
+            self._strip("正在準備聲音，第一次要等幾秒…")
+            return self.job(lambda j: self.make_talk(), lambda t: self._talk_ready(t, first), fail=lambda m: (self.b_mic.setEnabled(True), self._strip("聲音沒有準備好：" + m, end=True)))
+        self._talk_go(first)
+
+    def make_talk(self):
+        return Talk(self.data_dir, self.db.get("zh", "1"), self.db.get("en", "A"), float(self.db.get("speed", "1.0")))
+
+    def _talk_ready(self, t, first):
+        t.moveToThread(self.thread())
+        self.talk_ = t
+        self.b_mic.setEnabled(True)
+        t.begin()
+        t.state.connect(self._talk_state)
+        t.part.connect(lambda x: self._strip("在聽：" + scrub(x)[0], True))
+        t.heard.connect(self._talk_heard)
+        t.ended.connect(lambda why: self._strip(why, end=True) if why else self.strip.hide())
+        self._talk_go(first)
+
+    def _talk_go(self, first):
+        if first is None:
+            return
+        try:
+            self.talk_.start()
+        except Exception:
+            self._strip("找不到麥克風。請看看麥克風有沒有接好，再到 Windows 設定的「隱私權 → 麥克風」允許應用程式使用。", end=True)
+            return
+        if first:
+            self.talk_.reply()
+            self.talk_.done(first)
+
+    def _strip(self, msg, said=False, end=False):
+        self.strip_msg.setText(msg)
+        self.b_said.setVisible(said)
+        self.b_over.setVisible(not end)
+        self.strip.show()
+        self._stick = True
+
+    def _talk_state(self, st):
+        self.b_mic.setText("用講的" if st == "off" else "結束")
+        if st == "listen":
+            self._strip("麥克風開著，你慢慢講。停下來我才會回答。")
+        elif st == "think":
+            self._strip("想一想…")
+        elif st == "speak":
+            self._strip("說話中。點一下畫面，我就停下來聽你說。")
+
+    def _talk_heard(self, text):
+        if self.stack.currentIndex():
+            self.go(0)
+        self.say(text, aloud=True)
+
+    def eventFilter(self, o, e):
+        # 說話時，點畫面任何地方（「結束」除外）就閉嘴
+        if e.type() == QEvent.MouseButtonPress and self.talk_ and self.talk_.now == "speak" and isinstance(o, QWidget) and o.window() is self and o not in (self.b_over, self.b_mic):
+            if self.busy:
+                self.busy.halt = True
+            self.talk_.hush()
+            return True
+        return super().eventFilter(o, e)
+
+    def voice_card(self, need):
+        w = Card("裝上聲音")
+        w.v.addWidget(lab(f"要下載 {len(need)} 個檔案，共 {human(sum(p.mib for p in need) << 20)}，只要一次。裝好就能用講的，也能練英文，一樣不用上網。", wrap=True))
+        w.v.addWidget(lab("1. 按「打開下載」，瀏覽器會開始下載。如果它問能不能下載多個檔案，請按允許。\n2. 全部下載完，回來按「我下載好了」。", wrap=True))
+        msg = lab("聽：SenseVoice（FunASR，阿里巴巴）　說：Kokoro（Apache-2.0）", "sub", True)
+        w.v.addWidget(msg)
+        def go():
+            for i, p in enumerate(voice.missing(self.data_dir)):
+                QTimer.singleShot(1500 * i, lambda p=p: QDesktopServices.openUrl(QUrl(p.url)))
+            msg.setText("瀏覽器正在下載。全部下載完再按「我下載好了」。")
+        def ready():
+            todo, found = voice.missing(self.data_dir), []
+            for p in todo:
+                f, why = models.find(self.downloads(), p)
+                if not f:
+                    msg.setText(f"「{p.title}」：{why}。")
+                    return
+                found.append((f, p))
+            done.setEnabled(False)
+            def work(j):
+                for i, (f, p) in enumerate(found):
+                    voice.install(f, p, self.data_dir, lambda a, b, i=i: j.progress.emit((i * b + a, len(found) * b)), lambda: j.halt)
+            def ok(_):
+                msg.setText("裝好了！按「用講的」就可以開始。「下載」裡的檔案你可以自己刪掉。")
+                open_.hide()
+                done.hide()
+            self.job(work, ok, lambda x: msg.setText(f"正在核對並安裝… {x[0] * 100 // x[1]}%"), lambda t: (msg.setText(t + "。"), done.setEnabled(True)))
+        open_, done = btn("打開下載", go, True), btn("我下載好了", ready)
+        w.buttons(open_, done)
+        return w
+
+    def pick_voice(self, k, val):
+        self.db.set(k, val)
+        t = self.talk_
+        text = "How are you today? Let's have a chat." if k == "en" else "你好，這是我的聲音，你覺得怎麼樣？"
+        def go():
+            if self.talk_.now == "off":
+                m = self.talk_.mouth
+                m.zh, m.en, m.speed = self.db.get("zh", "1"), self.db.get("en", "A"), float(self.db.get("speed", "1.0"))
+                self.talk_.sample(text)
+        self.load_safety()
+        if t is None:
+            def ok(x):
+                self._talk_ready(x, None)
+                self.strip.hide()
+                go()
+            self.job(lambda j: self.make_talk(), ok)
+        else:
+            go()
 
     def _named(self, name):
         self.db.set("name", name)
@@ -683,7 +872,7 @@ class Main(QMainWindow):
         else:
             self.say()
 
-    def say(self, text=None):
+    def say(self, text=None, aloud=False):
         t = (text or self.ask.toPlainText()).strip()
         if not t or self.busy:
             return
@@ -693,10 +882,27 @@ class Main(QMainWindow):
             name = parse_name(t)
             if name:
                 return self._named(name)
+        if re.fullmatch(r"(我想|我要|來|陪我|幫我)?練(習)?(一下)?英文(吧|好了)?[。！!]?", t) and not aloud:
+            self.ask.clear()
+            return self.practice_menu()
+        if self.talk_ and self.talk_.now != "off" and (m := re.search(r"^.{0,4}(講|說)(話)?.{0,2}(慢|快)(一)?點|\b(slow down|slower|faster)\b", t, re.I)) and len(t) < 24:
+            slow = "慢" in m[0] or "slow" in m[0].lower()
+            v_ = round(min(1.3, max(0.7, self.talk_.mouth.speed + (-0.12 if slow else 0.12))), 2)
+            self.talk_.mouth.speed = v_
+            self.db.set("speed", v_)
+            self._bubble(t)
+            msg = ("Okay, I'll speak more slowly." if slow else "Okay, I'll speak a little faster.") if voice.english(t) else ("我講慢一點。" if slow else "我講快一點。")
+            self._reply(msg)
+            self.talk_.reply()
+            self.talk_.done(msg)
+            return
         if getattr(self, "hello", None):
             self.hello.hide()
             self.hello = None
         self._stick = True
+        loud = bool(self.talk_ and self.talk_.now != "off")
+        if loud:
+            self.talk_.reply()
         self._bubble(scrub(t)[0])
         wait = lab("想一想…", "sub")
         out = self._reply("")
@@ -708,6 +914,8 @@ class Main(QMainWindow):
             if x:
                 out.setText(x)
                 out.show()
+                if loud:
+                    self.talk_.feed(x)
         br.step.connect(lambda s: wait.setText(s + "…"))
         br.text.connect(live)
         br.card.connect(cards.append)
@@ -715,6 +923,8 @@ class Main(QMainWindow):
             wait.hide()
             out.setText(text)
             out.show()
+            if loud:
+                self.talk_.done(text)
             if len(text) > 80:
                 b = btn("複製", lambda: self._copy(text))
                 b.setObjectName("quiet")
@@ -727,8 +937,8 @@ class Main(QMainWindow):
             for c in sorted(last.values(), key=lambda c: c["type"] == "learn"):
                 self._add(self.card(c))
             self._idle()
-        self.busy = self.job(lambda j: self.agent.ask(t, br.text.emit, br.card.emit, br.step.emit, lambda: j.halt), done,
-                             fail=lambda m: (wait.setText("出了一點問題：" + m), self._idle()))
+        self.busy = self.job(lambda j: self.agent.ask(t, br.text.emit, br.card.emit, br.step.emit, lambda: j.halt, loud), done,
+                             fail=lambda m: (wait.setText("出了一點問題：" + m), loud and self.talk_.done(""), self._idle()))
         self.busy.bridge = br
         self.send.setText("停止")
 
@@ -1088,6 +1298,22 @@ class Main(QMainWindow):
         learning = learn.on(self.db)
         c.buttons(btn("刪除打勾的", self.forget), btn("暫停學習我的習慣" if learning else "繼續學習我的習慣", self.toggle_learn), btn("全部忘掉", self.forget_all))
         self.safe_v.addWidget(c)
+        c = Card("聲音")
+        if voice.missing(self.data_dir):
+            c.v.addWidget(lab("還沒裝聲音。在聊天按「用講的」就會教你怎麼裝。", "sub", True))
+        else:
+            for title, k, opts, now in (("中文", "zh", voice.ZH, self.db.get("zh", "1")), ("英文", "en", voice.EN, self.db.get("en", "A"))):
+                h = QHBoxLayout()
+                h.setSpacing(10)
+                h.addWidget(lab(title))
+                for o in opts:
+                    b = btn(o, lambda k=k, o=o: self.pick_voice(k, o), main=o == now)
+                    b.setFixedWidth(62)
+                    h.addWidget(b)
+                h.addStretch(1)
+                c.v.addLayout(h)
+            c.v.addWidget(lab("按一下就試聽並改用。覺得太快或太慢，對話時說「講慢一點」就好。", "sub", True))
+        self.safe_v.addWidget(c)
         c = Card("怎麼稱呼你")
         c.row(self.db.get("name") or "還沒告訴我", "想改的話，在聊天說「以後叫我○○」")
         self.safe_v.addWidget(c)
@@ -1137,6 +1363,8 @@ class Main(QMainWindow):
             return
         for j in list(self.jobs):
             j.halt = True
+        if self.talk_:
+            self.talk_.shutdown()
         if self.engine:
             self.engine.close()
         for j in list(self.jobs):

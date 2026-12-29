@@ -38,7 +38,8 @@
 - [x] 筆記影響：整理計畫的預設、對話提示（限 20 條、短句）
 
 ## 分享給別人之前一定要有
-- [x] 第一次開啟問稱呼（在聊天裡問，不跳視窗），AI 和畫面都用那個名字；D:\\claude 鎖定改成可設定
+- [x] 第一次開啟問稱呼（在聊天裡問，不跳視窗），AI 和畫面都用那個名字
+- [ ] D:＼claude 鎖定改成可設定（之前誤打勾，還沒做）
 - [ ] 太舊的電腦（記憶體 8GB 以下、沒有 AVX2）老實說明，不當掉
 - [ ] 授權清單（Qwen Apache-2.0、llama.cpp MIT、PySide6 LGPL、libheif LGPL…）放進程式
 - [ ] 未簽章的 exe 會被 SmartScreen 擋：說明與數位簽章的做法
@@ -69,3 +70,12 @@
 
 ## 備忘
 - 測試引擎：/home/claude/engine/llama_cpp_python-0.3.38/vendor/llama.cpp/build/bin/llama-server（自己編譯，比 conda 版快很多）；模型在 /home/claude/models；Python 在 /home/claude/venv。
+
+## 聲音（2026-12-29）
+- **Kokoro 的中文 Archie 聽了說「差太多」，不要用在中文。** 等他從試聽 v2 挑：1 ZONOS3 Meilin｜2 ZONOS3 套 Qwen Serena 聲線｜3 套 Qwen Vivian｜4 同 2 但慢一點｜5 Qwen3-TTS 0.6B 原聲 Serena（慢，要好顯示卡）；英文 1 Savannah、2 Imogen。沒選好以前不打包語音版。
+- 實測（雲端 2 核、只用 CPU）：ZONOS3-Mini Q8 用 llama.cpp b13793 `llama-server` 的 `POST /tts`（stream、pcm16、lang=zh、voice=Meilin_zh-energetic_F_1）第一聲 0.7–0.8 秒，算一秒聲音要 0.9 秒；套聲線要多等 5–8 秒（每次重算參考音），而且很短的句子會多唸怪音。Qwen3-TTS 用 PyTorch CPU 要 4–10 倍時間。
+- 檔案：ggml-org/ZONOS3-Mini-GGUF 的 Q8_0（854,726,208 bytes）＋ mmproj F32（1,142,502,880 bytes），Apache-2.0。採用的話：`voice.Mouth` 換成第二個 llama-server（一樣只聽 127.0.0.1、隨機鑰匙、--offline、進防火牆），`voice.PACKS`、選聲音畫面、安裝卡一起改；引擎版本要重測大腦。
+- [x] 語音流程 ui/talk.py（聽→想→說→再聽、點畫面閉嘴、25 秒沒人講就關麥克風）＋假麥克風測試 tests/test_talk.py
+- [x] 練英文選單與情境對話畫面
+- [ ] 真麥克風喇叭、Windows 中文使用者路徑、練英文真模型考試、打包加 assets／sherpa-onnx／sounddevice
+- [ ] 聊天卡片右邊比輸入框短幾個像素（捲軸的位置），對齊

@@ -779,3 +779,52 @@ def test_money_and_medicine_notes(env):
     from butler.agent import Agent
     a = lambda t: Agent(env[0], FakeEngine(t)).ask("x")
     assert "專業顧問" in a("退休金不要全放定存，" + "可以分一些到債券基金和股票型基金，" * 4) and "醫師或藥師" in a("血壓高就把劑量加倍。")
+
+
+# ---------- 英文與語音
+def test_practice_flow(env):
+    from butler import practice
+    from butler.agent import Agent
+    db, _ = env
+    e = ToolEngine("Sure! Would you like it hot or iced?\nBetter: I would like a coffee, please.", "Great.\nBetter: Iced, please.", "好")
+    a = Agent(db, e); first = a.practice("coffee"); assert "drink" in first and db.one("SELECT title FROM convs")["title"] == "練英文：餐廳點餐"
+    out = a.ask("I want like a coffee please"); assert out.endswith("Better: I would like a coffee, please.") and "waiter" in e.seen[0][-1]["content"]
+    assert a.ask("Iced, please") == "Great."                                         # 其實沒錯，就不糾正
+    assert [r["better"] for r in db.q("SELECT better FROM practice")] == ["I would like a coffee, please."]
+    c = a.conv; a.open(None); assert a.scene == ""; a.open(c); assert a.scene == "coffee"
+    a.practice("review"); assert "I want like a coffee please" in a.history[0]["content"] and "I would like a coffee" in practice.guide("review", db)
+
+
+def test_not_a_correction(env):
+    from butler import practice
+    assert practice.tidy(env[0], "Hello", "Nice!\nBetter: The weather in Paris is lovely.") == "Nice!" and not env[0].q("SELECT 1 FROM practice")
+    assert practice.tidy(env[0], "我聽不懂", "這句是說你好。\nBetter: How are you?") == "這句是說你好。"
+
+
+def test_manner(env):
+    from butler.agent import Agent
+    a = Agent(env[0]); assert a._manner("你好") == "" and "English" in a._manner("How are you?")
+    a.aloud = True; assert "用講的" in a._manner("你好") and "spoken English" in a._manner("Tell me a story")
+
+
+@pytest.mark.parametrize("s,bad", [("I've already moved your photos.", True), ("I have deleted the duplicates.", False), ("I have deleted the files.", True), ("I moved to Taipei last year.", False), ("I can help you organize them.", False)])
+def test_english_lies(s, bad):
+    from butler.agent import LIE
+    assert bool(LIE.search(s)) == (bad or "the duplicates" in s)
+
+
+@pytest.mark.parametrize("s,y", [("I've added it to your calendar.", True), ("I'll put that down for you.", True), ("Do you want me to add it?", False), ("I like your calendar.", False)])
+def test_english_noted(s, y):
+    from butler.agent import Agent
+    assert Agent._says_noted(s) == y
+
+
+def test_english_streams_by_sentence(env):
+    from butler.agent import Agent
+    seen = []
+    class E(FakeEngine):
+        def chat(self, msgs, tools, on_text, stop, max_tokens=0):
+            t = "That sounds nice. Where did you go?"
+            for i in range(1, len(t) + 1): on_text(t[:i])
+            return {"text": t, "calls": []}
+    Agent(env[0], E()).ask("I went out", on_text=seen.append); assert "That sounds nice." in [s.strip() for s in seen]

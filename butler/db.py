@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS made_dirs(plan INTEGER, path TEXT);
 CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY, text TEXT, created TEXT, key TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS signals(key TEXT PRIMARY KEY, n INTEGER NOT NULL, days TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, day TEXT, time TEXT, title TEXT, note TEXT, done INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS convs(id INTEGER PRIMARY KEY, title TEXT, created TEXT, updated TEXT);
+CREATE TABLE IF NOT EXISTS convs(id INTEGER PRIMARY KEY, title TEXT, created TEXT, updated TEXT, practice TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS practice(id INTEGER PRIMARY KEY, said TEXT, better TEXT, created TEXT);
 CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, role TEXT, text TEXT, created TEXT, conv INTEGER, cards TEXT);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 """
@@ -45,7 +46,7 @@ class DB:
 
     def _upgrade(self):
         """舊版的資料庫補上新欄位；以前的聊天收成一個對話。"""
-        for table, col, kind in (("chat", "conv", "INTEGER"), ("chat", "cards", "TEXT"), ("memory", "key", "TEXT NOT NULL DEFAULT ''")):
+        for table, col, kind in (("chat", "conv", "INTEGER"), ("chat", "cards", "TEXT"), ("memory", "key", "TEXT NOT NULL DEFAULT ''"), ("convs", "practice", "TEXT NOT NULL DEFAULT ''")):
             if col not in [r["name"] for r in self.q(f"PRAGMA table_info({table})")]:
                 self.run(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         self.run("CREATE INDEX IF NOT EXISTS i_conv ON chat(conv)")

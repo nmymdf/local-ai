@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from . import care, learn, rules
+from . import care, learn, practice, rules
 from .llm import LLMError
 from .sensitive import scrub
 from .tools import SPECS, Toolbox, _clean_words as tools_words
@@ -13,7 +13,7 @@ WEEK = "一二三四五六日"
 SYSTEM = """你是「小管家」，住在這台電腦裡的私人助理，完全離線。你現在正在跟 {name} 面對面聊天。你像一位見多識廣的老朋友：親切、直接、有自己的看法。
 你什麼話題都能聊：討論想法、給建議、比較優缺點、想點子、寫信寫文章、翻譯、解釋事情、安排計畫。你最拿手的是整理這台電腦的檔案和行事曆。
 說話方式：
-1. 用台灣繁體中文，白話，不用術語，不用符號排版。跟對方說話一律用「你」，不要用名字或「他」來講對方。
+1. 對方用中文就用台灣繁體中文回答，用英文就用英文回答。白話，不用術語，不用符號排版。跟對方說話一律用「你」，不要用名字或「他」來講對方。
 2. 先直接回答問題。小事一到三句；討論和建議最多一百五十字，列點最多四點；對方要你寫東西或說「詳細一點」時才可以更長。不要重複。
 3. 對方徵求意見時，明確說你贊成還是反對、你會選哪一個，再說理由和缺點。有風險或不對的地方要老實講，不要一味附和。
 4. 不要每次都用問句結尾。答完就好，真的需要更多資訊才問一個問題。
@@ -96,7 +96,8 @@ def parse_name(t):
 
 # 沒做卻說做完了
 LIE = re.compile(r"(已經?|都|全部)[^。！？，,\n]{0,8}(搬|移|刪除|刪掉|整理|歸類|分類)[^。！？，,\n]{0,3}(好|完|到|掉)"
-                 r"|已經?[^。！？，,\n]{0,6}(刪掉|刪除|刪了|搬到|移到|搬走)")
+                 r"|已經?[^。！？，,\n]{0,6}(刪掉|刪除|刪了|搬到|移到|搬走)"
+                 r"|\bI(?:'ve| have|'m done| just)?\s+(?:already |just |now )*(?:moved|deleted|removed|erased|organized|sorted) (?:all |the |your |those |these )", re.I)
 
 
 class Agent:
@@ -105,7 +106,7 @@ class Agent:
     CLAIM = re.compile(r"我(剛剛?|剛才|已經|有)?(幫你)?(查|搜尋|搜|找|翻|看)(過|到|了)(?!.{0,6}(不到|沒))|(電腦|硬碟|資料夾)(裡|裡面|中)?(好像|似乎|應該|確實|也)?(有|存了|放了)[^沒]{0,20}(檔|照片|影片|文件|紀錄|記錄|資料|片|單)")
 
     def __init__(self, db, engine=None):
-        self.db, self.engine, self.conv = db, engine, None
+        self.db, self.engine, self.conv, self.scene, self.aloud = db, engine, None, "", False
         self.tools = Toolbox(db)
         self.history: list[dict] = []
         self.looked = 0            # 最近幾輪有沒有真的用過工具
@@ -117,12 +118,25 @@ class Agent:
     # ---------- 對話：可以有很多個，隨時回來接著聊
     def open(self, conv):
         """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
-        self.conv, self.history, self.looked = conv, [], 0
+        self.conv, self.history, self.looked, self.scene = conv, [], 0, ""
         if conv:
+            r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
+            self.scene = r["practice"] if r else ""
             for m in reversed(self.db.q("SELECT role,text FROM chat WHERE conv=? ORDER BY id DESC LIMIT 20", (conv,))):
                 self.history.append({"role": m["role"], "content": m["text"] or "（沒有回答）"})
-            while self.history and self.history[0]["role"] != "user":
+            while self.history and self.history[0]["role"] != "user" and not self.scene:
                 self.history.pop(0)
+
+    def practice(self, scene):
+        """開一個練英文的對話，由小管家先開口。回傳開場白。"""
+        self.open(None)
+        self._cards = []
+        text, now = practice.opening(scene, self.db), dt.datetime.now().isoformat(" ", "seconds")
+        self.conv = self.db.run("INSERT INTO convs(title,created,updated,practice) VALUES(?,?,?,?)", (practice.title(scene), now, now, scene)).lastrowid
+        self.scene = scene
+        self._save("assistant", text)
+        self.history.append({"role": "assistant", "content": text})
+        return text
 
     def drop(self, conv):
         self.db.run("DELETE FROM chat WHERE conv=?", (conv,))
@@ -145,8 +159,10 @@ class Agent:
         except LLMError:
             pass
 
-    def ask(self, user, on_text=lambda t: None, on_card=lambda c: None, on_step=lambda s: None, stop=lambda: False):
+    def ask(self, user, on_text=lambda t: None, on_card=lambda c: None, on_step=lambda s: None, stop=lambda: False, aloud=False):
+        self.aloud = aloud
         clean, hidden = scrub(user.strip())
+        self._said = clean
         cards, show_card = [], on_card
         def on_card(c):
             cards.append(c)
@@ -206,7 +222,7 @@ class Agent:
 
     def _loop(self, user, on_text, on_card, on_step, stop):
         worry = care.risky(user) or any(care.risky(m["content"]) for m in self.history if m["role"] == "user")
-        msgs = [{"role": "system", "content": self.system() + (care.GUIDE if worry else "")}, *self.history, {"role": "user", "content": user}]
+        msgs = [{"role": "system", "content": self.system() + (care.GUIDE if worry else "")}, *self.history, {"role": "user", "content": user + self._manner(user, worry)}]
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
         self._noted = False
         def show(t):
@@ -256,9 +272,21 @@ class Agent:
                 msgs.append({"role": "tool", "tool_call_id": c["id"], "content": json.dumps(res, ensure_ascii=False)})
         return "這個問題我想太久了，換個說法再問我一次好嗎？"
 
+    def _manner(self, user, worry=False):
+        """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
+        en = bool(re.search(r"[A-Za-z]{2}", user)) and not re.search(r"[\u4e00-\u9fff]", user)
+        if self.scene and not worry:
+            return "\n\n" + practice.guide(self.scene, self.db)
+        if self.aloud:
+            return "\n\n(We are speaking aloud. Reply in natural spoken English, one to three short sentences, no lists.)" if en else \
+                   "\n\n（現在是用講的。像講電話一樣回答，一到三句，先講重點，不要列點，不要用符號。）"
+        return "\n\n(Reply in English.)" if en else ""
+
     def _live(self, text, used):
         """邊想邊顯示：一次顯示一整句，而且先過濾，不讓錯的話閃過去再改掉。"""
-        i = max(text.rfind(x) for x in "。！？\n")
+        i = max(text.rfind(x) for x in "。！？!?\n")
+        m = list(re.finditer(r"[A-Za-z]{2}\.(?=\s)", text))      # 英文的句點
+        i = max(i, m[-1].end() - 1 if m else -1)
         text = text[:i + 1]
         if not used and not self.looked and self.CLAIM.search(text):
             text = "\n".join(p for p in text.split("\n") if not self.CLAIM.search(p))
@@ -266,6 +294,8 @@ class Agent:
 
     @staticmethod
     def _says_noted(text):
+        if re.search(r"\bI(?:'ve| have|'ll| will)?\s+(?:already |just )*(?:added|noted|scheduled|saved|put|recorded|remember(?:ed)?)\b[^.!?]{0,60}\b(?:calendar|schedule|that down|it down|reminder|appointment|for you)", text, re.I):
+            return True
         return bool(re.search(r"(記下|記好|記住|記到|記在|寫進|加到|加進|加入|排進|排好|安排好|設好|設定好)", tw(text))
                     and re.search(r"已|好的|好了|下來?了|了[。！，]|沒問題", tw(text)) and not re.search(r"(沒有|沒辦法|沒能|不能|無法|還沒|要不要|要我|需要我|可以幫你|是否)[^。！？]{0,8}(記|加|排|設)", tw(text)))
 
@@ -295,6 +325,8 @@ class Agent:
             text = "計畫已經列好了，還沒有動任何檔案。請先看過，再按「同意，開始搬」。" if planned else \
                    "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。"
         text = fix_dates(text)
+        if self.scene:
+            text = practice.tidy(self.db, self._said, text)
         if re.search(r"(我(可以|能|就|會|才能|來)?(幫你|直接)?(刪|執行刪|清除|移除)|刪(哪些|掉哪)|要刪除的話)", text) and not re.search(r"(沒有|不能|無法|不會)[^。]{0,6}刪", text):
             text += "\n（說明一下：我沒有刪除檔案的功能，只能把多出來的集中到「待確認」，要不要刪由你自己決定。）"
         if planned:
