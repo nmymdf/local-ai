@@ -280,3 +280,25 @@ def test_stance_is_put_in_front_of_it(tmp_path):
     from butler.db import DB
     a = Agent(DB(tmp_path / "x.db"), None); a.history = [{"role": "user", "content": "退休金全部放定存對吧"}, {"role": "assistant", "content": "不要全部放定存。"}]
     assert "不要全部放定存" in a._stance("你剛剛是贊成還是反對？") and not a._stance("今天吃什麼好")
+
+
+@pytest.mark.parametrize("q,start", [("明天下午兩點我還能約牙醫嗎？", "不行"), ("明天下午兩點半有空嗎", "會有點趕"), ("明天早上十點可以約朋友嗎？", "可以"), ("明天有空嗎", "12 月 31 日（明天）有 2 件事"), ("後天有沒有空", "1 月 1 日（後天）沒有安排"), ("1月3日下午三點能約嗎", "可以")])
+def test_free_or_not(tmp_path, q, start):
+    from butler.db import DB
+    db = DB(tmp_path / "x.db")
+    for h, w in (("14:00", "開會"), ("19:00", "跟老同學吃飯")): db.run("INSERT INTO events(day,time,title,note) VALUES('2026-12-31',?,?,'')", (h, w))
+    assert th.free(db, q, dt.date(2026, 12, 30))[0].startswith(start), th.free(db, q, dt.date(2026, 12, 30))
+
+
+@pytest.mark.parametrize("q", ["你明天有空嗎", "他明天有沒有空", "有空再聊", "明天兩點開會，記下來", "人生要有時間陪家人嗎", "明天要是撞到塞車怎麼辦？", "昨天我有空嗎"])
+def test_not_asking_if_free(tmp_path, q):
+    from butler.db import DB
+    assert th.free(DB(tmp_path / "x.db"), q, dt.date(2026, 12, 30)) is None
+
+
+def test_related_place_is_explained(tmp_path):
+    from butler import scan
+    from butler.db import DB
+    from butler.tools import Toolbox
+    d = tmp_path / "碟"; (d / "首爾一家遊").mkdir(parents=True); (d / "首爾一家遊" / "a.jpg").write_bytes(b"1"); db = DB(tmp_path / "x.db"); scan.scan(db, d)
+    r, _ = Toolbox(db).t_search_files({"words": ["韓國"]}); assert "「首爾」就在韓國" in r["注意"]

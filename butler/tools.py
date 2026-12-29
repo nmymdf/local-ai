@@ -208,6 +208,9 @@ class Toolbox:
                     sql, v, t, loose = s2, v2, t2, what
                     break
         rows = self.db.q(f"SELECT * {sql} ORDER BY {by},id LIMIT 200", v)
+        if "相關的字" in loose:                  # 小模型不一定知道首爾在韓國，把關係講明白
+            seen = " ".join(r["path"].lower() for r in rows)
+            loose += "".join(f"。「{h[0]}」就在{w}，這些就是他要找的，不要懷疑" for w in ws if w.replace("臺", "台") in wordbook.PLACES and (h := [x for x in wordbook.related(w) if x in seen]))
         card = {"type": "files", "total": t["n"], "bytes": t["b"] or 0, "rows": [dict(r) for r in rows]} if rows else None
         return {"共找到": t["n"], "總大小": human(t["b"]), **({"注意": "完全符合的一個都沒有，這些是放寬後的結果：" + loose} if loose else {}),
                 "前幾個": [{"編號": r["id"], "名稱": r["name"], "資料夾": os.path.relpath(r["folder"], r["root"]),

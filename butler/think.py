@@ -120,6 +120,41 @@ def report(found, label, user="") -> str:
     return out + "\n\n" + listed({"要顧的事": facts}) + ("\n" + tail if tail else "")
 
 
+_FREE = re.compile(r"(有空|沒空|有沒有空|有時間|能不能(約|排)|能(約|排)|可不可以(約|排)|可以(約|排)|撞(到|期)|衝突|排得(下|進)|有沒有事|有事)")
+
+
+def free(db, user, today=None) -> tuple[str, list] | None:
+    """「明天下午兩點還能約牙醫嗎」：看行事曆就有答案，由程式直接說可以還是不行。"""
+    from .remind import _say, clock
+    t = today or dt.date.today()
+    if not _FREE.search(user) or not re.search(r"[嗎呢？?]|有沒有|能不能|可不可以", user) or len(user) > 40 or re.match(r"(小管家)?[，, ]*你(?!.{0,3}(幫|看|說|查|覺得))", user) or re.search(r"他|她|老闆|怎麼|為什麼|如果|的話", user):
+        return None
+    s = span(user, t)
+    if not s and (d := dates_in(user, t)):
+        s = (d[0][1], d[0][1], "")
+    if not s or s[0] != s[1] or s[0] < t:
+        return None
+    day, c = s[0], clock(user)
+    rows = db.q("SELECT * FROM events WHERE day=? AND done=0 ORDER BY time", (day.isoformat(),))
+    say = lambda r: (_say(dt.time(*map(int, r["time"].split(":")))) if r["time"] else "沒寫幾點") + f"「{r['title']}」"
+    when, note = nice(day, t), "（我只看得到記在行事曆裡的事。）"
+    cards = [{"type": "events", "rows": [dict(r) for r in rows]}] if rows else []
+    if not c:
+        return (f"{when}有 {len(rows)} 件事：" + "、".join(say(r) for r in rows) + "。其他時間空著。" if rows else f"{when}沒有安排，整天都空著。") + note, cards
+    ask, at = c[0] * 60 + c[1], _say(dt.time(c[0], c[1]))
+    gap = lambda r: abs(int(r["time"][:2]) * 60 + int(r["time"][3:5]) - ask)
+    timed = [r for r in rows if r["time"]]
+    same, near = [r for r in timed if gap(r) == 0], [r for r in timed if 0 < gap(r) < 60]
+    rest = [r for r in rows if r not in same + near]
+    if same:
+        out = f"不行，{when}{at}你已經有「{same[0]['title']}」。要改別的時間，或先把那件挪開。"
+    elif near:
+        out = f"會有點趕：{when}{say(near[0])}，跟{at}前後不到一小時。"
+    else:
+        out = f"可以，{when}{at}沒有別的安排。"
+    return out + (("那天還有" if same or near or rest else "") + "、".join(say(r) for r in rest) + "。" if rest else "") + note, cards
+
+
 def morning(db, name, today=None) -> tuple[str, list]:
     """「早安」：今天的事、三天內的期限、等他回的信，由程式說，馬上就有。"""
     t = today or dt.date.today()

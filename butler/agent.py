@@ -261,6 +261,11 @@ class Agent:
                 on_card(c)
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and (f := think.free(self.db, clean)):       # 「明天兩點還能約牙醫嗎」
+            for c in f[1]:
+                on_card(c)
+            on_text(f[0])
+            return self._finish(clean, f[0])
         if not self.scene and (steps := desk.steps(clean)):          # 「把照片縮小，再做成一個 PDF，然後打開」
             msg = self._many(steps, on_card, on_step, stop)
             on_text(msg)
