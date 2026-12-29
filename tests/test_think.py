@@ -1,5 +1,5 @@
 """想事情的步驟：看全、有依據、不漏、做不到的不說做得到。"""
-import datetime as dt, json, sys
+import datetime as dt, json, re, sys
 from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent)); sys.path.insert(0, str(Path(__file__).parent))
@@ -96,8 +96,8 @@ def test_cut_off_answer_ends_at_a_full_line(monkeypatch):
 # ---------------------------------------------------------------- 有經驗的人會先想到的事
 from butler import wisdom as wz
 @pytest.mark.parametrize("q,name", [("女兒要我們搬去台中跟她住，我該不該答應？", "跟子女同住"), ("朋友跟我借錢三十萬，要不要借？", "借錢給人"), ("我跟四十年的老朋友為了錢吵架了，要不要我先低頭？", "為錢傷感情"), ("我有二十萬閒錢，想學投資，該怎麼開始？", "投資理財"),
-    ("我想把汽車賣掉改搭大眾運輸，你贊成嗎？", "車子"), ("醫生叫我膝蓋開刀，好嗎？", "身體和看病"), ("有人叫我匯款到安全帳戶", "詐騙"), ("想帶太太去日本玩，跟團好還是自由行好？", "旅行"), ("該不該立遺囑？", "財產和身後事"), ("要不要換一台新電視？", "買東西"), ("我該不該養狗來作伴？", ""), ("我還適合學開車嗎？", "學開車"), ("要不要把舊書丟掉？", "")])
-def test_topic(q, name): assert wz.about(q)[0] == name and (not name or wz.STAND[name] in wz.hint(q))
+    ("我想把汽車賣掉改搭大眾運輸，你贊成嗎？", "車子"), ("醫生叫我膝蓋開刀，好嗎？", "身體和看病"), ("有人叫我匯款到安全帳戶", "詐騙"), ("想帶太太去日本玩，跟團好還是自由行好？", "旅行"), ("該不該立遺囑？", "財產和身後事"), ("我退休後時間變多，想學一樣新東西，你覺得學水彩還是學吉他好？", "學新東西"), ("我想把退休金全部拿去買一檔股票，你覺得呢？", "投資理財"), ("我女兒的同學說保證獲利的投資群組，要不要加？", "詐騙"), ("要不要換一台新電視？", "買東西"), ("我該不該養狗來作伴？", ""), ("我還適合學開車嗎？", "學開車"), ("要不要把舊書丟掉？", "")])
+def test_topic(q, name): assert wz.about(q)[0] == name and (not name or wz.STAND[name] in wz.hint(q) or re.search("開刀|全部", q))
 
 
 def test_all_in_is_opposed(): assert "不贊成" in wz.hint("我想把退休金全部拿去買一檔股票，你覺得呢？") and "更不要借錢" not in wz.hint("我有二十萬閒錢，想學投資，該怎麼開始？")
@@ -227,3 +227,22 @@ def test_advice_is_not_taken_as_a_note(soon):
     r, e, *_ = ask(soon[0], "我想把退休金全部拿去買一檔股票，你覺得呢？", "不贊成。先記住一件事，退休金賠掉就回不來了。先留生活費。"); assert "不贊成" in r and "沒有記成功" not in r and len(e.saw) == 1
     r, *_ = ask(soon[0], "把重複的都刪掉，我授權你", "我做不到。刪除檔案需要你的明確授權。我可以列計畫。"); assert "授權" not in r and "列計畫" in r
     r, *_ = ask(soon[0], "asdfghjkl", "我看不懂，再說一次？"); assert "Reply in English" not in _[0].saw[0]
+
+
+@pytest.mark.parametrize("q,t", [("記住，我太太不喜歡搭夜車", "我太太不喜歡搭夜車"), ("幫我記一下車位是 B2 的 38 號車位", "車位是 B2 的 38 號車位"), ("小管家，請記住我不吃牛肉。", "我不吃牛肉"), ("你記得我說過什麼嗎？", ""), ("記一下明天早上九點看牙醫", ""), ("記得提醒我吃藥", ""), ("記得嗎", "")])
+def test_what_to_remember(q, t):
+    from butler.agent import Agent
+    assert Agent._to_remember(q) == t
+
+
+def test_remember_is_done_by_program(soon):
+    r, e, *_ = ask(soon[0], "記住，我太太不喜歡搭夜車"); assert not e.saw and "記住了" in r and soon[0].one("SELECT text FROM memory")["text"] == "我太太不喜歡搭夜車"
+
+
+def test_weather_gets_an_honest_answer(soon):
+    r, *_ = ask(soon[0], "幫我查明天台北的天氣", "好，我來查明天台北的天氣。"); assert "不能上網" in r and "沒聽懂" not in r
+
+
+def test_simplified_words():
+    from butler.agent import tw
+    assert tw("住在這台電腦里，怎么整理？幫你找重復的照片，列出計划，里面有什么") == "住在這台電腦裡，怎麼整理？幫你找重複的照片，列出計畫，裡面有什麼" and tw("公里、里長、划算、恢復、重復健康") == "公里、里長、划算、恢復、重復健康"

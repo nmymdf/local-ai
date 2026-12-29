@@ -378,6 +378,8 @@ def cannot(text) -> str:
     for s in web:
         text = text.replace(s, "\n" if s.endswith("\n") else "")
     text = text.strip()
+    if web and len(re.sub(r"\W", "", text)) < 4:
+        text = "這個要上網才查得到，我不能上網。請用 Claude 或瀏覽器查。"
     bad = [s for s in re.findall(r"[^。！？\n]+[。！？\n]?", text) if _SEND.search(s) and not re.search(r"不能|沒辦法|無法|不會|沒有|不可以", s) and not (_NEG.search(s) and "勾選" not in s)]
     for s in bad:
         text = text.replace(s, "\n" if s.endswith("\n") else "")

@@ -449,7 +449,7 @@ def test_model_install(tmp_path):
 
 def test_model_tampered(tmp_path):
     from butler import hardware as h, models
-    data = os.urandom(2 << 20); m = _toy(data); (tmp_path / m.file).write_bytes(b"\0" + data[1:])
+    data = os.urandom(2 << 20); m = _toy(data); (tmp_path / m.file).write_bytes(bytes([data[0] ^ 1]) + data[1:])
     with pytest.raises(models.Problem, match="不一樣"):
         models.install(tmp_path / m.file, m, tmp_path / "home")
     e = tmp_path / "base" / "engine" / "cpu"; e.mkdir(parents=True); (e / "llama-server").write_text("x")

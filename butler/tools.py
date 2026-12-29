@@ -100,7 +100,7 @@ def human(n) -> str:
     n = float(n or 0)
     for u in ("B", "KB", "MB", "GB", "TB"):
         if n < 1024 or u == "TB":
-            return f"{n:.0f} {u}" if u in ("B", "KB") else f"{n:.1f} {u}"
+            return "不到 1 KB" if u == "B" and n else f"{n:.0f} {u}" if u in ("B", "KB") else f"{n:.1f} {u}"
         n /= 1024
 
 

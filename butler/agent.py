@@ -126,6 +126,10 @@ def tw(text):
     text = re.sub(r"(?s)<(tool_call|function|think)\b.*?(</\1>|$)", "", text)      # 內部指令不給人看
     text = "".join(map(one, text))
     text = re.sub(r"(?<![皇太王母])后(?=[天來面悔續者果方退半])", "後", text)
+    text = re.sub(r"(?<=[怎什那這多要])么", "麼", text)
+    text = re.sub(r"(?<=[腦家夾案這那哪手心件信碼房袋櫃料頁片箱屋城街園店車書話夢眼天夜])里(?!程|長|民|鄰|昂|斯|約|亞|歐)|里(?=面|頭|邊)", "裡", text)
+    text = re.sub(r"(?<=[計規企策])划", "畫", text)
+    text = re.sub(r"重[复復](?=的|檔|照|了|出|過|性|內|項|組|，|、|。|$)", "重複", text)
     text = re.sub(r"准(?=備)|(?<=[標水基])准", "準", text)
     text = re.sub(r"\*\*|__|`", "", text)                    # 畫面是純文字，不要 Markdown 符號
     text = re.sub(r"(?m)^\s*(?:[*\-•]|#{1,4})\s+", "・", text)
@@ -252,6 +256,11 @@ class Agent:
         job, want = None, clean
         if not self.scene:
             if (w := hands.wants_open(clean)) and (msg := self._open_it(w, on_card)):
+                on_text(msg)
+                return self._finish(clean, msg)
+            if (t := self._to_remember(clean)) and not hint:       # 「記住，…」：程式直接記，不靠 AI 記得要記
+                res, _ = self.tools.run("remember", {"text": t})
+                msg = f"好，記住了：「{res['已記住']}」。要改或刪，到「記憶與安全」。" if "已記住" in res else res.get("message") or "這句我沒有記成功，請再說一次。"
                 on_text(msg)
                 return self._finish(clean, msg)
             if job := hands.wants_file(clean):
@@ -536,6 +545,13 @@ class Agent:
             text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not think.no_proof(s, e))
         return "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not LIE.search(s) and (self._noted or not self._says_noted(s)) and not re.search(r"說.{0,3}同意|開始搬", s))
 
+    @staticmethod
+    def _to_remember(user) -> str:
+        """明白說「記住」的一般事實。有日期時間的是行程，走別條路。"""
+        m = re.match(r"^\s*(小管家)?[，, ]*(請|麻煩)?(你)?(幫我|替我)?(要)?(記住|記得|記一下|記下來?|別忘了?|不要忘記?)(一件事)?[，,：:、 ]*(?P<t>.{4,200}?)[。！!]*\s*$", user, re.S)
+        t = m["t"].strip() if m else ""
+        return "" if not t or re.search(r"[嗎呢？?]|\d\s*[月/點:：]|[一二兩三四五六七八九十]點|今天|明天|後天|(週|周|星期|禮拜)[一二三四五六日天]|[號日](?=要|早|晚|上|下|去|$)|提醒|時候要", t) else t
+
     @classmethod
     def _says_noted(cls, text):
         """一句一句看。整段混在一起看，會把「記住…」和別句的「…了。」湊成「記好了」。"""
@@ -543,6 +559,8 @@ class Agent:
 
     @staticmethod
     def _noted_in(text):
+        if re.fullmatch(r"\s*(好的?|沒問題|嗯|是)?[，, ]*(我)?(會)?(記住|記下|記好|記得)(了|喔|啦)?[。！!\n]*", tw(text)):
+            return True
         if re.search(r"\bI(?:'ve| have|'ll| will)?\s+(?:already |just )*(?:added|noted|scheduled|saved|put|recorded|remember(?:ed)?)\b[^.!?]{0,60}\b(?:calendar|schedule|that down|it down|reminder|appointment|for you)", text, re.I):
             return True
         return bool(re.search(r"(記下|記好|記住|記到|記在|寫進|加到|加進|加入|排進|排好|安排好|設好|設定好)", tw(text))
@@ -576,6 +594,7 @@ class Agent:
                    (rest + "\n（說明一下：我沒有動過任何檔案。）" if len(rest) >= 8 else
                     "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。")
         text = re.sub(r"\s*[（(]編號\s*[:：]?\s*\d+[\d\s和、,，與及~到-]*[）)]", "", text)       # 編號是程式內部用的
+        text = re.sub(r"(這|上|下)個?週\s*(?=(十[一二]?|[一二三四五六七八九]|\d{1,2})\s*月(初|中|底|份|的))", "", text)       # 「這週十月底」說不通
         text = fix_dates(text)
         if not self.scene:
             text = think.cannot(think.right_age(text, self._known()))
@@ -593,7 +612,7 @@ class Agent:
             text += "\n（說明一下：我沒有刪除檔案的功能，只能把多出來的集中到「待確認」，要不要刪由你自己決定。）"
         if planned:
             # 光說「同意」不會搬，一定要按按鈕。把說錯的句子拿掉，換成正確的
-            keep = [s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not re.search(r"同意|確認後|開始搬|我會[^。]{0,8}(搬|整理)|還?沒有?動(到|過)?(任何|你的)檔案", s)]
+            keep = [s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not re.search(r"同意|確認後|開始搬|執行(這個|這份|此)?(計畫|嗎)|要執行|我會[^。]{0,8}(搬|整理)|還?沒有?動(到|過)?(任何|你的)檔案", s)]
             text = "".join(keep).strip() + "\n還沒有動任何檔案。請按卡片上的「看計畫」，看過沒問題，再按「同意，開始搬」。"
         if not text:
             text = "查好了，結果在上面的卡片。" if last else "我沒聽懂，可以換個說法嗎？"

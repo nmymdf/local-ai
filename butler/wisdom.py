@@ -56,7 +56,7 @@ STAND = {
     "買賣房子": "先不要急著簽。先確定自己以後住哪裡、全部加起來多少錢，再決定。",
     "學開車": "先不急著報名。先去檢查視力和身體，再上一堂體驗課，過得去再學。",
     "車子": "先不要賣，先停開一兩個月。這段時間都沒有不方便，再賣；常常不方便，就留著。",
-    "身體和看病": "先去看醫生，不要自己判斷。要開刀的話，可以再問第二位醫生。",
+    "身體和看病": "先去看醫生，不要自己判斷，也不要拖。",
     "照顧家人": "先問本人的意思，再打 1966 找幫手，不要一個人撐。",
     "財產和身後事": "贊成早一點安排，找律師或公證人辦，寫了以後還可以改。",
     "退休和工作": "先不要衝動離開。先算好錢和離開以後要做什麼，算得過來再走。",
@@ -80,7 +80,11 @@ _MORE = re.compile(r"^(那|所以|可是|但是|但|不過|如果|還是|萬一|
 
 def about(user, before=()) -> tuple[str, tuple] | None:
     """他在談哪一種決定。接著問的（「那如果…」）就看上一句。before：他前面說過的話，新的在後面。"""
-    hit = lambda s: next(((n, p) for n, rx, p in _T if rx.search(s)), None)
+    def hit(s):
+        """「我退休後想學新東西，水彩還是吉他好？」問的是學東西：以最後面提到的為準。詐騙永遠優先。"""
+        got = [(-m.start(), i, n, p) for i, (n, rx, p) in enumerate(_T) if (m := rx.search(s))]
+        got.sort(key=lambda x: (x[2] != "詐騙", x[0], x[1]))
+        return got[0][2:] if got else None
     if got := hit(user):
         return got if got[0] == "詐騙" or ASK.search(user) or (_MORE.search(user) and before) else None
     if _MORE.search(user) or len(user) < 14:
@@ -97,6 +101,8 @@ def hint(user, before=()) -> str:
     stand = STAND.get(got[0], "")
     if got[0] == "投資理財" and _ALL_IN.search(user) and "定存" not in user:
         stand = "不贊成。不要把錢全部押在一個地方，更不要借錢投資。先留生活費和看病的錢，剩下的分散開來，先用一小筆試。"
+    if got[0] == "身體和看病" and re.search(r"開刀|手術|植牙", user):
+        stand = "先不急著決定。可以再問第二位醫生，問清楚做跟不做各會怎樣。"
     return ("\n\n（提示，他看不到：有經驗的人會先想到這幾件事——" + "；".join(got[1]) + "。"
-            + (f"你的建議就是這個方向，換成自己的話說，意思不可以講反：「{stand}」" if stand else "") +
+            + (f"你的建議就是這個方向，換成自己的話說，意思不可以講反：「{stand}」他的打算如果跟這個方向相反，第一句就要老實說不贊成。" if stand else "") +
             "挑對他最要緊的兩三件，配合你知道的他的處境，用自己的話講得具體一點，一百五十字以內，講完就停，最後不要再總結一次。" + ("第一句要清楚說你贊成、不贊成，還是有條件贊成。" if _CLEAR.search(user) else "第一句就說你建議怎麼做。") + "不要猜別人心裡在想什麼，不要編他沒說過的事。）")
