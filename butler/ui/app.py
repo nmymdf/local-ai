@@ -1173,7 +1173,11 @@ def selftest(app, w, out):
         log.append(f"回答 {wait(lambda: not w.busy, 120)}")
         wait(lambda: False, 1)
         w.grab().save(str(out / "exe.png"))
-        good = bool(w.engine) and w.db.one("SELECT COUNT(*) n FROM files")["n"] == 1 and all(x[1] for x in netguard.self_test())
+        w.db.run("INSERT INTO memory(text,created) VALUES('加密檢查字串甲乙丙','')")
+        raw = b"".join(p.read_bytes() for p in Path(w.data_dir).glob("butler.*"))
+        locked = bool(raw) and "加密檢查字串甲乙丙".encode() not in raw and vault.PLAIN not in raw
+        log.append(f"資料庫已加密 {locked}")
+        good = locked and bool(w.engine) and w.db.one("SELECT COUNT(*) n FROM files")["n"] == 1 and all(x[1] for x in netguard.self_test())
         log.append("最後一句：" + w.db.one("SELECT text FROM chat ORDER BY id DESC")["text"])
     except Exception as e:
         good = False
