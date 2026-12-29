@@ -71,10 +71,11 @@ def tw(text):
         if ch < "\u4e00" or not _cc:
             return ch
         try:
-            ch.encode("cp950")
-            return ch
+            if ch.encode("cp950")[0] <= 0xC6:      # 常用的繁體字，不動
+                return ch
         except UnicodeEncodeError:
-            return _cc.convert(ch)
+            pass
+        return _cc.convert(ch)
     text = "".join(map(one, text))
     text = re.sub(r"\*\*|__|`", "", text)                    # 畫面是純文字，不要 Markdown 符號
     text = re.sub(r"(?m)^\s*(?:[*\-•]|#{1,4})\s+", "・", text)
@@ -83,11 +84,14 @@ def tw(text):
 
 class Agent:
     MAX_STEPS = 5
+    # 沒有用工具，卻說自己查過、找到、或電腦裡有什麼
+    CLAIM = re.compile(r"我(剛剛?|剛才|已經|有)?(幫你)?(查|搜尋|搜|找|翻|看)(過|到|了)(?!.{0,6}(不到|沒))|(電腦|硬碟|資料夾)(裡|裡面|中)?(好像|似乎|應該|確實|也)?(有|存了|放了)[^沒]{0,20}(檔|照片|影片|文件|紀錄|記錄|資料|片|單)")
 
     def __init__(self, db, engine=None, name="Archie"):
         self.db, self.engine, self.name = db, engine, name
         self.tools = Toolbox(db)
         self.history: list[dict] = []
+        self.looked = 0            # 最近幾輪有沒有真的用過工具
 
     def system(self):
         t = dt.date.today()
@@ -147,6 +151,9 @@ class Agent:
             if stop():
                 return tw(r["text"]) or "（已停止）"
             if not r["calls"]:
+                self.looked = 6 if used else max(0, self.looked - 1)
+                if not self.looked:
+                    r["text"] = self._no_made_up(r["text"])
                 return self._check(scrub(tw(r["text"].strip()))[0], planned, show, last)
             msgs.append({"role": "assistant", "content": r["text"] or "", "tool_calls": [
                 {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["raw"] if c["args"] is not None else "{}"}}
@@ -166,6 +173,14 @@ class Agent:
                 last = res
                 msgs.append({"role": "tool", "tool_call_id": c["id"], "content": json.dumps(res, ensure_ascii=False)})
         return "這個問題我想太久了，換個說法再問我一次好嗎？"
+
+    def _no_made_up(self, text):
+        """這一輪和最近都沒有查過電腦，就不准說查到了什麼。整段拿掉，不猜它原本想說什麼。"""
+        t = tw(text)
+        if not self.CLAIM.search(t):
+            return text
+        keep = [p for p in t.split("\n") if not self.CLAIM.search(p)]
+        return "\n".join(keep).strip() or "這件事我還沒有查過你的電腦，不能亂說。要我現在幫你找找看嗎？"
 
     def _check(self, text, planned, show, last):
         """最後把關：不准把沒做的事說成做完了。"""

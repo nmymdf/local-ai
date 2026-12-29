@@ -343,13 +343,11 @@ def test_typing_agree_never_moves(env, word):
 
 def _models(d, *mib):
     names = {2614: "Qwen3.5-4B-Q4_K_M.gguf", 5417: "Qwen3.5-9B-Q4_K_M.gguf", 16163: "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"}
-    out = []
-    for m in mib:
-        p = d / names[m]
-        with open(p, "wb") as f:
-            f.truncate(m << 20)
-        out.append(p)
-    return out
+    class Fake:                       # 不能真的做大檔：Windows 會一個一個位元組寫滿
+        def __init__(self, m): self.name, self.m = names[m], m
+        def stat(self): return type("S", (), {"st_size": self.m << 20})
+        def __str__(self): return self.name
+    return [Fake(m) for m in mib]
 
 
 ALL = (2614, 5417, 16163)
@@ -387,3 +385,30 @@ def test_parse_devices():
     t = "Available devices:\n  CUDA0: NVIDIA GeForce GTX 1050 Ti (4095 MiB, 3303 MiB free)\n  BLAS: MKL (0 MiB, 0 MiB free)\n"
     assert h.parse_devices(t) == [h.GPU("CUDA0", "NVIDIA GeForce GTX 1050 Ti", 4095, 3303)]
     assert h.ram_mib() > 1000
+
+
+@pytest.mark.parametrize("lie", ["我剛查過，你電腦裡好像有幾張2025年的膝蓋X光片。", "我找到了三份保單文件", "你的電腦裡有很多首爾的照片"])
+def test_never_claims_unchecked_files(env, lie):
+    from butler.agent import Agent
+    a = Agent(env[0], FakeEngine("膝蓋痛先休息，持續一週就看醫生。\n\n" + lie, lie))
+    out = a.ask("膝蓋痛怎麼辦")
+    assert out == "膝蓋痛先休息，持續一週就看醫生。"
+    assert "還沒有查過" in a.ask("還有嗎")
+
+
+@pytest.mark.parametrize("ok", ["硬碟裡有照片的話，最好備份兩份。" if False else "照片最好備份兩份。", "我查不到，因為不能上網。", "你想找哪一種檔案？"])
+def test_honest_talk_untouched(env, ok):
+    from butler.agent import Agent
+    assert Agent(env[0], FakeEngine(ok)).ask("x") == ok
+
+
+def test_can_refer_to_what_it_really_found(env):
+    from butler.agent import Agent
+    a = Agent(env[0], FakeEngine(("search_files", {"words": ["首爾"]}), "找到兩張", "我找到的那兩張照片是十月拍的。"))
+    a.ask("找首爾")
+    assert a.ask("什麼時候拍的") == "我找到的那兩張照片是十月拍的。"
+
+
+def test_more_simplified():
+    from butler.agent import tw
+    assert tw("物价上涨，只有后天") == "物價上漲，只有后天" and tw("乾淨、里程、皇后") == "乾淨、里程、皇后"
