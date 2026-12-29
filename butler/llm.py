@@ -3,6 +3,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -12,6 +13,27 @@ import time
 
 class LLMError(Exception):
     pass
+
+
+_AGAIN = re.compile(r"(.{6,80}?)\1{3,}\Z", re.S)
+
+
+def going_round(text) -> int:
+    """小模型有時會卡住，同樣幾行一直重複。發現了就回傳要切掉的位置，沒有就回傳 -1。"""
+    lines, at, seen, run = [], 0, set(), []
+    for s in text.split("\n")[:-1]:                        # 只看已經寫完的行
+        k = re.sub(r"^\s*(?:\d+[.、)]|[・•\-*])\s*|\s", "", s)
+        if len(k) >= 4 and not re.fullmatch(r"[-|:｜]+", k):
+            if k in seen:
+                run.append(at)
+                if len(run) >= 3:                          # 連續三行都是前面寫過的
+                    return run[0]
+            else:
+                run = []
+                seen.add(k)
+        at += len(s) + 1
+    m = _AGAIN.search(text[-500:])
+    return max(0, len(text) - 500) + m.start() + len(m[1]) if m and re.search(r"\w", m[1]) else -1
 
 
 class Engine:
@@ -75,7 +97,7 @@ class Engine:
             if must:
                 body["tool_choice"] = "required"
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
-        text, calls = "", {}
+        text, calls, cut = "", {}, False
         try:
             c.request("POST", "/v1/chat/completions", json.dumps(body, ensure_ascii=False).encode(),
                       {"Content-Type": "application/json", "Authorization": "Bearer " + self.key})
@@ -95,8 +117,13 @@ class Engine:
                 if not ch:
                     continue
                 d = ch[0].get("delta") or {}
+                cut |= ch[0].get("finish_reason") == "length"
                 if d.get("content"):
                     text += d["content"]
+                    if len(text) > 60 and (n := going_round(text)) >= 0:
+                        text = text[:n].rstrip()
+                        on_text(text)
+                        break                              # 斷線，引擎就會停下來
                     on_text(text)
                 for t in d.get("tool_calls") or []:
                     x = calls.setdefault(t.get("index", 0), {"id": "", "name": "", "args": ""})
@@ -115,4 +142,6 @@ class Engine:
             except ValueError:
                 a = None
             out.append({"id": x["id"] or f"c{i}", "name": x["name"], "args": a, "raw": x["args"] or "{}"})
-        return {"text": text, "calls": out}
+        if cut and not out and (n := max(text.rfind(x) for x in "。！？\n")) > len(text) * 0.5:
+            text = text[:n + 1].rstrip()                   # 太長被切斷：收在最後一個完整的句子或整行
+        return {"text": text, "calls": out, "cut": cut}

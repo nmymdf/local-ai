@@ -77,6 +77,7 @@ def table(text) -> list[list[str]]:
             c = [x.strip() for x in re.split(r"[｜|\t]", s.strip("｜|"))]
             if not all(re.fullmatch(r"[-:： ]*", x) for x in c):
                 rows.append(c)
+    rows = [r for i, r in enumerate(rows) if r not in rows[:i]]          # 一模一樣的列只留一次
     if len(rows) >= 2:
         return rows
     return [[re.sub(r"^\s*(?:[・•\-*]|\d+[.、)])\s*", "", s)] for s in text.splitlines() if s.strip()]
@@ -182,7 +183,8 @@ def body(text) -> str:
     """要存的只有內容：拿掉「好的，這是…」和程式加的說明。"""
     t = re.sub(r"\n*(存好了：「|沒有存成功：|（只存了前 ).*", "", text)
     t = "\n".join(x for x in t.split("\n") if not re.match(r"^\s*（.*(我不能寄信|說明一下|離線記得|一般觀念|對不到|草稿|用藥和身體).*）\s*$", x))
-    t = re.sub(r"^\s*(好的?|沒問題|當然)?[，,！!。 ]*(這是|以下是|我幫你|幫你)[^\n]{0,40}[：:]\s*\n", "", t)
+    t = re.sub(r"^\s*(好的?|沒問題|當然)?[，,！!。 ]*(這是|這封信|以下是|我幫你|幫你|可以這樣寫)[^\n]{0,40}[：:]\s*\n", "", t)
+    t = re.sub(r"\n\s*[（(](請|你可以|記得|可以)[^\n]{0,60}[）)]\s*$", "", t.rstrip())
     return re.sub(r"\n{3,}", "\n\n", t).strip()
 
 

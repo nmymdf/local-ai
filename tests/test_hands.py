@@ -81,6 +81,10 @@ def test_list_goes_to_excel_without_ai(db, home):
     import openpyxl; s = openpyxl.load_workbook(next(home.glob("*.xlsx"))).active; assert s.max_row == 3 and s["A1"].value == "檔名" and {s["A2"].value, s["A3"].value} == {"照片一.jpg", "照片二.jpg"}
 
 
+def test_only_the_letter_is_saved():
+    assert H.body("這封信寫給你女兒：\n\n親愛的女兒：\n想你。\n\n（請你根據實際情況調整稱呼）") == "親愛的女兒：\n想你。" and H.body("去（請準時）") == "去（請準時）"
+
+
 def test_nothing_to_save(db, home): assert "還沒有可以存" in talk(db)("存成 Word")[0] and not home.exists()
 
 

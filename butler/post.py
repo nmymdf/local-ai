@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import json
+import re
 import secrets
 import subprocess
 import threading
@@ -136,6 +137,19 @@ def mentioned(db, question) -> list[str]:
     from .db import like
     total = db.one("SELECT COUNT(*) n FROM mails WHERE state='in'")["n"]
     return inside.mentioned(db, question, lambda w: db.one("SELECT COUNT(*) n FROM mails WHERE state='in' AND (name LIKE ?1 ESCAPE '\\' OR subject LIKE ?1 ESCAPE '\\' OR text LIKE ?1 ESCAPE '\\')", (like(w),))["n"], total)
+
+
+def to_answer(db, user):
+    """「幫我回信給陳大文，說我會去」：找出是要回哪一封。回傳（那封信, 他要說的話）；找不到就 None。"""
+    m = re.search(r"(回信|回一?封信|回覆|回)(一下)?(給|跟)?(?P<who>[^，,。說]{0,20})[，,]?\s*(就)?(跟他|跟她|告訴他|告訴她)?(說|講)?(?P<say>.*)$", user)
+    if not m or not re.search(r"回信|回覆|回一?封|回給|回[^，,。]{1,12}(的信|說|，)", user):
+        return None
+    for r in db.q("SELECT * FROM mails WHERE state='in' ORDER BY day DESC LIMIT 2000"):
+        n = re.sub(r"\s+", "", r["name"])
+        if group(r) not in ("可疑", "廣告") and len(n) >= 2 and (n in re.sub(r"\s+", "", user) or (len(n) == 3 and n[1:] in m["who"])):
+            say = re.sub(r"[，,。\s]*(然後|再|並且?|直接|順便|幫我)*(直接)?(寄(出去?|過去|給他|給她)?|發(出去|送)|傳(給他|過去)?).*$", "", m["say"]).strip("，,。！! ")
+            return r, re.sub(r"^的?(那封|這封)?信[，,\s]*(說|講)?", "", say)
+    return None
 
 
 def group(r) -> str:

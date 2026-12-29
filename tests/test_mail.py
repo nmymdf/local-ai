@@ -386,3 +386,20 @@ def test_ai_never_promises_for_him(pair):
     say[0] = "估價單我們已確認無誤。我同意這個價格，我們會準時參加，我已經付款了。謝謝。"; t = work(E(), r["估價"], "reply", "A"); assert "〔確認沒問題／還有疑問〕" in t and "〔同意／不同意〕" in t and "〔會／不會〕參加" in t and "〔已經／還沒〕付款" in t
     say[0] = "廠商寄來估價單，總價 12,000 元。這封信沒有提到要回信，但對方會期待你的確認。"; t = work(E(), r["估價"], "sum", "A"); assert "沒有提到" not in t and "信裡有請你回覆" in t and "12,000" in t
     say[0] = "管委會通知停水。"; assert work(E(), r["停水"], "sum", "A").endswith("信裡沒有請你回信。")
+
+
+def test_reply_in_chat(pair):
+    from butler.agent import Agent
+    srv, man, db, _ = pair; srv.add(mk("陳大文 <chen@corp.com.tw>", "聚餐", "週六六點你方便嗎？", mid="<c@x>")); srv.add(mk("王阿姨 <w@corp.com.tw>", "問好", "最近好嗎？", mid="<w@x>")); post.fetch(db, man, "a@gmail.com", today=T); saw = []
+    class E:
+        def chat(self, msgs, tools=None, *a, **k): saw.append((msgs[-1]["content"], tools)); return {"text": "大文你好，週六六點我會去。", "calls": []}
+    r = Agent(db, E()).ask("幫我回信給陳大文，說我會去，然後直接寄出去"); assert "我會去" in r and "〔" not in r and "我不會寄" in r and "「我會去」" in saw[0][0] and saw[0][1] is None and "週六六點" in saw[0][0]
+    f = lambda q: (lambda x: x and (x[0]["name"], x[1]))(post.to_answer(db, q)); assert f("回覆王阿姨的信") == ("王阿姨", "") and f("幫我回王阿姨的信，說我很好") == ("王阿姨", "我很好")
+    assert f("幫我回信給大文") == ("陳大文", "") and f("陳大文寫什麼") is None and f("我明天要回南部") is None and f("回信給張三說好") is None
+
+
+def test_does_not_remember_in_secret(pair):
+    from butler.agent import Agent
+    from test_core import ToolEngine
+    db = pair[2]; Agent(db, ToolEngine(("remember", {"text": "每月回南部兩次"}), "好的。")).ask("我每個月要回南部兩次"); assert not db.q("SELECT 1 FROM memory")
+    Agent(db, ToolEngine(("remember", {"text": "不吃牛肉"}), "記住了。")).ask("記住，我不吃牛肉"); assert len(db.q("SELECT 1 FROM memory")) == 1

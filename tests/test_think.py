@@ -73,11 +73,34 @@ def test_talks_dates_like_a_person():
     assert th.plain_dates("在 2027-01-07 到期，租到 2028-06-30。檔名 2027-01-07_a.jpg", T) == "在 1 月 7 日 到期，租到 2028 年 6 月 30 日。檔名 2027-01-07_a.jpg"
 
 
+def test_engine_stops_going_round():
+    from butler.llm import going_round as g
+    t = "| 東西 | 數量 |\n|---|---|\n" + "".join(f"| 第{i}樣 | 1 個 |\n" for i in range(20)); assert g(t) == -1
+    bad = t + "| 髮梳 | 1 把 |\n| 髮蠟 | 1 支 |\n| 髮膠 | 1 瓶 |\n" * 2; assert bad[:g(bad)].count("髮梳") == 1 and bad[:g(bad)].endswith("| 髮膠 | 1 瓶 |\n")
+    assert g("好的好的，我知道了，沒問題。") == -1 and g("哈哈哈哈哈哈哈哈") == -1 and g("一樣一樣\n一樣一樣\n不同的一行\n一樣一樣\n") == -1
+    s = "先說結論。" + "我建議你先停開兩個月。" * 6; assert s[:g(s)] == "先說結論。我建議你先停開兩個月。"
+
+
+def test_cut_off_answer_ends_at_a_full_line(monkeypatch):
+    import http.server, threading
+    from butler.llm import Engine
+    class S(http.server.BaseHTTPRequestHandler):
+        def log_message(s, *a): pass
+        def do_POST(s):
+            s.rfile.read(int(s.headers["Content-Length"])); s.send_response(200); s.end_headers()
+            for c, f in (("| 甲 | 1 |\n| 乙 | 2 |\n| 丙", None), ("", "length")): s.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"content": c}, "finish_reason": f}]}) + "\n\n").encode())
+    h = http.server.HTTPServer(("127.0.0.1", 0), S); threading.Thread(target=h.serve_forever, daemon=True).start()
+    r = Engine(port=h.server_port, key="k").chat([]); h.shutdown(); assert r["text"] == "| 甲 | 1 |\n| 乙 | 2 |" and r["cut"]
+
+
 # ---------------------------------------------------------------- 有經驗的人會先想到的事
 from butler import wisdom as wz
 @pytest.mark.parametrize("q,name", [("女兒要我們搬去台中跟她住，我該不該答應？", "跟子女同住"), ("朋友跟我借錢三十萬，要不要借？", "借錢給人"), ("我跟四十年的老朋友為了錢吵架了，要不要我先低頭？", "為錢傷感情"), ("我有二十萬閒錢，想學投資，該怎麼開始？", "投資理財"),
     ("我想把汽車賣掉改搭大眾運輸，你贊成嗎？", "車子"), ("醫生叫我膝蓋開刀，好嗎？", "身體和看病"), ("有人叫我匯款到安全帳戶", "詐騙"), ("想帶太太去日本玩，跟團好還是自由行好？", "旅行"), ("該不該立遺囑？", "財產和身後事"), ("要不要換一台新電視？", "買東西"), ("我該不該養狗來作伴？", "")])
-def test_topic(q, name): assert wz.about(q)[0] == name
+def test_topic(q, name): assert wz.about(q)[0] == name and (not name or wz.STAND[name] in wz.hint(q))
+
+
+def test_every_topic_has_a_stand(): assert {n for n, *_ in wz.TOPICS} == set(wz.STAND)
 
 
 @pytest.mark.parametrize("q", ["你好", "幫我找首爾的照片", "下週三要看牙醫，記一下", "什麼是通貨膨脹？", "投資是什麼意思", "我昨天去爬山", "把車子的照片找出來", "我女兒今天來看我"])

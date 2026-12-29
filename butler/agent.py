@@ -4,6 +4,7 @@ import datetime as dt
 import json
 import re
 from . import care, hands, learn, practice, rules
+from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
 from . import inside, post, think, wisdom
@@ -260,8 +261,19 @@ class Agent:
                 text += "\n\n" + self._store(job[0], want, text, cards, on_card)
                 on_text(text)
             return self._finish(clean, text)
+        if not self.scene and not job and (a := post.to_answer(self.db, clean)):       # 幫他回信：程式先找出那封信，AI 只寫內容，沒有工具
+            from .letters_ai import work
+            on_step("寫回信")
+            try:
+                text = work(self.engine, a[0], "reply", self.name, stop, a[1])
+                text = f"回給{a[0]['name']}（{no_orders(a[0]['subject'])[0]}），這樣寫好嗎？\n\n{text}"
+                self.looked = 6
+                on_text(text)
+                return self._finish(clean, text)
+            except LLMError:
+                pass
         try:
-            text = self._loop(want, on_text, on_card, on_step, stop, "（請做成表格：第一行是欄名，每列一行，欄位用｜隔開，不要加說明。）" if job and job[0] == "xlsx" else "")
+            text = self._loop(want, on_text, on_card, on_step, stop, "（請做成表格：第一行是欄名，每列一行，欄位用｜隔開，最多二十列，不要重複，不要加說明。）" if job and job[0] == "xlsx" else "")
             if self.scene and not self._worry and not stop():
                 on_text(text)                        # 先讓他看到、聽到回答，再檢查英文
                 if b := practice.correct(self.engine, clean, stop):
@@ -300,7 +312,7 @@ class Agent:
         text = hands.body(text)
         if not rows and not text:
             return "還沒有可以存的內容。先跟我說要寫什麼。"
-        title = re.sub(r"[？?。！!，,：:]|幫我|請|^(寫|列出?|找)(一?[封份個張篇段])?", "", asked).strip()[:24] or "小管家"
+        title = re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|請", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())[:24] or "小管家"
         try:
             p = hands.save(kind, title, text, rows)
         except (OSError, ValueError) as e:
@@ -421,6 +433,8 @@ class Agent:
                 key = (c["name"], json.dumps(c["args"], sort_keys=True, ensure_ascii=False))
                 if key in used:
                     res, card = {"error": "這個剛剛查過了，請直接回答"}, None
+                elif c["name"] == "remember" and not re.search(r"記(住|得|下|一下|起來|著)|別忘|不要忘|以後|之後都|remember|don't forget", user, re.I):
+                    res, card = {"error": "對方沒有要你記。不要記，也不要說記好了，直接回答他。"}, None       # 沒說要記的事，不可以偷偷記
                 elif planned and c["name"] in ("suggest_plan", "propose_move"):
                     res, card = {"error": "計畫已經列好了，一次一份就好。請直接回答，請對方看計畫。"}, None
                 else:
@@ -554,6 +568,8 @@ class Agent:
         text = fix_dates(text)
         if not self.scene:
             text = think.cannot(think.right_age(text, self._known()))
+            if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆", self._said):
+                text = text.replace("您", "你")          # 跟他講話用「你」；幫他寫給別人的才用「您」
             if re.search(r"[\u4e00-\u9fff]", text):
                 text = think.plain_dates(text)
             if re.search(r"(回信|回覆|回他|回她|回這封)", self._said) and not re.search(r"說|答應|同意|接受|拒絕|婉拒|推掉|可以|不行|會去|不去|沒空|有空", self._said):
