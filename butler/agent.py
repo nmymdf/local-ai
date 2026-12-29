@@ -286,6 +286,7 @@ class Agent:
             text = f"（AI 引擎剛剛出了問題，我先用基本功能回答。{e}）\n" + text
             on_text(text)
         if job and not stop():
+            text = hands.body(text) or text
             text += "\n\n" + self._store(job[0], want, text, cards, on_card)
             on_text(text)
         return self._finish(clean, text)
@@ -572,7 +573,7 @@ class Agent:
             text = "計畫已經列好了，還沒有動任何檔案。請先看過，再按「同意，開始搬」。" if planned else \
                    (rest + "\n（說明一下：我沒有動過任何檔案。）" if len(rest) >= 8 else
                     "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。")
-        text = re.sub(r"\s*[（(]編號\s*[:：]?\s*\d+[）)]", "", text)       # 編號是程式內部用的
+        text = re.sub(r"\s*[（(]編號\s*[:：]?\s*\d+[\d\s和、,，與及~到-]*[）)]", "", text)       # 編號是程式內部用的
         text = fix_dates(text)
         if not self.scene:
             text = think.cannot(think.right_age(text, self._known()))

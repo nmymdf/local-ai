@@ -82,7 +82,7 @@ def test_list_goes_to_excel_without_ai(db, home):
 
 
 def test_only_the_letter_is_saved():
-    assert H.body("這封信寫給你女兒：\n\n親愛的女兒：\n想你。\n\n（請你根據實際情況調整稱呼）") == "親愛的女兒：\n想你。" and H.body("去（請準時）") == "去（請準時）"
+    assert H.body("這封信寫給你女兒：\n\n親愛的女兒：\n想你。\n\n（請你根據實際情況調整稱呼）") == "親愛的女兒：\n想你。" and H.body("爸爸\n\n需要我幫你把這封信存檔，或是改成其他格式嗎？") == "爸爸" and H.body("親愛的：\n你要回來嗎？") == "親愛的：\n你要回來嗎？" and H.body("去（請準時）") == "去（請準時）"
 
 
 def test_nothing_to_save(db, home): assert "還沒有可以存" in talk(db)("存成 Word")[0] and not home.exists()

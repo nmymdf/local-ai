@@ -149,6 +149,11 @@ def test_report_by_program(db):
     assert th.report(look(dt.date(2027, 1, 20), dt.date(2027, 1, 20)), "那天") == "那天只有一件事：1 月 20 日（週三）慶生。"
 
 
+def test_bills_without_a_date_are_not_forgotten(db):
+    db.run("UPDATE mails SET due='' WHERE subject='信用卡帳單'"); r = th.look_around(db, T, dt.date(2027, 1, 29), T)[0]; assert "信用卡帳單　信裡看不出期限" in th.report(r, "最近", "最近有什麼帳單要繳") and "信用卡帳單　信裡看不出期限" in th.report(r, "最近")
+    db.run("UPDATE mails SET due='2026-12-20' WHERE subject='信用卡帳單'"); r = th.look_around(db, T, dt.date(2027, 1, 29), T)[0]; assert "12 月 20 日（週日）已經過了" in th.report(r, "最近", "最近有什麼帳單要繳")
+
+
 def test_days_are_never_mixed_up(db):
     w = th.look_around(db, dt.date(2027, 1, 4), dt.date(2027, 1, 10), T)[0]
     assert th.mixed_up("1 月 7 日那天要看牙醫", w) and th.mixed_up("下週四要同時看牙醫和處理保險", w) and not th.mixed_up("下週三要看牙醫，下週四保險到期", w) and not th.mixed_up("記得去看牙醫", w)

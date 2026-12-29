@@ -384,6 +384,7 @@ def test_ai_never_promises_for_him(pair):
     class E:
         def chat(self, *a, **k): return {"text": say[0], "calls": []}
     say[0] = "估價單我們已確認無誤。我同意這個價格，我們會準時參加，我已經付款了。謝謝。"; t = work(E(), r["估價"], "reply", "A"); assert "〔確認沒問題／還有疑問〕" in t and "〔同意／不同意〕" in t and "〔會／不會〕參加" in t and "〔已經／還沒〕付款" in t
+    say[0] = "總價 12,000 元我已經確認。請您於 1 月 10 日前回覆，以便安排。我會盡快回覆你。祝順心。"; t = work(E(), r["估價"], "reply", "A"); assert "前回覆" not in t and "盡快回覆" not in t and "〔確認沒問題／還有疑問〕" in t and "祝順心" in t
     say[0] = "廠商寄來估價單，總價 12,000 元。這封信沒有提到要回信，但對方會期待你的確認。"; t = work(E(), r["估價"], "sum", "A"); assert "沒有提到" not in t and "信裡有請你回覆" in t and "12,000" in t
     say[0] = "管委會通知停水。"; assert work(E(), r["停水"], "sum", "A").endswith("信裡沒有請你回信。")
 
