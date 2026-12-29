@@ -1,4 +1,4 @@
-name: windows
+name: windows        # 平常只測試，不打包。Archie 12/29：還沒完整以前不要打包。要打包時才手動執行（workflow_dispatch）
 on:
   push:
     branches: [main]
@@ -47,6 +47,7 @@ jobs:
       - name: Real AI on Windows (small model)
         run: python tests/e2e.py base shots
       - name: Package
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           VER=$(grep -oP '^VERSION = "\K[^"]+' butler/__init__.py); echo "VER=$VER" >> $GITHUB_ENV
@@ -55,6 +56,7 @@ jobs:
           I=dist/LocalButler/_internal/PySide6; rm -rf $I/Qt6Quick*.dll $I/Qt6Qml*.dll $I/Qt6Pdf*.dll $I/Qt6VirtualKeyboard*.dll $I/opengl32sw.dll $I/qml
           du -sh dist/LocalButler
       - name: Packaged exe opens, answers and closes
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           Copy-Item base/models/*.gguf dist/LocalButler/models/
@@ -66,14 +68,17 @@ jobs:
           if (Get-Process llama-server -ErrorAction SilentlyContinue) { throw "AI 引擎沒有關掉" }
           Remove-Item dist/LocalButler/models/*.gguf
       - name: Packaged mail collector
+        if: github.event_name == 'workflow_dispatch'
         run: python tests/win_mailman.py dist/LocalButler/LocalMailman.exe shots
       - uses: actions/cache@v4
         id: v
+        if: github.event_name == 'workflow_dispatch'
         with: { path: vmodels, key: voice-qwen3tts-06-cv-1 }
-      - if: steps.v.outputs.cache-hit != 'true'
+      - if: github.event_name == 'workflow_dispatch' && steps.v.outputs.cache-hit != 'true'
         shell: bash
         run: python tools/get_voice.py vmodels
       - name: Packaged exe speaks (Chinese folder name)
+        if: github.event_name == 'workflow_dispatch'
         run: python tests/win_voice.py dist/LocalButler/LocalButler.exe vmodels/voice shots/voice
       - name: Publish
         if: always()
