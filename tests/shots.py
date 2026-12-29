@@ -46,5 +46,10 @@ w.agent.drop(first); w.new_chat(); assert w.convs.count() == 1
 w.practice_menu(); shot("10_練英文")
 w.start_practice("coffee"); pump(sec=.2); shot("11_練英文對話")
 w.new_chat(); w.toggle_voice(); shot("12_裝聲音")
-w._strip("在聽：我想找去年的照片", True); shot("13_在聽"); w._strip("說話中。點一下畫面，我就停下來聽你說。"); shot("14_說話中"); w.strip.hide()
+w._strip("在聽：我想找去年的照片", True); shot("13_在聽"); from PySide6.QtCore import QPoint
+from butler.ui.app import Card
+edge = lambda x: (x.mapTo(w, QPoint(0, 0)).x(), x.mapTo(w, QPoint(x.width(), 0)).x())
+card, bar_ = edge([c for c in w.findChildren(Card) if c.isVisible()][-1]), (edge(w.ask)[0], edge(w.send)[1])
+assert max(abs(card[0] - bar_[0]), abs(card[1] - bar_[1]), abs(edge(w.strip)[0] - bar_[0]), abs(edge(w.strip)[1] - bar_[1])) <= 1, f"左右沒有對齊 {card} {bar_} {edge(w.strip)}"
+w._strip("說話中。點一下畫面，我就停下來聽你說。"); shot("14_說話中"); w.strip.hide()
 w.close(); assert not bad, "畫面有錯誤"; print("畫面測試全部通過")

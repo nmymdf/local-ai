@@ -17,8 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install pyside6 pillow pillow-heif pypdf python-docx openpyxl olefile xlrd sqlcipher3==0.7.0 opencc-python-reimplemented pytest pyinstaller sherpa-onnx sounddevice numpy transformers==4.57.3 accelerate==1.12.0
-      - run: pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install pyside6 pillow pillow-heif pypdf python-docx openpyxl olefile xlrd sqlcipher3==0.7.0 opencc-python-reimplemented pytest pyinstaller sherpa-onnx sounddevice numpy transformers==4.57.3 accelerate==1.12.0 einops==0.8.2
+      - run: pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
       - run: pip install --no-deps qwen-tts==0.1.1
       - name: Unit tests
         run: python -m pytest -q tests
@@ -48,7 +48,7 @@ jobs:
         shell: bash
         run: |
           VER=$(grep -oP '^VERSION = "\K[^"]+' butler/__init__.py); echo "VER=$VER" >> $GITHUB_ENV
-          pyinstaller --noconfirm --windowed --name LocalButler --add-data "butler/ui/assets;butler/ui/assets" --add-data "butler/assets;butler/assets" --collect-all qwen_tts --collect-all sherpa_onnx --collect-all _sounddevice_data --copy-metadata transformers --copy-metadata torch --copy-metadata tqdm --copy-metadata regex --copy-metadata requests --copy-metadata packaging --copy-metadata filelock --copy-metadata numpy --copy-metadata tokenizers --copy-metadata huggingface-hub --copy-metadata safetensors --copy-metadata accelerate --copy-metadata pyyaml --exclude-module gradio --exclude-module tensorflow --exclude-module matplotlib --collect-data opencc --hidden-import sqlcipher3.dbapi2 --hidden-import olefile --hidden-import xlrd --collect-all pillow_heif main.py
+          pyinstaller --noconfirm --windowed --name LocalButler --add-data "butler/ui/assets;butler/ui/assets" --add-data "butler/assets;butler/assets" --collect-all qwen_tts --collect-all sherpa_onnx --collect-all _sounddevice_data --copy-metadata transformers --copy-metadata torch --copy-metadata tqdm --copy-metadata regex --copy-metadata requests --copy-metadata packaging --copy-metadata filelock --copy-metadata numpy --copy-metadata tokenizers --copy-metadata huggingface-hub --copy-metadata safetensors --copy-metadata accelerate --copy-metadata pyyaml --collect-submodules einops --collect-submodules transformers.models.auto --collect-submodules transformers.models.mimi --collect-submodules transformers.models.qwen2 --collect-submodules transformers.models.qwen3 --collect-submodules transformers.models.whisper --collect-submodules transformers.generation --exclude-module gradio --exclude-module tensorflow --exclude-module matplotlib --collect-data opencc --hidden-import sqlcipher3.dbapi2 --hidden-import olefile --hidden-import xlrd --collect-all pillow_heif main.py
           mkdir -p dist/LocalButler/models && cp -r base/engine dist/LocalButler/engine
           I=dist/LocalButler/_internal/PySide6; rm -rf $I/Qt6Quick*.dll $I/Qt6Qml*.dll $I/Qt6Pdf*.dll $I/Qt6VirtualKeyboard*.dll $I/opengl32sw.dll $I/qml
           du -sh dist/LocalButler
