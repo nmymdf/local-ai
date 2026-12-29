@@ -95,9 +95,10 @@ def _store(con, path, st, root, folder, unit, sid):
     imp = classify.importance(name, kind)
     locked = guard.system_reason(path, root) or unit or ("只存在雲端" if guard.cloud_only(st) else "路徑太長" if guard.too_long(path) else "")
     link = f"{st.st_dev}:{st.st_ino}" if st.st_nlink > 1 and st.st_ino else None
+    # Windows 掃描時 st_nlink 一律是 0（不知道），上次比對時問到的要留著
     if old and old["size"] == st.st_size and abs(old["mtime"] - st.st_mtime) < 0.001:
-        con.execute("UPDATE files SET scan=?,root=?,kind=?,important=?,locked=?,hardlink=? WHERE id=?",
-                    (sid, root, kind, imp, locked, link, old["id"]))
+        con.execute("UPDATE files SET scan=?,root=?,kind=?,important=?,locked=?,hardlink=CASE WHEN ? THEN hardlink ELSE ? END WHERE id=?",
+                    (sid, root, kind, imp, locked, st.st_nlink == 0, link, old["id"]))
         return
     taken = src = lat = lon = None
     if kind in DATED and not locked:
