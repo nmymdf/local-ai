@@ -311,6 +311,19 @@ def right_age(text, known) -> str:
     return re.sub(r"(^|[。！？\n])([\d零一二三四五六七八九十]{2,4})\s*(歲(?:開始|學|才|的你|了|還|，))", fix, text)
 
 
+def right_weekend(text, today=None) -> str:
+    """「週末就是 12 月 30 日和 31 日」（其實是週三週四）：日期由程式算。"""
+    t = today or dt.date.today()
+    mon = t - dt.timedelta(days=t.weekday())
+
+    def fix(m):
+        a = mon + dt.timedelta(days=12 if m[1].startswith("下") else 5)
+        b = a + dt.timedelta(days=1)
+        end = f"{b.day} 日" if a.month == b.month else f"{b.month} 月 {b.day} 日"
+        return f"{m[1]}{m[2]}{a.month} 月 {a.day} 日{m[3]}{end}"
+    return re.sub(r"((?:這個?|本|下個?)?週末)([是為就在（(，, ]{0,4})\d{1,2}\s*月\s*\d{1,2}\s*[日號]?\s*(和|到|、|跟|至|~|-)\s*(?:\d{1,2}\s*月\s*)?\d{1,2}\s*[日號]", fix, text)
+
+
 def plain_dates(text, today=None) -> str:
     """2027-01-07 → 1 月 7 日。跟人講話不寫這種格式。"""
     t = today or dt.date.today()
@@ -347,11 +360,17 @@ def no_proof(answer, evidence) -> list[str]:
 
 # ---------------------------------------------------------------- 做不到的事，不准說做得到
 _SEND = re.compile(r"(我(可以|能夠?|會|來|這就|馬上|已經?|再)?(幫你|替你|直接)?[^。！？\n，,]{0,6}|幫你[^。！？\n，,]{0,6}|勾選[^。！？\n]{0,12}|按[^。！？\n]{0,8})(寄(出|給|送|過去|信)|發(送|出去)|傳(給|送)(?!統)|回信給|打電話給|撥打|訂(票|位|房)|付款|匯款|轉帳|繳費|下單)")
+# 要上網才查得到的，也不可以說「要我幫你查嗎」
+_WEB = re.compile(r"(我(可以|能|來|再|會|去|現在)?|要我|需要我|讓我)[^。！？\n]{0,6}(查|找|搜尋|看)[^。！？\n]{0,12}(附近|營業時間|票價|班次|時刻表|天氣|新聞|評價|最新|網路上|地圖|匯率|股價|開放時間)")
 _NEG = re.compile(r"不能|沒辦法|無法|不會|沒有|不可以|自己|你要不要|如果你")
 
 
 def cannot(text) -> str:
     """「我幫你寄出」「勾選就能寄出」：做不到的事，整句拿掉，換成老實話。"""
+    web = [s for s in re.findall(r"[^。！？\n]+[。！？\n]?", text) if _WEB.search(s) and not re.search(r"不能|沒辦法|無法|不會|沒有|不可以", s)]
+    for s in web:
+        text = text.replace(s, "\n" if s.endswith("\n") else "")
+    text = text.strip()
     bad = [s for s in re.findall(r"[^。！？\n]+[。！？\n]?", text) if _SEND.search(s) and not re.search(r"不能|沒辦法|無法|不會|沒有|不可以", s) and not (_NEG.search(s) and "勾選" not in s)]
     for s in bad:
         text = text.replace(s, "\n" if s.endswith("\n") else "")

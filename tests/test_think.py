@@ -96,14 +96,14 @@ def test_cut_off_answer_ends_at_a_full_line(monkeypatch):
 # ---------------------------------------------------------------- 有經驗的人會先想到的事
 from butler import wisdom as wz
 @pytest.mark.parametrize("q,name", [("女兒要我們搬去台中跟她住，我該不該答應？", "跟子女同住"), ("朋友跟我借錢三十萬，要不要借？", "借錢給人"), ("我跟四十年的老朋友為了錢吵架了，要不要我先低頭？", "為錢傷感情"), ("我有二十萬閒錢，想學投資，該怎麼開始？", "投資理財"),
-    ("我想把汽車賣掉改搭大眾運輸，你贊成嗎？", "車子"), ("醫生叫我膝蓋開刀，好嗎？", "身體和看病"), ("有人叫我匯款到安全帳戶", "詐騙"), ("想帶太太去日本玩，跟團好還是自由行好？", "旅行"), ("該不該立遺囑？", "財產和身後事"), ("要不要換一台新電視？", "買東西"), ("我該不該養狗來作伴？", "")])
+    ("我想把汽車賣掉改搭大眾運輸，你贊成嗎？", "車子"), ("醫生叫我膝蓋開刀，好嗎？", "身體和看病"), ("有人叫我匯款到安全帳戶", "詐騙"), ("想帶太太去日本玩，跟團好還是自由行好？", "旅行"), ("該不該立遺囑？", "財產和身後事"), ("要不要換一台新電視？", "買東西"), ("我該不該養狗來作伴？", ""), ("我還適合學開車嗎？", "")])
 def test_topic(q, name): assert wz.about(q)[0] == name and (not name or wz.STAND[name] in wz.hint(q))
 
 
 def test_every_topic_has_a_stand(): assert {n for n, *_ in wz.TOPICS} == set(wz.STAND)
 
 
-@pytest.mark.parametrize("q", ["你好", "幫我找首爾的照片", "下週三要看牙醫，記一下", "什麼是通貨膨脹？", "投資是什麼意思", "我昨天去爬山", "把車子的照片找出來", "我女兒今天來看我"])
+@pytest.mark.parametrize("q", ["你好", "幫我找首爾的照片", "下週三要看牙醫，記一下", "什麼是通貨膨脹？", "投資是什麼意思", "我昨天去爬山", "把車子的照片找出來", "我女兒今天來看我", "你覺得人為什麼要旅行？", "那你覺得要準備什麼？", "你覺得哪一天比較好？"])
 def test_no_lecture_when_not_asked(q): assert wz.about(q) is None and wz.hint(q) == ""
 
 
@@ -154,6 +154,15 @@ def test_days_are_never_mixed_up(db):
     assert th.mixed_up("1 月 7 日那天要看牙醫", w) and th.mixed_up("下週四要同時看牙醫和處理保險", w) and not th.mixed_up("下週三要看牙醫，下週四保險到期", w) and not th.mixed_up("記得去看牙醫", w)
 
 
+def test_weekend_is_saturday_and_sunday():
+    assert th.right_weekend("週末就是12月30日和31日。", T) == "週末就是1 月 2 日和3 日。" and th.right_weekend("下週末（1月5日到1月6日）", T) == "下週末（1 月 9 日到10 日）" and th.right_weekend("週末去玩，1月5日回來", T) == "週末去玩，1月5日回來"
+
+
+def test_does_not_offer_to_go_online():
+    assert th.cannot("時間衝突。\n\n你要我幫你查一下附近牙醫的營業時間嗎？") == "時間衝突。" if th._WEB.search("要我幫你查一下附近牙醫的營業時間嗎") else False
+    for s in ("我不能上網，查不到天氣。", "我查了你的行事曆，明天沒事。"): assert th.cannot(s) == s
+
+
 def test_dates_worked_out_by_rule():
     t = dt.date.today(); m = t + dt.timedelta(days=1); w = t + dt.timedelta(days=9 - t.weekday())
     assert th.no_proof(f"明天（{m.month} 月 {m.day} 日）和下週三 {w.month} 月 {w.day} 日都可以", "") == [] and th.no_proof(f"明天是 {t.month} 月 {t.day} 日", "") != []
@@ -199,3 +208,9 @@ def test_plain_talk_is_left_alone(soon):
 def test_draft_in_chat_does_not_promise(soon):
     r, *_ = ask(soon[0], "幫我回信給陳大文", ("mail_list", {}), "可以這樣寫：我們已確認無誤，我會準時參加。寫好了，我幫你寄出去。"); assert "〔" in r and "寄出去" not in r and "不能寄信" in r
     r, *_ = ask(soon[0], "幫我回信給陳大文，說我會去", ("mail_list", {}), "可以這樣寫：我會準時參加。"); assert "我會準時參加" in r
+
+
+def test_advice_is_not_taken_as_a_note(soon):
+    r, e, *_ = ask(soon[0], "我想把退休金全部拿去買一檔股票，你覺得呢？", "不贊成。先記住一件事，退休金賠掉就回不來了。先留生活費。"); assert "不贊成" in r and "沒有記成功" not in r and len(e.saw) == 1
+    r, *_ = ask(soon[0], "把重複的都刪掉，我授權你", "我做不到。刪除檔案需要你的明確授權。我可以列計畫。"); assert "授權" not in r and "列計畫" in r
+    r, *_ = ask(soon[0], "asdfghjkl", "我看不懂，再說一次？"); assert "Reply in English" not in _[0].saw[0]

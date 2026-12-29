@@ -66,6 +66,9 @@ STAND = {
     "備份和資料": "至少要留兩份，放在不同的地方，不要只剩一份。",
 }
 _T = tuple((n, re.compile(rx, re.I), pts) for n, rx, pts in TOPICS)
+# 沒有對到題目時，只有真的在問「要不要做」才提醒這幾點；「你覺得人為什麼要旅行」不可以拿這個來答
+DECIDE = re.compile(r"該不該|要不要(?!緊)|值不值得|值得嗎|划算|適合.{0,12}嗎|適不適合|贊(不贊)?成|(該|要)怎麼決定|拿不定主意|should i", re.I)
+_CLEAR = re.compile(r"贊(不贊)?成|反對|對吧|對嗎|到底|好不好|該不該|要不要")
 ALWAYS = ("這件事做了之後能不能反悔", "最壞的情況是什麼，受不受得了", "會影響到誰，跟他說過了沒有", "有沒有可以先試的一小步")
 _MORE = re.compile(r"^(那|所以|可是|但是|但|不過|如果|還是|萬一|其實|對了那|so |but |what if)", re.I)
 
@@ -79,7 +82,7 @@ def about(user, before=()) -> tuple[str, tuple] | None:
         for s in list(before)[:-4:-1]:
             if (got := hit(s)) and ASK.search(s):
                 return got
-    return ("", ALWAYS) if ASK.search(user) and len(user) >= 8 else None
+    return ("", ALWAYS) if DECIDE.search(user) and len(user) >= 6 else None
 
 
 def hint(user, before=()) -> str:
@@ -88,4 +91,4 @@ def hint(user, before=()) -> str:
         return ""
     return ("\n\n（提示，他看不到：有經驗的人會先想到這幾件事——" + "；".join(got[1]) + "。"
             + (f"你的建議就是這個方向，換成自己的話說，意思不可以講反：「{STAND[got[0]]}」" if got[0] else "") +
-            "挑對他最要緊的兩三件，配合你知道的他的處境，用自己的話講得具體一點，一百五十字以內，講完就停，最後不要再總結一次。第一句就說你建議怎麼做。不要猜別人心裡在想什麼，不要編他沒說過的事。）")
+            "挑對他最要緊的兩三件，配合你知道的他的處境，用自己的話講得具體一點，一百五十字以內，講完就停，最後不要再總結一次。" + ("第一句要清楚說你贊成、不贊成，還是有條件贊成。" if _CLEAR.search(user) else "第一句就說你建議怎麼做。") + "不要猜別人心裡在想什麼，不要編他沒說過的事。）")

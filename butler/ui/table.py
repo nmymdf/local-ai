@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QTableWidget, QTableWidgetItem, QStyledItemDelega
                                QComboBox, QAbstractItemView, QHeaderView, QAbstractItemDelegate, QPlainTextEdit)
 
 ERR_BG = QColor(230, 70, 70, 110)
-ERR_FG = QColor(200, 30, 30)
+ERR_FG, ERR_FG_DARK = QColor(170, 20, 20), QColor(255, 238, 236)       # 深色畫面用紅底淺字，才看得清楚
 ACTIVE_BG = QColor(80, 150, 230, 60)
 
 
@@ -252,7 +252,7 @@ class ExcelTable(QTableWidget):
                         flags |= Qt.ItemIsEditable
                     it.setBackground(QBrush(ERR_BG) if err is not None else
                                      QBrush(ACTIVE_BG) if r == self.active_row else QBrush())
-                    it.setForeground(QBrush(ERR_FG) if err is not None else QBrush())
+                    it.setForeground(QBrush(ERR_FG_DARK if self.palette().base().color().lightness() < 128 else ERR_FG) if err is not None else QBrush())
                 if c.numeric:
                     it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 elif c.kind in ("check", "bool", "star"):

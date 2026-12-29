@@ -46,6 +46,8 @@ def today_table():
         lab = names.get(i, "")
         lab2 = ("這" if wk == 0 else "下" if wk == 1 else "下下") + "週" + WEEK[d.weekday()]
         out.append(f"{lab}{'/' if lab else ''}{lab2}={d.isoformat()}")
+    sat = monday + dt.timedelta(days=5)
+    out.append(f"這週末={sat.isoformat()}和{(sat + dt.timedelta(days=1)).isoformat()}，下週末={(sat + dt.timedelta(days=7)).isoformat()}和{(sat + dt.timedelta(days=8)).isoformat()}")
     return "，".join(out)
 
 
@@ -124,6 +126,7 @@ def tw(text):
     text = re.sub(r"(?s)<(tool_call|function|think)\b.*?(</\1>|$)", "", text)      # 內部指令不給人看
     text = "".join(map(one, text))
     text = re.sub(r"(?<![皇太王母])后(?=[天來面悔續者果方退半])", "後", text)
+    text = re.sub(r"准(?=備)|(?<=[標水基])准", "準", text)
     text = re.sub(r"\*\*|__|`", "", text)                    # 畫面是純文字，不要 Markdown 符號
     text = re.sub(r"(?m)^\s*(?:[*\-•]|#{1,4})\s+", "・", text)
     return text
@@ -381,11 +384,11 @@ class Agent:
             r = self.engine.chat(msgs, specs(self.db) if step < self.MAX_STEPS - 1 and not play else None, show, stop, max_tokens=1200)
             if stop():
                 return tw(r["text"]) or "（已停止）"
-            if not play and not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]) and not self._wants_note(user):
+            if not play and not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]) and (self._advice or not self._wants_note(user)):
                 # 他沒有要我記，嘴巴卻說記了：拿掉那幾句就好，其他的回答要留著
                 keep = "".join(s for s in re.findall(r"[^。！？!?\n]*[。！？!?\n]?", tw(r["text"])) if not self._says_noted(s)).strip()
                 r["text"] = keep or "好，我知道了。"
-            if not play and not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]):
+            if not play and not self._advice and not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]):
                 # 嘴巴說記好了，其實沒有記：要它真的去記一次
                 nudged = True
                 msgs += [{"role": "assistant", "content": r["text"]},
@@ -468,7 +471,7 @@ class Agent:
 
     def _manner(self, user, worry=False):
         """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
-        en = bool(re.search(r"[A-Za-z]{2}", user)) and not re.search(r"[\u4e00-\u9fff]", user)
+        en = bool(re.search(r"[A-Za-z]{2,}[ ,.!?']+[A-Za-z]|^\W*(hi|hello|hey|yes|no|ok|okay|thanks?|bye|please|sorry|why|what|how|who|when|where)\b", user, re.I)) and not re.search(r"[\u4e00-\u9fff]", user)
         self._hint, self._docs, self._mail, self._advice = "", False, False, False
         if self.scene and not worry:
             return practice.HELP if re.search(r"[\u4e00-\u9fff]", user) else ""
@@ -530,8 +533,13 @@ class Agent:
             text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not think.no_proof(s, e))
         return "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not LIE.search(s) and (self._noted or not self._says_noted(s)) and not re.search(r"說.{0,3}同意|開始搬", s))
 
+    @classmethod
+    def _says_noted(cls, text):
+        """一句一句看。整段混在一起看，會把「記住…」和別句的「…了。」湊成「記好了」。"""
+        return any(cls._noted_in(s) for s in re.findall(r"[^。！？!?\n]+[。！？!?\n]?", text))
+
     @staticmethod
-    def _says_noted(text):
+    def _noted_in(text):
         if re.search(r"\bI(?:'ve| have|'ll| will)?\s+(?:already |just )*(?:added|noted|scheduled|saved|put|recorded|remember(?:ed)?)\b[^.!?]{0,60}\b(?:calendar|schedule|that down|it down|reminder|appointment|for you)", text, re.I):
             return True
         return bool(re.search(r"(記下|記好|記住|記到|記在|寫進|加到|加進|加入|排進|排好|安排好|設好|設定好)", tw(text))
@@ -558,7 +566,7 @@ class Agent:
 
     def _check2(self, text, planned, show, last):
         """最後把關：不准把沒做的事說成做完了。"""
-        said = re.findall(r"[^。！？\n]+[。！？\n]?", text)
+        said = re.findall(r"[^。！？\n]*[。！？\n]?", text)
         if any(LIE.search(s) and "計畫" not in s for s in said):
             rest = "".join(s for s in said if not LIE.search(s)).strip()        # 只拿掉說錯的那句，其他的回答留著
             text = "計畫已經列好了，還沒有動任何檔案。請先看過，再按「同意，開始搬」。" if planned else \
@@ -571,16 +579,18 @@ class Agent:
             if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆", self._said):
                 text = text.replace("您", "你")          # 跟他講話用「你」；幫他寫給別人的才用「您」
             if re.search(r"[\u4e00-\u9fff]", text):
-                text = think.plain_dates(text)
+                text = think.right_weekend(think.plain_dates(text))
             if re.search(r"(回信|回覆|回他|回她|回這封)", self._said) and not re.search(r"說|答應|同意|接受|拒絕|婉拒|推掉|可以|不行|會去|不去|沒空|有空", self._said):
                 text = think.not_for_him(text)             # 他還沒決定的事，草稿不可以替他答應
+        if re.search(r"刪", self._said + text):                      # 不可以說成「你授權我就能刪」
+            text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not (re.search(r"授權|許可", s) and re.search(r"需要|除非|只要|如果|等你", s)))
         if self.scene:
             text = practice.no_better(text)          # 角色自己寫的糾正不算，由 practice.correct 另外檢查
         if re.search(r"(我(可以|能|就|會|才能|來)?(幫你|直接)?(刪|執行刪|清除|移除)|刪(哪些|掉哪)|要刪除的話|幫你[^。！？\n]{0,30}刪(掉|除))", text) and not re.search(r"(沒有|不能|無法|不會)[^。]{0,6}刪", text):
             text += "\n（說明一下：我沒有刪除檔案的功能，只能把多出來的集中到「待確認」，要不要刪由你自己決定。）"
         if planned:
             # 光說「同意」不會搬，一定要按按鈕。把說錯的句子拿掉，換成正確的
-            keep = [s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if s.strip() and not re.search(r"同意|確認後|開始搬", s)]
+            keep = [s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not re.search(r"同意|確認後|開始搬|我會[^。]{0,8}(搬|整理)|還?沒有?動(到|過)?(任何|你的)檔案", s)]
             text = "".join(keep).strip() + "\n還沒有動任何檔案。請按卡片上的「看計畫」，看過沒問題，再按「同意，開始搬」。"
         if not text:
             text = "查好了，結果在上面的卡片。" if last else "我沒聽懂，可以換個說法嗎？"
