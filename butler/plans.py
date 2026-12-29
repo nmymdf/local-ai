@@ -68,6 +68,8 @@ def check(db, src, dst, roots=None) -> str:
         return "資料庫裡沒有這個檔案，請先掃描"
     if row["locked"]:
         return row["locked"]
+    if guard.too_long(dst):
+        return "搬過去之後路徑會太長"
     if not guard.same_volume(src, dst):
         return "不在同一顆硬碟"
     # 中間任何一層是捷徑式資料夾都不行，免得繞出去
@@ -131,6 +133,20 @@ def _mkdirs(db, plan, folder):
         db.run("INSERT INTO made_dirs VALUES(?,?)", (plan, p))
 
 
+def _say(e) -> str:
+    """Windows 的錯誤翻成看得懂的話。"""
+    code = getattr(e, "winerror", None)
+    if code in (32, 33):
+        return "這個檔案正被別的程式開著，關掉再試"
+    if code == 5 or code is None and isinstance(e, PermissionError):
+        return "Windows 不讓動這個檔案（沒有權限）"
+    if code in (112, 39):
+        return "硬碟滿了"
+    if code in (2, 3, 21, 1167) or code is None and isinstance(e, FileNotFoundError):
+        return "找不到檔案，可能硬碟拔掉了"
+    return e.strerror or str(e)
+
+
 def _rename(src, dst):
     if os.path.lexists(dst):
         raise FileExistsError("目的地已經有同名檔案")
@@ -171,7 +187,7 @@ def execute(db, plan, approval: Approval, progress=lambda i, n: None, stop=lambd
                 db.run("UPDATE moves SET status='done' WHERE id=?", (r["id"],))
                 done += 1
         except OSError as e:
-            why = e.strerror or str(e)
+            why = _say(e)
         if why:
             skipped += 1
             db.run("UPDATE moves SET status='skipped',note=? WHERE id=?", (why, r["id"]))
@@ -195,8 +211,8 @@ def undo(db, plan, progress=lambda i, n: None):
             db.run("UPDATE moves SET status='undone' WHERE id=?", (r["id"],))
             back += 1
         except OSError as e:
-            db.run("UPDATE moves SET status='done',note=? WHERE id=?", (str(e), r["id"]))
-            stuck.append((r["dst"], str(e)))
+            db.run("UPDATE moves SET status='done',note=? WHERE id=?", (_say(e), r["id"]))
+            stuck.append((r["dst"], _say(e)))
         progress(i + 1, len(rows))
     for d in db.q("SELECT path FROM made_dirs WHERE plan=? ORDER BY LENGTH(path) DESC", (plan,)):
         try:
@@ -219,11 +235,13 @@ def recover(db):
         elif s and not d:
             _relocate(db, r["dst"], r["src"])
             state = "undone" if r["status"] == "undoing" else "skipped"
+        elif not s and not any(os.path.isdir(x["path"]) and guard.inside(r["src"], x["path"]) for x in db.q("SELECT path FROM roots")):
+            continue            # 硬碟沒插：現在看不出搬了沒有，等插回來再核對
         else:
             state = "skipped"
         db.run("UPDATE moves SET status=?,note='上次中斷後已核對' WHERE id=?", (state, r["id"]))
         fixed += 1
-    for p in db.q("SELECT id FROM plans WHERE status='running'"):
+    for p in db.q("SELECT id FROM plans WHERE status='running' AND id NOT IN (SELECT plan FROM moves WHERE status IN('moving','undoing'))"):
         has = db.one("SELECT 1 FROM moves WHERE plan=? AND status='done'", (p["id"],))
         db.run("UPDATE plans SET status=? WHERE id=?", ("done" if has else "cancelled", p["id"]))
     return fixed

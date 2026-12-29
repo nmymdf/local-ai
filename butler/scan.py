@@ -23,6 +23,11 @@ def scan(db, root, progress=lambda n, b, p: None, stop=lambda: False):
     con.commit()
     n = total = errors = locked_dirs = 0
     failed: list[str] = []
+    unseen: list[tuple] = []            # 沒看到的都要記下來，核對備份時才不會漏說
+    def miss(p, why):
+        failed.append(p)
+        if len(unseen) < 5000:
+            unseen.append((root, p.encode("utf-8", "replace").decode(), why))
     stack = [(root, "")]
     try:
         while stack:
@@ -30,36 +35,40 @@ def scan(db, root, progress=lambda n, b, p: None, stop=lambda: False):
             if stop():
                 raise Stopped()
             try:
-                with os.scandir(folder) as it:
+                with os.scandir(guard.deep(folder)) as it:
                     entries = list(it)
             except OSError:
                 errors += 1
-                failed.append(folder)
+                miss(folder, "資料夾讀不到")
                 continue
             if not unit and folder != root and guard.is_unit([e.name for e in entries], folder):
                 unit = "程式或專案的一部分"
             for e in entries:
+                path = os.path.join(folder, e.name)
                 try:
-                    if e.is_symlink() or guard.is_link(e.path):
+                    path.encode()                           # 檔名裡有壞掉的字：記成讀不到，不可以讓整個掃描停下來
+                    os.lstat(guard.deep(path))
+                    if e.is_symlink() or guard.is_link(path):
+                        unseen.append((root, path, "連結"))
                         continue
                     if e.is_dir(follow_symlinks=False):
-                        if guard.system_reason(e.path, root):
+                        if guard.system_reason(path, root):
                             locked_dirs += 1
                             continue
-                        stack.append((e.path, unit))
+                        stack.append((path, unit))
                         continue
                     if not e.is_file(follow_symlinks=False):
                         continue
                     st = e.stat(follow_symlinks=False)
-                except OSError:
+                    if e.name.lower() in guard.JUNK_FILES:
+                        continue
+                    _store(con, path, st, root, folder, unit, sid)
+                except (OSError, ValueError, OverflowError) as x:
                     errors += 1
-                    failed.append(e.path)
-                    continue
-                if e.name.lower() in guard.JUNK_FILES:
+                    miss(path, "檔名有壞掉的字" if isinstance(x, UnicodeError) else "讀不到")
                     continue
                 n += 1
                 total += st.st_size
-                _store(con, e, st, root, folder, unit, sid)
                 if n % 500 == 0:
                     con.commit()
                     progress(n, total, folder)
@@ -69,6 +78,8 @@ def scan(db, root, progress=lambda n, b, p: None, stop=lambda: False):
         gone = con.execute("SELECT id,path FROM files WHERE root=? AND scan<>?", (root, sid)).fetchall()
         dead = [(r["id"],) for r in gone if not any(guard.inside(r["path"], f) for f in failed)]
         con.executemany("DELETE FROM files WHERE id=?", dead)
+        con.execute("DELETE FROM unread WHERE root=?", (root,))
+        con.executemany("INSERT INTO unread VALUES(?,?,?)", unseen)
         con.execute("UPDATE scans SET finished=?,files=?,bytes=?,errors=?,locked_dirs=? WHERE id=?",
                     (dt.datetime.now().isoformat(" ", "seconds"), n, total, errors, locked_dirs, sid))
     finally:
@@ -77,11 +88,12 @@ def scan(db, root, progress=lambda n, b, p: None, stop=lambda: False):
     return {"files": n, "bytes": total, "errors": errors, "locked_dirs": locked_dirs}
 
 
-def _store(con, e, st, root, folder, unit, sid):
-    old = con.execute("SELECT id,size,mtime FROM files WHERE path=?", (e.path,)).fetchone()
-    kind = classify.kind_of(e.name)
-    imp = classify.importance(e.name, kind)
-    locked = guard.system_reason(e.path, root) or unit or ("只存在雲端" if guard.cloud_only(st) else "")
+def _store(con, path, st, root, folder, unit, sid):
+    name = os.path.basename(path)
+    old = con.execute("SELECT id,size,mtime FROM files WHERE path=?", (path,)).fetchone()
+    kind = classify.kind_of(name)
+    imp = classify.importance(name, kind)
+    locked = guard.system_reason(path, root) or unit or ("只存在雲端" if guard.cloud_only(st) else "路徑太長" if guard.too_long(path) else "")
     link = f"{st.st_dev}:{st.st_ino}" if st.st_nlink > 1 and st.st_ino else None
     if old and old["size"] == st.st_size and abs(old["mtime"] - st.st_mtime) < 0.001:
         con.execute("UPDATE files SET scan=?,root=?,kind=?,important=?,locked=?,hardlink=? WHERE id=?",
@@ -89,20 +101,20 @@ def _store(con, e, st, root, folder, unit, sid):
         return
     taken = src = lat = lon = None
     if kind in DATED and not locked:
-        taken, src, lat, lon = dates.best_date(e.path, kind, st.st_mtime)
+        taken, src, lat, lon = dates.best_date(path, kind, st.st_mtime)
     con.execute(
         "INSERT INTO files(path,root,folder,name,ext,size,mtime,kind,important,locked,taken,date_source,lat,lon,hardlink,scan)"
         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET root=excluded.root,size=excluded.size,"
         "mtime=excluded.mtime,kind=excluded.kind,important=excluded.important,locked=excluded.locked,taken=excluded.taken,"
         "date_source=excluded.date_source,lat=excluded.lat,lon=excluded.lon,hardlink=excluded.hardlink,scan=excluded.scan,"
         "quick=NULL,full=NULL",
-        (e.path, root, folder, e.name, os.path.splitext(e.name)[1].lower(), st.st_size, st.st_mtime, kind, imp, locked,
+        (path, root, folder, name, os.path.splitext(name)[1].lower(), st.st_size, st.st_mtime, kind, imp, locked,
          taken, src, lat, lon, link, sid))
 
 
 def full_hash(path, stop=lambda: False) -> str:
     h = hashlib.sha256()
-    with open(path, "rb") as f:
+    with open(guard.deep(path), "rb") as f:
         while b := f.read(4 << 20):
             h.update(b)
             if stop():
@@ -112,7 +124,7 @@ def full_hash(path, stop=lambda: False) -> str:
 
 def quick_hash(path, size) -> str:
     h = hashlib.sha256()
-    with open(path, "rb") as f:
+    with open(guard.deep(path), "rb") as f:
         for at in (0, max(0, size // 2 - 32768), max(0, size - 65536)):
             f.seek(at)
             h.update(f.read(65536))
@@ -129,7 +141,9 @@ def hash_duplicates(db, progress=lambda i, n: None, stop=lambda: False):
                 con.commit()
                 raise Stopped()
             try:
-                st = os.stat(r["path"])
+                st = os.stat(guard.deep(r["path"]))
+                if st.st_nlink > 1 and st.st_ino:      # Windows 掃描時拿不到這個，要單獨問
+                    con.execute("UPDATE files SET hardlink=? WHERE id=?", (f"{st.st_dev}:{st.st_ino}", r["id"]))
                 val = fn(r) if st.st_size == r["size"] and abs(st.st_mtime - r["mtime"]) < 0.001 else None
             except OSError:
                 val = None
@@ -155,6 +169,14 @@ def compare(db, src, dst, progress=lambda i, n: None, stop=lambda: False, conten
                 db.con.execute("SELECT path,size,mtime,locked FROM files WHERE root=?", (root,))}
     a, b = table(os.path.abspath(str(src))), table(os.path.abspath(str(dst)))
     out = {"same": 0, "missing": [], "different": [], "unread": [], "extra": len(b.keys() - a.keys()), "checked": content}
+    top = os.path.abspath(str(src))
+    last = db.one("SELECT * FROM scans WHERE root=? ORDER BY id DESC", (top,))
+    if not last or not last["finished"]:
+        raise Stopped()                 # 沒有從頭看到尾，就沒有資格說備份完整
+    out["system"] = last["locked_dirs"]
+    out["links"] = db.one("SELECT COUNT(*) c FROM unread WHERE root=? AND why='連結'", (top,))["c"]
+    out["unread"] += [r["path"] for r in db.q("SELECT path FROM unread WHERE root=? AND why<>'連結'", (top,))]
+    out["blind"] = max(last["errors"], len(out["unread"]))
     for i, (rel, r) in enumerate(sorted(a.items())):
         if stop():
             raise Stopped()

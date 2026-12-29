@@ -95,6 +95,15 @@ def _mp4(path):
     return _ok(t.year, t.month, t.day, t.hour, t.minute, t.second)
 
 
+def day(mtime) -> str:
+    """檔案的修改日。舊硬碟上會有 1601 年、2100 年這種壞日期，Windows 換算時會出錯。"""
+    try:
+        t = dt.datetime.fromtimestamp(mtime)
+        return t.strftime("%Y-%m-%d") if 1980 <= t.year <= dt.date.today().year + 1 else "不詳"
+    except (OSError, OverflowError, ValueError):
+        return "不詳"
+
+
 def best_date(path, kind, mtime):
     """回傳 (日期文字, 來源, 緯度, 經度)。"""
     lat = lon = when = None
@@ -111,8 +120,7 @@ def best_date(path, kind, mtime):
     if when is None and (when := from_name(os.path.basename(path))):
         src = "檔名"
     if when is None:
-        try:
-            when, src = dt.datetime.fromtimestamp(mtime), "檔案修改日（推測）"
-        except (OSError, OverflowError, ValueError):
+        if day(mtime) == "不詳":
             return None, "", lat, lon
+        when, src = dt.datetime.fromtimestamp(mtime), "檔案修改日（推測）"
     return when.strftime("%Y-%m-%d %H:%M:%S"), src, lat, lon

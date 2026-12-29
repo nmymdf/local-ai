@@ -7,7 +7,7 @@ import io
 import os
 import re
 from pathlib import Path
-from . import guard
+from . import dates, guard
 from .sensitive import scrub
 
 # ---------------------------------------------------------------- 存成新檔案
@@ -233,7 +233,7 @@ def from_card(c) -> list[list] | None:
     """畫面卡片上的清單（檔案、行程、信件）直接變成表格，不經過 AI，一筆都不會錯。"""
     k = c.get("type")
     if k == "files":
-        return [["檔名", "資料夾", "種類", "大小（位元組）", "日期"]] + [[scrub(r["name"])[0], r["folder"], r["kind"], r["size"], (r["taken"] or dt.datetime.fromtimestamp(r["mtime"]).isoformat())[:10]] for r in c["rows"]]
+        return [["檔名", "資料夾", "種類", "大小（位元組）", "日期"]] + [[scrub(r["name"])[0], r["folder"], r["kind"], r["size"], (r["taken"] or dates.day(r["mtime"]))[:10]] for r in c["rows"]]
     if k == "events":
         return [["日期", "時間", "事情"]] + [[r["day"], r["time"] or "", r["title"]] for r in c["rows"]]
     if k == "mails":

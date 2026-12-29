@@ -1131,8 +1131,11 @@ class Main(QMainWindow):
                 self.scan_msg.setText(f"先看過兩邊：{x[1]:,} 個檔案")
         def ok(r):
             bad = len(r["missing"]) + len(r["different"]) + len(r["unread"])
-            end("備份完整：" + f"{r['same']:,} 個檔案全部都在，內容一模一樣。" if not bad else
-                f"備份還不完整：少了 {len(r['missing']):,} 個，內容不同 {len(r['different']):,} 個，讀不到 {len(r['unread']):,} 個；一樣的有 {r['same']:,} 個。")
+            aside = "、".join([f"系統資料夾 {r['system']:,} 個"] * bool(r["system"]) + [f"連結 {r['links']:,} 個"] * bool(r["links"]))
+            aside = f"（{aside}沒有核對，裡面如果有你的東西要自己看過。）" if aside else ""
+            end("這裡一個檔案都沒有，沒有東西可以核對。" + aside if not bad and not r["same"] else
+                "備份完整：" + f"{r['same']:,} 個檔案全部都在，內容一模一樣。" + aside if not bad else
+                f"備份還不完整：少了 {len(r['missing']):,} 個，內容不同 {len(r['different']):,} 個，讀不到 {len(r['unread']):,} 個；一樣的有 {r['same']:,} 個。" + aside)
             if bad:
                 w = Card("需要注意的檔案")
                 for why, k in (("備份裡沒有", "missing"), ("內容不同", "different"), ("讀不到", "unread")):

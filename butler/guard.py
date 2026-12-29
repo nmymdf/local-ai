@@ -36,10 +36,23 @@ def inside(child, parent) -> bool:
     return c == p or c.startswith(p.rstrip("\\/") + os.sep)
 
 
+def deep(p) -> str:
+    """Windows 一般只認得 260 個字以內的路徑；更長的要加記號才讀得到。"""
+    p = str(p)
+    if os.name != "nt" or len(p) < 240 or p.startswith("\\\\?\\"):
+        return p
+    return "\\\\?\\UNC\\" + p[2:] if p.startswith("\\\\") else "\\\\?\\" + p
+
+
+def too_long(p) -> bool:
+    """太長的路徑很多程式打不開：現有的只看不動，也不准搬成這麼長。"""
+    return len(str(p)) >= 259 or len(os.path.dirname(str(p))) >= 247
+
+
 def is_link(p) -> bool:
     """捷徑式的資料夾（symlink / junction）不跟進去，免得繞到系統區。"""
     try:
-        st = os.lstat(p)
+        st = os.lstat(deep(p))
     except OSError:
         return True
     if stat.S_ISLNK(st.st_mode):
