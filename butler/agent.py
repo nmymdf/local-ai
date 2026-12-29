@@ -54,7 +54,48 @@ def fix_dates(text):
     for w, n in (("大後天", 3), ("後天", 2), ("明天", 1), ("今天", 0), ("昨天", -1)):
         d = t + dt.timedelta(days=n)
         text = re.sub(rf"(?<!大){w}(\s*[（(])\d{{4}}-\d\d-\d\d", lambda m: f"{w}{m[1]}{d.isoformat()}", text)
-    return text
+    text = re.sub(r"(下下|下|這|本)個?(週|周|星期|禮拜)([一二三四五六日天])(\s*[（(])\d{4}-\d\d-\d\d", lambda m: f"{m[1]}{m[2]}{m[3]}{m[4]}{_week(m[1], m[3])}", text)
+
+    def name(m):                                 # 日期後面寫的星期幾，也由程式算
+        try:
+            return m[1] + m[2] + m[3] + WEEK[dt.date.fromisoformat(m[1]).weekday()]
+        except ValueError:
+            return m[0]
+    return re.sub(r"(\d{4}-\d\d-\d\d)(\s*[，、（(]?\s*)(週|周|星期|禮拜)([一二三四五六日天])", name, text)
+
+
+def _week(which, day) -> dt.date:
+    t = dt.date.today()
+    return t - dt.timedelta(days=t.weekday()) + dt.timedelta(days=7 * {"下": 1, "下下": 2}.get(which, 0) + WEEK.index(day.replace("天", "日")))
+
+
+def right_day(said, day):
+    """行程記在哪一天，照使用者說的話由程式算，不相信模型心算。
+    回傳（要用的日期, 給模型的說明）；說明不是空的，代表這次先不要記。"""
+    try:
+        d = dt.date.fromisoformat(str(day))
+    except ValueError:
+        return day, ""
+    if re.search(r"[天週周日年]\s*(後|之後|以後)|個?月|[號日](?!子|常|本|語|文|記|用)|月底|年底|\d\s*[/／\-.]\s*\d|平安夜|除夕|過年|聖誕|中秋|端午", re.sub(r"(週|周|星期|禮拜)[日天]", "", said)):
+        return day, ""                           # 還有別種說法，程式沒把握就不插手
+    t = dt.date.today()
+    exact, loose = {}, []
+    for w, n in (("大後天", 3), ("(?<!大)後天", 2), ("明天|明早|明晚", 1), ("今天|今晚|今早", 0)):
+        if m := re.search(w, said):
+            exact[m[0]] = t + dt.timedelta(days=n)
+    for m in re.finditer(r"(下下|下|這|本)?個?(?:週|周|星期|禮拜)([一二三四五六日天])", said):
+        if m[1]:
+            exact[m[0]] = _week(m[1], m[2])
+        else:
+            loose.append(WEEK.index(m[2].replace("天", "日")))
+    if d in exact.values() or d.weekday() in loose or not (exact or loose):
+        return day, ""
+    if len(exact) == 1 and not loose:
+        return next(iter(exact.values())).isoformat(), ""
+    if not exact and len(set(loose)) == 1:
+        n = (loose[0] - t.weekday()) % 7
+        return (t + dt.timedelta(days=n)).isoformat(), ""
+    return day, "日期不對。" + "、".join(f"{k}是 {v.isoformat()}" for k, v in exact.items()) + "。請用正確的日期重記一次"
 
 
 _cc = None
@@ -236,7 +277,7 @@ class Agent:
         if play:
             msgs[0]["content"] = practice.guide(self.scene, self.db)
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
-        self._noted, checked = False, False
+        self._noted, checked, asked = False, False, False
         def show(t):
             on_text(self._live(scrub(tw(t))[0], looked))
         for step in range(self.MAX_STEPS):
@@ -253,6 +294,10 @@ class Agent:
                 checked = True               # 該翻文件卻沒翻，就叫它真的去翻一次
                 msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：你還沒有翻過文件。請先用 search_inside 找，再回答我剛才的問題。）"}]
                 r = self.engine.chat(msgs, [s for s in SPECS if s["function"]["name"] == "search_inside"], lambda t: None, stop, max_tokens=200, must=True)
+            if not play and not worry and not r["calls"] and not planned and not asked and "suggest_plan" not in done and self._wants_plan(user):
+                asked = True                 # 他說要整理，就直接列計畫，不要反問
+                msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：對方要你整理，請直接用 suggest_plan 或 propose_move 列計畫，不要反問。列計畫不會動到檔案。）"}]
+                r = self.engine.chat(msgs, [s for s in SPECS if s["function"]["name"] in ("suggest_plan", "propose_move")], lambda t: None, stop, max_tokens=300, must=True)
             if not r["calls"]:
                 if nudged and not (done & {"calendar_add", "remember"}):
                     r["text"] = "這件事我還沒有記成功。請再跟我說一次日期、時間和要做什麼，或直接到「行事曆」填。"
@@ -275,7 +320,10 @@ class Agent:
                     done.add(c["name"])
                     self._noted |= c["name"] in ("calendar_add", "remember")
                     on_step(STEP.get(c["name"], "想一想"))
-                    res, card = self.tools.run(c["name"], c["args"], tainted)
+                    bad = ""
+                    if c["name"] == "calendar_add" and isinstance(c["args"], dict):
+                        c["args"]["day"], bad = right_day(user, c["args"].get("day"))
+                    res, card = ({"error": bad}, None) if bad else self.tools.run(c["name"], c["args"], tainted)
                     if c["name"] == "search_files" and card and isinstance(c["args"], dict):
                         hint = learn.from_search(self.db, tools_words(c["args"].get("words")), card["total"])
                         if hint:
@@ -299,6 +347,12 @@ class Agent:
             return hint + ("\n\n(We are speaking aloud. Reply in natural spoken English, one to three short sentences, no lists.)" if en else \
                    "\n\n（現在是用講的。像講電話一樣回答，一到三句，先講重點，不要列點，不要用符號。）")
         return hint + ("\n\n(Reply in English.)" if en else "")
+
+    @staticmethod
+    def _wants_plan(user):
+        """明白地要求整理（不是在問怎麼整理）。"""
+        return bool(re.search(r"(整理|歸類|分類|收好)[^。？?，,]{0,8}(照片|相片|影片|重複|文件)|(照片|相片|影片|重複的?檔案|文件)[^。？?，,]{0,8}(整理|歸類|分類|收)(好|一下|整齊)?", user)
+                    and not re.search(r"怎麼|如何|什麼|為什麼|[？?嗎呢]|方法|訣竅|建議|不要|不用|先別|之前|已經", user))
 
     def _look_hint(self, user, worry):
         self._hint, self._docs = "", not worry and inside.ready(self.db)

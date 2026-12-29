@@ -838,3 +838,45 @@ def test_english_streams_by_sentence(env):
             for i in range(1, len(t) + 1): on_text(t[:i])
             return {"text": t, "calls": []}
     Agent(env[0], E()).ask("I went out", on_text=seen.append); assert "That sounds nice." in [s.strip() for s in seen]
+
+
+@pytest.mark.parametrize("t,y", [("幫我整理照片", True), ("把重複的檔案整理一下", True), ("整理一下文件吧", True), ("照片要怎麼整理比較好？", False), ("照片先不要整理", False), ("今天整理房間好累", False), ("之前整理過照片了", False)])
+def test_wants_plan(t, y):
+    from butler.agent import Agent
+    assert Agent._wants_plan(t) == y
+
+
+def test_plan_instead_of_asking_back(env):
+    from butler.agent import Agent
+    db, root = env; allow(db, root); cards = []
+    e = ToolEngine(("overview", {}), "要按年份還是地點？", ("suggest_plan", {"what": "照片影片"}), "列好了，你看看。")
+    out = Agent(db, e).ask("幫我整理照片", on_card=cards.append); assert any(c["type"] == "plan" for c in cards) and e.musts == [False, False, True, False] and "看計畫" in out
+    e = ToolEngine("要按年份還是地點？", "還是想問你"); Agent(db, e).ask("幫我整理照片"); assert len(e.musts) == 2
+
+
+@pytest.fixture
+def tuesday(monkeypatch):
+    """假裝今天是 2026-12-29 週二。"""
+    import datetime as real
+    from butler import agent
+    class D(real.date):
+        @classmethod
+        def today(cls): return cls(2026, 12, 29)
+    class M:
+        date, timedelta, datetime = D, real.timedelta, real.datetime
+    monkeypatch.setattr(agent, "dt", M)
+
+
+@pytest.mark.parametrize("said,day,want", [
+    ("下週三早上九點半要看牙醫，幫我記下來", "2027-01-07", "2027-01-06"), ("明天開會", "2026-12-31", "2026-12-30"), ("後天剪頭髮", "2026-12-31", "2026-12-31"), ("大後天出門", "2026-12-31", "2027-01-01"),
+    ("週五聚餐", "2027-01-02", "2027-01-01"), ("週五聚餐", "2027-01-08", "2027-01-08"), ("下下禮拜天爬山", "2027-01-11", "2027-01-17"), ("這週日回診", "2027-01-04", "2027-01-03"),
+    ("1/8 看醫生", "2027-01-08", "2027-01-08"), ("三天後回診，明天先提醒我", "2027-01-01", "2027-01-01"), ("下個月5號繳費", "2027-01-05", "2027-01-05"), ("幫我記看牙醫", "2027-01-05", "2027-01-05"), ("明天的日子", "2026-12-31", "2026-12-30")])
+def test_right_day(tuesday, said, day, want):
+    from butler.agent import right_day
+    assert right_day(said, day) == (want, "")
+
+
+def test_right_day_two_days(tuesday):
+    from butler.agent import fix_dates, right_day
+    assert right_day("明天看牙醫，下週三回診", "2027-01-06") == ("2027-01-06", "") and "下週三是 2027-01-06" in right_day("明天看牙醫，下週三回診", "2027-01-07")[1]
+    assert fix_dates("下週三（2027-01-07）") == "下週三（2027-01-06）" and fix_dates("2027-01-06（週四）看牙醫") == "2027-01-06（週三）看牙醫" and fix_dates("2027-13-40（週四）") == "2027-13-40（週四）"
