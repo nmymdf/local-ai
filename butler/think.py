@@ -379,6 +379,20 @@ def right_age(text, known) -> str:
     return re.sub(r"(^|[。！？\n])([\d零一二三四五六七八九十]{2,4})\s*(歲(?:開始|學|才|的你|了|還|，))", fix, text)
 
 
+def right_year(text, evidence, today=None) -> str:
+    """資料寫 2026-10-23，它卻說「去年十月」：查到的資料裡那個月只有一個年份時，由程式改對。"""
+    t = today or dt.date.today()
+    years = {}
+    for y, m in re.findall(r"((?:19|20)\d\d)[-/年]\s*(\d{1,2})(?=[-/月])", evidence):
+        years.setdefault(int(m), set()).add(int(y))
+    def fix(m):
+        ys = years.get(int(_cn(m[2]) or 0), set())
+        if len(ys) != 1 or (y := next(iter(ys))) == t.year - {"今年": 0, "去年": 1, "前年": 2}[m[1]]:
+            return m[0]
+        return {0: "今年", 1: "去年", 2: "前年"}.get(t.year - y, f"{y} 年") + m[0][2:]
+    return re.sub(rf"(今年|去年|前年)的?\s*({_N})\s*月", fix, text)
+
+
 def right_weekend(text, today=None) -> str:
     """「週末就是 12 月 30 日和 31 日」（其實是週三週四）：日期由程式算。"""
     t = today or dt.date.today()

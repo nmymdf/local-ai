@@ -329,3 +329,26 @@ def test_plan_change_that_matches_nothing(planned):
     assert "沒有「2003 年」" in a._change_plan("只要 2003 年的就好", got.append).replace("2003年", "2003 年") and not got and db.one("SELECT status FROM plans WHERE id=?", (c["plan"],))["status"] == "waiting"
     for q in ("謝謝", "你覺得這樣好嗎", "只是想問問看怎麼做", "會不會弄丟？"): assert not a._change_plan(q, got.append), q
     a._before = ("你好", "你好", []); assert not a._change_plan("只要 2015 年的就好", got.append)
+
+
+def test_every_call_to_the_engine_uses_settings_it_knows():
+    """假的 AI 什麼設定都收，真的不收：「抓重點」就是這樣一用就壞。"""
+    import ast, inspect
+    from butler.llm import Engine
+    ok, n = set(inspect.signature(Engine.chat).parameters), 0
+    for f in (Path(__file__).parent.parent / "butler").rglob("*.py"):
+        for x in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "chat":
+                n += 1; assert {k.arg for k in x.keywords if k.arg} <= ok, (f.name, x.lineno)
+    assert n >= 5
+
+
+def test_letter_does_not_invent_an_attachment(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    a = Agent(DB(tmp_path / "x.db"), Script("您好：\n想登記爬梯機。\n相關文件請見附件。\n謝謝。")); r = a.ask("幫我寫一封信給管委會，說想登記爬梯機"); assert "附件" not in r and "登記爬梯機" in r
+    a = Agent(DB(tmp_path / "y.db"), Script("要小心。你年紀大了，賠了很難補回來。")); assert "年紀大" not in a.ask("股票好嗎")
+
+
+@pytest.mark.parametrize("a,b", [("是去年十月拍的", "是今年十月拍的"), ("去年 10 月拍的", "今年 10 月拍的"), ("今年三月拍的", "2015 年三月拍的"), ("去年五月去的", "去年五月去的"), ("前年八月", "前年八月")])
+def test_right_year(a, b): assert th.right_year(a, '{"拍攝日": "2026-10-23"} {"拍攝日": "2015-03-02"} 2024-08-01', T) == b

@@ -716,6 +716,8 @@ class Agent:
             text = "計畫已經列好了，還沒有動任何檔案。請先看過，再按「同意，開始搬」。" if planned else \
                    (rest + "\n（說明一下：我沒有動過任何檔案。）" if len(rest) >= 8 else
                     "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。")
+        if self._stance(self._said) and not planned:        # 問的是贊成還是反對，不用整段重講
+            text = "".join(re.findall(r"[^。！？\n]+[。！？]?", text)[:3]).strip() or text
         text = re.sub(r"\s*[（(]編號\s*[:：]?\s*\d+[\d\s和、,，與及~到-]*[）)]", "", text)       # 編號是程式內部用的
         # 「要我幫你把重複的刪掉嗎」：它不會刪，問這句會讓人誤會
         text = re.sub(r"[^。！？\n]*(要不要|需要|要|讓|可以)我[^。！？\n]{0,12}(刪掉|刪除|清掉|清除)[^。！？\n]*[？?。]?", "要不要我列個計畫，把多出來的集中到「待確認」？", text)
@@ -725,6 +727,10 @@ class Agent:
             text = think.cannot(think.right_age(text, self._known()))
             if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆", self._said):
                 text = text.replace("您", "你")          # 跟他講話用「你」；幫他寫給別人的才用「您」
+            text = re.sub(r"你(的)?年紀(也|都|已經|有點)*(大|老|不小)了[，,]?\s*", "", text)       # 不要說他老
+            text = think.right_year(text, "\n".join(self._proof))
+            if self._letter and not re.search(r"附件|附上|檢附", self._said):
+                text = re.sub(r"[^。！？\n]*(附件|檢附|隨信附|附上)[^。！？\n]*[。！？]?", "", text)      # 他沒有要附東西，信裡不可以寫「請見附件」
             if self._letter:                                   # 信尾的日期用今天，不可以亂寫
                 t = dt.date.today()
                 text = re.sub(r"(?m)^(\s*)(?:西元)?20\d\d\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*$", lambda m: f"{m[1]}{t.year} 年 {t.month} 月 {t.day} 日", text)

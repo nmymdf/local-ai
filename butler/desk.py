@@ -328,7 +328,8 @@ def told(d, na, nb) -> str:
     if not (d["改"] or d["少"] or d["多"]):
         return f"「{na}」和「{nb}」的文字內容一樣。" if d["同"] else "這兩份我都讀不到可以比的文字。"
     out = [f"我把「{na}」和「{nb}」逐句比過了：改了 {len(d['改'])} 處，少了 {len(d['少'])} 句，多了 {len(d['多'])} 句，其他 {d['同']} 句一樣。"]
-    num = [p for p in d["改"] if think.values(p[0]) != think.values(p[1])]
+    digits = lambda s: re.findall(r"\d+", s.replace(",", ""))
+    num = [p for p in d["改"] if think.values(p[0]) != think.values(p[1]) or digits(p[0]) != digits(p[1])]        # 只差年份也算
     rest = [p for p in d["改"] if p not in num]
     if num:
         out.append("\n金額、日期或數字不一樣的（最要注意）：")
