@@ -760,7 +760,7 @@ class Agent:
                 on_text(text)
                 return text
             data, how = found, "（清單程式會列在你的話後面，你不要逐件重複。只用一到三句，回答他問的、還有跟他的打算有沒有撞到。）"
-        elif not play and not worry and self._asking and not self._advice and not self._plan_list and (got := think.look_up(self.db, user)):
+        elif not play and not worry and self._asking and not self._advice and not self._plan_list and not think.story_sum(user) and (got := think.look_up(self.db, user)):
             on_step("翻文件和信")
             (data, more), how = got, ""
             if re.search(r"一年|全年|每年|整年", user) and re.search(r"多少|幾|差|總共", user) and re.search(r"停車|管理費|租|月費|月繳|每個?月|電話費|網路|學費|薪", user):       # 一個月差三百，一年是三千六
@@ -922,6 +922,11 @@ class Agent:
         if not worry and not self._hint:
             hint += wisdom.hint(user, said)
         self._plan_list = bool(re.search(r"(出國|旅行|旅遊|搬家|過年|颱風|地震|露營|出門|住院|開刀|面試|喝喜酒|喜宴|新家|寶寶).{0,18}(檢查|準備|帶|買|注意|做)(些|點)?什麼|(待辦|準備|採購|購物|打包|行李|要帶|要買|要準備|檢查)的?(東西|事情|事項)?的?(清單|表)|清單.{0,6}(過年|旅行|出國|搬家)", user)) and not re.search(r"我的待辦|有哪些", user) and not re.search(r"花了|花多少|多少錢|保險|理賠|文件|收據|單據", user)
+        if not worry and re.search(r"\d歲|[一二三四五六七八九十]歲|小孩|孫子|孫女|小朋友", user) and re.search(r"(怎麼|如何).{0,10}(講|說|解釋|教)", user) and not self._advice:
+            hint += "\n\n（提示：給他一段可以照著念給小孩聽的話，五句以內，用小孩看得到、玩過的東西打比方，不要用「光波」「大氣層」「微粒」這種詞。最後加一件可以一起做的小實驗或小遊戲，簡單、安全。）"
+        if think.story_sum(user) and not worry:
+            self._hint, self._docs, self._mail = "", False, False
+            hint = "\n\n（提示：這是數學應用題，跟電腦裡的檔案沒有關係，不要翻檔案。用 calculate 算，一步一步寫出算式，最後一行寫答案。）"
         self._into = think.translate_to(user)
         if self._into and not worry:
             self._hint, self._docs, self._mail = "", False, False
@@ -1054,6 +1059,8 @@ class Agent:
             on_step("看照片的拍攝日期")
             on_card(got[1])
             return got[0]
+        if re.search(r"歲(的)?(生日|大壽)?(是|在)?(哪一?年|什麼時候)", user) and len(user) < 24 and not think.remembered(self.db, user):       # 沒有根據，9B 會直接說今年
+            return "電腦裡的照片沒有寫到，我不知道。跟我說是哪一年生的，我就算得出來。\n要注意有的人算虛歲，會差一年。"
         if msg := self._other_year(user, on_card, on_step):
             return msg
         if not (a := think.move_to(user)):

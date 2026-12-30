@@ -736,9 +736,50 @@ def asks_same(t) -> bool:
     return bool(re.fullmatch(r"(小管家)?[，, ]*(請|麻煩)?(你)?(幫我)?(看看?|看一下|找找?|找一下|找出|查一下|檢查一下?)?(我?(的)?(電腦|硬碟)(裡面?|上)?)?(有沒有|有|哪些|是不是有)?(哪些|什麼)?(檔案|照片|東西|文件)?(是)?(重複|一模一樣|重覆)(了)?(的)?(檔案|照片|東西|文件)?(有哪些|嗎|呢|出來)?[。？?！! ]*", t))
 
 
+def story_sum(user) -> bool:
+    """「小明有 24 顆糖，給妹妹三分之一，再吃掉 5 顆，剩幾顆？」：課本的應用題，不要去翻他的文件。"""
+    return bool(len(re.findall(r"\d+|[一二兩三四五六七八九十百]+(?=[顆個枝支本元塊人隻條張分倍])", user)) >= 2 and re.search(r"(剩|還有|總共|一共|共有?|平均|各)(下|是)?.{0,4}(幾|多少)", user) and re.search(r"小[明華美英強芳玲莉]|(哥哥|姊姊|妹妹|弟弟|老師|農夫|媽媽|爸爸|爺爺).{0,6}(有|買|分|給)", user) and not re.search(r"我(?!們班)|文件|帳單|收據|保單|存款", user))
+
+
+def _old_photos(db, t):
+    """「爸爸七十歲生日是哪一年」「未整理的那些照片是什麼時候拍的」「最早的照片是哪一年」：看資料夾名稱和拍攝日期。9B 隨口就說今年。"""
+    first = re.search(r"最(早|舊|老|久)", t) and re.search(r"照片|相片", t)
+    m = re.match(r"[，, ]*(?:請問|那|我們?的?)?(?P<w>[\u4e00-\u9fffA-Za-z0-9 ]{3,16}?)(?:的?(?:那些|那幾張|那批)?(?:照片|相片))?(?:是|在)?(?:哪一?年|什麼時候|何時|幾年)(?:的事|拍的?|的)?(?:呢|啊)?[？?。 ]*$", t)
+    if len(t) > 30 or not (first or m) or re.search(r"出生|成立|發明|蓋|到期|過期|開始|結束|要|會|想|該|下次|明年|繳|開會", t):
+        return None
+    rows = db.q("SELECT * FROM files WHERE kind='照片' AND locked='' ORDER BY taken,id")
+    num = lambda s: re.sub(r"[零一二兩三四五六七八九十]+(?=歲|週年|周年|年)", lambda x: str(int(_cn(x[0]) or 0)), s)
+    if m and not first:
+        w = num(inside.norm(re.sub(r"的|那些|那次|那天|照片|相片|這些|時候", "", m["w"])))
+        core = re.sub(r"(生日|婚禮|旅行|旅遊|聚餐)$", "", w)
+        if len(core) < 3 and core != w:
+            core = w
+        if len(core) < 3 or re.fullmatch(r"(我的?|舊|老|這些|那些|所有)*", core):
+            return None
+        rows = [r for r in rows if core in num(inside.norm(os.path.basename(r["folder"] or "") + " " + os.path.splitext(r["name"])[0]))]
+    sure = [r for r in rows if r["taken"] and "推測" not in (r["date_source"] or "")]
+    if not sure:
+        return None
+    say = lambda d: f"{int(d[:4])} 年 {int(d[5:7])} 月 {int(d[8:10])} 日"
+    days, where = {}, "、".join(f"「{x}」" for x in list(dict.fromkeys(os.path.basename(r["folder"]) for r in (sure[:1] if first else sure)))[:3])
+    for r in sure:
+        days[r["taken"][:4]] = days.get(r["taken"][:4], 0) + 1
+    years = "、".join(f"{y} 年 {n:,} 張" for y, n in sorted(days.items())[:15]) + (f"，還有另外 {len(days) - 15} 個年份" if len(days) > 15 else "")
+    more = f"\n另外 {len(rows) - len(sure):,} 張看不出是哪一天拍的。" if len(rows) > len(sure) else ""
+    if first:
+        msg = f"最早的是 {say(sure[0]['taken'])}拍的，在{where}。\n看得出日期的有 {len(sure):,} 張：{years}。" + more
+    elif len({r["taken"][:10] for r in sure}) == 1:
+        msg = f"是 {say(sure[0]['taken'])}，看{where}裡的照片知道的（{len(sure):,} 張）。" + more
+    else:
+        msg = f"從照片看，{years}（最早 {say(sure[0]['taken'])}，最晚 {say(sure[-1]['taken'])}），放在{where}。" + more
+    return msg + "\n這是相機記下的拍攝日期。紙本翻拍的，或當時相機日期沒調好，就會不準。", {"type": "files", "total": len(rows), "bytes": sum(r["size"] for r in rows), "rows": [dict(r) for r in rows[:200]]}
+
+
 def photos(db, t):
     """「我去京都是哪一年？拍了幾張？」「我有多少張照片？哪一年最多？」：數照片和看日期都由程式做。"""
     from .tools import query, human
+    if got := _old_photos(db, t):
+        return got
     if len(t) > 30 or re.search(r"整理|搬|刪|記得|建議|怎麼|為什麼|如果|想去|要去|打算|計畫|明年|下(個|次)|後年", t):
         return None
     many = re.search(r"(拍了?|有|總共|一共)?(幾|多少)張", t)

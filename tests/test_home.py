@@ -96,7 +96,7 @@ def test_what_can_be_saved():
 def test_talk_is_not_sums(q): assert ev.hear(q) is None and ev.Budget().hear(q) is None
 
 
-@pytest.mark.parametrize("q,w", [("業務說今天不簽就沒有優惠，怎麼辦？", "當場催你簽"), ("開了十五年的車，要修三萬，修還是換？", "修還是換"), ("要不要把車賣掉？", "車子"), ("鄰居半夜很吵，要怎麼講比較好？", "鄰居")])
+@pytest.mark.parametrize("q,w", [("業務說今天不簽就沒有優惠，怎麼辦？", "當場催你簽"), ("開了十五年的車，要修三萬，修還是換？", "修還是換"), ("要不要把車賣掉？", "車子"), ("鄰居半夜很吵，要怎麼講比較好？", "鄰居"), ("孫子一直玩手機，講都講不聽", "孩子和孫子"), ("有個同學三十年沒見，以前吵過架，要不要主動跟他講話？", "很久沒聯絡的人")])
 def test_what_to_think_of(q, w): assert wisdom.about(q)[0] == w
 
 
@@ -122,3 +122,31 @@ def test_power_bills_and_remember_to_pay(db):
 def test_call_the_grandson_first(db):
     r = Agent(db, None).ask("有人打電話說我孫子出車禍要我匯錢，怎麼辦？"); assert "孫子" in r.split("\n")[0] and "本人確認" in r and "165" in r and "檢察官" not in r
     assert "檢察官" in Agent(db, None).ask("有人打電話說我的帳戶涉案，要我把錢轉到安全帳戶")
+
+
+@pytest.fixture
+def pics(db, tmp_path):
+    from PIL import Image
+    for i, (n, day) in enumerate(day4.PHOTOS.items()):
+        p = tmp_path / "碟" / n; p.parent.mkdir(parents=True, exist_ok=True); im = Image.new("RGB", (400 + i, 300), (i * 30, 90, 120)); x = im.getexif(); x.get_ifd(0x8769)[0x9003] = day.replace("-", ":") + " 10:00:00"; im.save(p, exif=x)
+    scan.scan(db, tmp_path / "碟"); inside.build(db); return db
+
+
+def test_year_comes_from_the_photos(pics):
+    ask = lambda q: Agent(pics, Script("你爸爸七十歲生日是 2026 年。")).ask(q)
+    assert "2009 年 11 月 3 日" in ask("爸爸七十歲生日是哪一年？") and "2009 年" in ask("爸爸70歲生日是什麼時候？")
+    r = ask("未整理的那些照片是什麼時候拍的？"); assert "2005 年 2 張、2012 年 1 張" in r and "1998" not in r
+    r = ask("我有哪些舊照片？最早是哪一年的？"); assert "1998 年 7 月 12 日" in r and "1998 花蓮" in r and "2009 年 1 張" in r
+    for q in ("媽媽七十歲生日是哪一年？", "台灣光復是哪一年？", "我的駕照是什麼時候到期？", "下次回診是什麼時候？"): assert think._old_photos(pics, q) is None, q
+
+
+def test_paper_photos(): assert "600 dpi" in wisdom.told("一堆紙本老照片要怎麼變成電腦檔？") and not wisdom.told("老照片要怎麼整理") and not wisdom.told("舊照片好懷念")
+
+
+def test_does_not_make_up_a_birth_year(pics):
+    r = Agent(pics, Script("你媽媽七十歲生日是 2026 年。")).ask("媽媽七十歲生日是哪一年？"); assert "2026" not in r and "我不知道" in r
+
+
+def test_school_sums_do_not_open_his_papers(db):
+    e = Script("24 ÷ 3 ＝ 8，24 － 8 － 5 ＝ 11，剩 11 顆。"); a = Agent(db, e); a.ask("小明有 24 顆糖，給妹妹三分之一，再吃掉 5 顆，剩幾顆？"); assert "租約" not in e.saw[0].split("數學應用題")[-1] and "數學應用題" in e.saw[0]
+    assert not think.story_sum("我這期電費 2,215 元，還剩幾天要繳？") and not think.story_sum("陳小姐的押金還有多少？")
