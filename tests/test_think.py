@@ -403,6 +403,7 @@ def test_does_not_push_the_cloud(tmp_path):
     from butler.agent import Agent
     from butler.db import DB
     r = Agent(DB(tmp_path / "x.db"), Script("要留兩份，另一份用雲端或另一顆硬碟備份。")).ask("照片只存一份就好對吧"); assert "雲端" not in r and "另一份用另一顆硬碟備份" in r
+    r = Agent(DB(tmp_path / "y.db"), Script("整理照片並備份到雲端。")).ask("過年前要做什麼好"); assert "備份到另一顆硬碟" in r
 
 
 def test_overview_knows_the_biggest(planned):
@@ -458,6 +459,11 @@ def test_todo_list_is_thought_up_not_looked_up(papers, tmp_path, monkeypatch):
 def test_letter_uses_the_paper_and_his_own_name(papers):
     from butler.agent import Agent
     db, _ = papers; e = Script("陳小姐您好：\n\n租約到 2027 年 6 月 30 日，想請問您是否續約。\n\n敬祝平安，\n阿奇"); r = Agent(db, e).ask("幫我把陳小姐租約的重點寫成一封提醒她續約的信"); assert "2027" in str(e.saw) and r.rstrip().endswith("Archie") and "阿奇" not in r
+
+
+def test_letter_is_signed(papers):
+    from butler.agent import Agent
+    r = Agent(papers[0], Script("女兒：\n過年等你回來。\n\n[您的名字]")).ask("幫我寫一封信給女兒，說過年等她回來"); assert r.rstrip().endswith("Archie") and "名字" not in r
 
 
 def test_what_can_you_do_is_said_by_the_program(papers):
