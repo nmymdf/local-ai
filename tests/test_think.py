@@ -365,3 +365,13 @@ def test_side_file_stays_with_its_photo(tmp_path):
         db = DB(tmp_path / f"{len(q)}.db"); db.set("name", "A"); scan.scan(db, d); db.run("UPDATE roots SET can_move=1"); _, c = Toolbox(db).t_suggest_plan({"what": "照片影片"}); assert c["count"] == 4
         a = Agent(db, None); a._before = ("整理照片", "好", [c]); got = []; a._change_plan(q, got.append)
         names = {Path(r["src"]).stem for r in db.q("SELECT src FROM moves WHERE plan=?", (got[0]["plan"],))}; assert got[0]["count"] == 2 and len(names) == 1
+
+
+@pytest.mark.parametrize("t,said,want,no", [
+    ("謝謝你的邀約，星期六六點我〔可以／沒辦法〕過去。如果時間有衝突，請告訴我。我會在今天下班前回覆你。期待與大家相聚。", "", ["〔可以／沒辦法〕", "期待與大家相聚"], ["下班前", "請告訴我", "如果時間"]),
+    ("謝謝你的邀約，星期六六點我可以過去。請你準備好食物，我們見面的時間就定在星期六下午六點。期待與你相聚。", "說可以", ["我可以過去", "期待與你相聚"], ["準備好食物"]),
+    ("您好，感謝您的來信。我們內部正在確認，預計於〔可以／不行〕。麻煩您先確認是否接受此價格，以便我們後續安排。謝謝。", "", ["感謝您的來信", "謝謝"], ["麻煩您", "內部正在確認"]),
+    ("好的，我會帶水果過去。請你幫我準備停車位。", "說我會帶水果，請他準備停車位", ["帶水果", "準備停車位"], []),
+    ("天氣冷，請多保重。如果有問題，歡迎跟我聯絡。", "", ["請多保重", "歡迎跟我聯絡"], [])])
+def test_reply_adds_nothing(t, said, want, no):
+    r = th.only_his(t, said); assert all(x in r for x in want) and not any(x in r for x in no), r

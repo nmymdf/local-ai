@@ -502,6 +502,32 @@ YES = ((r"(我們?|本人)?\s*(已經?|都已)\s*確認(?![收過])", "〔確認
        (r"(我們?)(一定)?會(準時)?(參加|出席|到場|赴約)", r"\1〔會／不會〕\4"), (r"(我們?)(已經?)(付款|匯款|繳費|轉帳|付清)(了)?", r"\1〔已經／還沒〕\3"))
 
 
+_ASK_BACK = re.compile(r"(請|麻煩|希望|盼|煩請|勞煩)(你們?|您|貴公司|貴方|先|再|務必|儘?早|盡快|儘快)*[^。！？，,]{0,10}(準備|確認|提供|安排|告訴|告知|通知|帶|回覆|回信|答覆|寄|傳|調整|協助|處理|說明|補上|附上|留意|等我|記得|接受)")
+_PROMISE = re.compile(r"(我們?|本人|本公司|內部)[^。！？]{0,8}(會|將|預計|打算|正在|準備|馬上|立刻)[^。！？]{0,18}(前|內|下班|今天|明天|盡快|儘快|安排|準備|帶|確認|處理|討論|評估|回覆|答覆|通知|聯絡|聯繫|付|匯|到場|準時)")
+_POLITE = re.compile(r"請?(多)?(保重|見諒|包涵|放心|別介意|代我|問候|多指教)|(如|若)(有|果|還有).{0,10}(問題|疑問|需要)")
+
+
+def only_his(t, said="") -> str:
+    """回信裡不可以替他多要求對方什麼、多答應什麼。他自己說過的才留。"""
+    said, out = inside.norm(said), []
+    for s in re.findall(r"[^。！？\n]*[。！？\n]?", t):
+        keep = []
+        for p in re.findall(r"[^，,；;]+[，,；;]?", s):
+            hit = None if _POLITE.search(p) or "〔" in p else _ASK_BACK.search(p) or _PROMISE.search(p)
+            if not hit or hit[3] in said:                     # 他自己交代要說的，留著
+                keep.append(p)
+        body = "".join(keep)
+        if not body.strip():
+            out.append("\n" if s.endswith("\n") else "")
+        elif len(keep) < len(re.findall(r"[^，,；;]+[，,；;]?", s)):
+            left = re.sub(r"[，,；;]\s*$", "", body.rstrip("。！？\n")).strip()
+            # 只剩「如果時間有衝突」「關於這件事」這種半句，也拿掉
+            out.append("" if re.match(r"(如果|若|假如|關於|因為|為了|以便|等|待)", left) or len(left) < 4 else left + "。")
+        else:
+            out.append(s)
+    return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()
+
+
 def not_for_him(t) -> str:
     for a, b in YES:
         t = re.sub(a, b, t)
