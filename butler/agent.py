@@ -1106,6 +1106,9 @@ class Agent:
         if not self.scene:
             text = think.cannot(think.right_age(text, self._known()))
             text = think.just_listen(self._said, think.no_inside_names(text))
+            text = think.yearly_more(self._said, text) or text
+            text = re.sub(r"(?m)^\s*(?:看來|目前)?[^。\n]{0,8}電腦裡沒有(?:這份|這張|相關的?)清單[^。\n]*。\s*(?=\S)", "", text) if self._plan_list else text
+            text = re.sub(r"(那(麼)?)?(我)?(先)?(就)?(按照?|依照?|根據)(你|您)?(給|提供)的?(我)?的?提示[，,]\s*(我)?(先)?", "我", text)       # 提示是程式給它的，不是他給的
             if not re.search(r"歌|詩|歌詞|寫", self._said):
                 text = think.no_repeat(text)
             if not self._proof and re.search(r"痛|酸|緊|麻|腫|暈|不舒服|沒力|睡不|咳|癢|膝蓋|腰|背|頭|胃", self._said):

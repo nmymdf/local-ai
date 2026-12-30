@@ -892,6 +892,20 @@ def one_day(t, today=None):
     return d, f"{h[0] + (12 if near[1] in ('下午', '晚上') and h[0] < 12 else 0):02d}:{h[1]:02d}" if h else ""
 
 
+def yearly_more(user, t) -> str:
+    """「停車費漲到 1,800，原本一千五，一年要多付多少」：答案由程式算，不可以只說「我會算給你聽」。"""
+    t = re.sub(r"[^。！？\n]*(我(會|來|再|先|可以)?用?\s*(calculate|計算(工具|機)?)|我(會|來|再)(幫你)?算(給你|一下)|算給你聽)[^。！？\n]*[。！？]?", "", t).strip()
+    m = re.search(r"(?:原本|原來|本來|以前|之前|去年)[^，,。]{0,6}?(\d[\d,]*|[一二兩三四五六七八九十百千萬零]{2,})\s*(?:元|塊)?", user)
+    if not m or not re.search(r"一年.{0,6}多(付|繳|花|出)?.{0,2}(多少|幾)", user):
+        return t
+    old = max(values(m[1] + "元")["nums"], default=0)
+    new = {v for v in values(" ".join(re.findall(r"\d[\d,]*\s*元", t)))["nums"]} - {old}
+    if not old or len(new) != 1 or re.search(r"一年[^。\n]{0,10}\d[\d,]*\s*元", t) or not (n := next(iter(new))) > old:
+        return t
+    k = n - old
+    return t + f"\n每個月多 {k:,.10g} 元，一年 12 個月就是多 {k * 12:,.10g} 元。"
+
+
 def no_repeat(t) -> str:
     """同一句話講兩次，第二次拿掉。條列和表格不動。"""
     seen, out = set(), []

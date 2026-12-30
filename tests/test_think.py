@@ -816,3 +816,18 @@ def test_a_full_file_name_is_pointed_out(db):
 def test_never_ever_is_not_ten_million():
     assert th.no_proof("這很可疑，千萬別照做，也千萬不要點。", "") == [] and th.no_proof("要匯一千萬元", "") == ["10,000,000"]
     r = th.cannot("到期日是 12/28。你是要告訴我卡號，還是想確認卡片是否快到期？"); assert r == "到期日是 12/28。想確認卡片是否快到期？"
+
+
+def test_yearly_difference_is_worked_out():
+    q = "停車費什麼時候開始漲？一年要多付多少，原本是一千五"
+    r = th.yearly_more(q, "停車費從明年 2 月開始漲，每個月 1800 元。原本每個月 1500 元。一年要多付多少，我會用 calculate 算給你聽。")
+    assert "calculate" not in r and r.endswith("每個月多 300 元，一年 12 個月就是多 3,600 元。")
+    assert th.yearly_more(q, "每個月 1800 元，一年多付 3,600 元。") == "每個月 1800 元，一年多付 3,600 元。" and th.yearly_more("今天如何", "很好。") == "很好。"
+
+
+def test_draft_reply_makes_no_excuses():
+    from butler.letters_ai import plain_reply
+    r = plain_reply("您好，估價單已收到，總價 12,000 元我們先暫存檔。關於是否接受此報價，我目前還需要內部討論，所以暫時無法立即回覆。預計在〔時間〕前會再與您確認後續安排。感謝您的耐心等待，也請您不用急著收到我的最終決定。\\n此致 敬禮，Archie".replace("\\n", chr(10)))
+    assert "估價單已收到" in r and "內部" not in r and "耐心" not in r and "最終決定" not in r and "〔時間〕" in r and r.endswith("Archie")
+    r = plain_reply("謝謝你的邀約，週六六點我〔可以／沒辦法〕過去，請你斟酌我的狀況再決定。若我那天無法出席，我會再另外找時間補上。期待能和你相聚。")
+    assert r == "謝謝你的邀約，週六六點我〔可以／沒辦法〕過去。期待能和你相聚。"
