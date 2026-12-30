@@ -593,8 +593,15 @@ def right_day_word(text, today=None) -> str:
         d = t + dt.timedelta(days=n[m[1]])
         if not md or md == (d.month, d.day):
             return m[0]
+        if "是" in m[2]:                    # 「台北明天是 1 月 2 日」（其實是 12 月 31 日）：在講明天幾號，錯的是日期，別處寫的同一天也跟著改
+            wrong[md] = d
+            return f"{m[1]}{m[2]}{d.month} 月 {d.day} 日"
         return m[3].strip()
-    return re.sub(r"(今天|明天|大後天|後天)([（(，, ]{0,2}|就?是)((?:\d{4}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*[日號]?)[）)]?(?=[^）)]|$)", fix, text)
+    wrong = {}
+    out = re.sub(r"(今天|明天|大後天|後天)([（(，, ]{0,2}|\s*就?是\s*)((?:\d{4}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*[日號]?)[）)]?(?=[^）)]|$)", fix, text)
+    for (a, b), d in wrong.items():
+        out = re.sub(rf"(?:\d{{4}}\s*年\s*)?(?<!\d){a}\s*月\s*{b}\s*[日號]", f"{d.year} 年 {d.month} 月 {d.day} 日", out)
+    return out
 
 
 def plain_dates(text, today=None) -> str:
@@ -657,6 +664,38 @@ def note_still_fits(t) -> str:
     there = set(no_proof(rest, "")) | set(made_up_files(rest, ""))
     left = [x for x in re.findall(r"「(.+?)」", m[1]) if x in there or x in rest]
     return t[:m.start()] + (f"\n（「{'」「'.join(left)}」我在資料裡對不到，請自己再核對一次。）" if left else "") + t[m.end():]
+
+
+# ---------------------------------------------------------------- 說得很清楚的事，不必讓模型猜
+def asks_same(t) -> bool:
+    """「有沒有重複的檔案」。要它刪、要它整理、問怎麼辦的，不算。"""
+    return bool(re.fullmatch(r"(小管家)?[，, ]*(請|麻煩)?(你)?(幫我)?(看看?|看一下|找找?|找一下|找出|查一下|檢查一下?)?(我?(的)?(電腦|硬碟)(裡面?|上)?)?(有沒有|有|哪些|是不是有)?(哪些|什麼)?(檔案|照片|東西|文件)?(是)?(重複|一模一樣|重覆)(了)?(的)?(檔案|照片|東西|文件)?(有哪些|嗎|呢|出來)?[。？?！! ]*", t))
+
+
+def move_to(t):
+    """「把首爾的照片搬到 旅遊/韓國」→ 要找什麼、搬去哪裡。說不清楚的回 None。"""
+    if re.search(r"怎麼|為什麼|可以嗎|好嗎|好不好|要不要|會不會|[？?]|不要|不用|先別|回收|刪|雲端|OneDrive|信箱|行事曆|提醒", t, re.I):
+        return None
+    m = re.fullmatch(r"(?:小管家)?[，, ]*(?:請|麻煩)?(?:你)?(?:幫我)?(?:把|將)(?P<w>[^，,。]{2,30}?)(?:都|全部|通通)?(?:搬|移|移動|放|收|歸)(?:到|進|去|在)\s*[「『]?(?P<to>[^，,。」』]{1,40}?)[」』]?\s*(?:的?資料夾)?(?:裡面?|底下|下面)?(?:去|吧|喔)?[。！! ]*", t)
+    if not m:
+        return None
+    w, a = m["w"], {"to": m["to"].strip()}
+    k = re.search(r"照片|相片|影片|截圖|音樂|文件|檔案", w)
+    if not k or not a["to"] or re.search(r"[A-Za-z]\s*[:：槽碟]|隨身碟|外接|手機|另一|別的|其他|那(裡|邊|個)|這(裡|邊|個)", a["to"]) or re.search(r"剛才|剛剛|這些|那些|上面|第[一二三\d]", w):
+        return None
+    if k[0] != "檔案":
+        a["kind"] = {"相片": "照片"}.get(k[0], k[0])
+    if y := re.search(r"((?:19|20)\d\d)\s*年", w):
+        a["year"] = int(y[1])
+        w = w.replace(y[0], "")
+        if mo := re.search(r"(\d{1,2})\s*月", w):
+            a["month"] = int(mo[1])
+            w = w.replace(mo[0], "")
+    w = re.sub(r"照片|相片|影片|截圖|音樂|文件|檔案|全部|所有|我(們)?(的)?|拍的?|裡面?的?|資料夾", " ", w)
+    ws = [x for x in re.split(r"[\s的和跟與、]+", w) if x]
+    if ws:
+        a["words"] = ws
+    return a if ws or "year" in a else None
 
 
 # ---------------------------------------------------------------- 寫信、改稿：他說的事一件都不能少，也不能換成別的意思

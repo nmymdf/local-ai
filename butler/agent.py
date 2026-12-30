@@ -9,7 +9,7 @@ from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
 from . import inside, post, think, wisdom
-from .tools import READING, SPECS, specs, Toolbox, _clean_words as tools_words
+from .tools import READING, SPECS, specs, Toolbox, _clean_words as tools_words, query as tools_query
 
 WEEK = "一二三四五六日"
 
@@ -320,7 +320,7 @@ class Agent:
                     self.looked = 6
             on_text(msg)
             return self._finish(clean, msg)
-        if not self.scene and re.fullmatch(r"(小管家)?[，, ]*(請問)?你(能|可以|會)?(幫我)?(做|幫)?(哪些|什麼|些什麼|啥)(事情?|忙|功能|東西)?(呢|啊|呀)?|你(有|的)(哪些|什麼)?(功能|本領|能力)(有哪些|是什麼)?|(怎麼用|如何使用)(你|小管家)?|你會什麼", clean.strip("。？?！! ")):
+        if not self.scene and re.fullmatch(r"(小管家)?[，, ]*(請問)?你(能|可以|會)?(幫我)?(做|幫)?(哪些|什麼|些什麼|啥)(事情?|忙|功能|東西)?(呢|啊|呀)?|你(有|的)(哪些|什麼)?(功能|本領|能力)(有哪些|是什麼)?|(怎麼用|如何使用)(你|小管家)?|你會什麼", re.sub(r"^(你好|您好|嗨|哈囉|早安|午安|晚安)[啊呀喔，,。！! ]*(小管家)?[，, ]*", "", clean).strip("。？?！! ")):
             msg = CAN + ("" if self.db.one("SELECT 1 FROM files") else "\n\n先到左邊「我的硬碟」加入一個資料夾，我看過之後才找得到裡面的東西。")       # 會做什麼由程式說，不讓小模型自己講多或講少
             on_text(msg)
             return self._finish(clean, msg)
@@ -328,6 +328,10 @@ class Agent:
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and (msg := self._change_plan(clean, on_card)):       # 「只要 2015 年的就好」
+            on_text(msg)
+            return self._finish(clean, msg)
+        if not self.scene and (msg := self._move_or_same(clean, on_card, on_step)):       # 「把首爾的照片搬到 旅遊/韓國」「有沒有重複的檔案」
+            self.looked = 6
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and (f := post.answer(self.db, clean)):       # 「有沒有可疑的信」
@@ -828,6 +832,35 @@ class Agent:
             on_card(new)
             msg += "\n" + self._told_plan(new, "")
         return msg
+
+    def _move_or_same(self, user, on_card, on_step) -> str:
+        """說得很清楚的搬移和找重複，由程式直接做。小模型會反問「這樣安排好不好」，或只說「我幫你檢查一下」就沒了。"""
+        if think.asks_same(user):
+            on_step("找重複檔案")
+            res, card = self.tools.run("find_duplicates", {}, False)
+            if not card:
+                return res.get("message", "")
+            on_card(card)
+            big = "\n".join(f"・「{g['留下']}」和「{'」「'.join(g['重複'])}」一樣，每個 {g['每個大小']}" for g in res["最大的幾組"])
+            return f"有，{res['組數']:,} 組檔案內容一模一樣，多出來 {res['多出來的檔案']:,} 個，占 {res['占用']}。" + ("" if res["組數"] <= 4 else "最大的幾組：") + f"\n{big}\n要收的話跟我說「整理重複檔案」，我先列計畫給你看，把多出來的集中到「待確認」。"
+        if re.fullmatch(r"(小管家)?[，, ]*(請|麻煩)?(你)?(幫我)?(把|將)?(電腦裡|硬碟裡)?(的)?(所有|全部)?(的)?重複的?(檔案|照片|東西)?(都|全部|通通|統統)?(刪(掉|除|了|光)?|清(掉|除|理|一清)|整理|收)(掉|起來|好|一下)?(吧)?[。！! ]*", user):
+            on_step("列整理計畫")                     # 說「刪掉」也一樣：只列計畫，集中到「待確認」
+            res, card = self.tools.run("suggest_plan", {"what": "重複檔案"}, False)
+            if not card:
+                return "".join(str(res.get(k, "")) for k in ("message", "error"))
+            on_card(card)
+            return self._told_plan(card, user)
+        if not (a := think.move_to(user)):
+            return ""
+        sql, v, _ = tools_query(self.db, a)
+        if not self.db.one(f"SELECT COUNT(*) n {sql}", v)["n"]:                                     # 對不到就讓它照一般的方法找，會放寬條件、也會問清楚
+            return ""
+        on_step("列搬移計畫")
+        res, card = self.tools.run("propose_move", a, False)
+        if not card:
+            return "".join(str(res.get(k, "")) for k in ("message", "error"))
+        on_card(card)
+        return self._told_plan(card, user)
 
     @staticmethod
     def _told_plan(c, user) -> str:

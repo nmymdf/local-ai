@@ -260,7 +260,7 @@ def test_good_morning(soon):
 
 
 def test_never_offers_to_delete(soon):
-    r, *_ = ask(soon[0], "有沒有重複的檔案", "有兩組。要不要我幫你列個計畫，把重複的刪掉？"); assert "刪掉" not in r.split("（")[0] and "待確認" in r
+    r, *_ = ask(soon[0], "重複的檔案該怎麼處理比較好？", "有兩組。要不要我幫你列個計畫，把重複的刪掉？"); assert "刪掉" not in r.split("（")[0] and "待確認" in r
 
 
 def test_tells_when_memory_disagrees(soon):
@@ -673,3 +673,32 @@ def test_note_goes_away_with_the_number_it_is_about():
     n = "\n（「10,000,000」我在資料裡對不到，請自己再核對一次。）"
     assert think.note_still_fits("這份文件很可疑。" + n) == "這份文件很可疑。"
     assert think.note_still_fits("它要你匯一千萬，1000萬元不要付。" + n).endswith(n)
+
+
+def test_clear_requests_do_not_wait_for_the_model(tmp_path):
+    from butler import agent as ag, scan, think
+    from butler.db import DB
+    from make_mess import build
+    for t, y in [("把首爾的照片搬到 旅遊/韓國", {"kind": "照片", "words": ["首爾"], "to": "旅遊/韓國"}), ("幫我把2015年的照片移到「舊照片」資料夾", {"kind": "照片", "year": 2015, "to": "舊照片"}),
+                 ("把照片搬到隨身碟", None), ("把這些照片搬到旅遊", None), ("可以把首爾的照片搬到旅遊嗎？", None), ("把會議搬到下週三", None), ("把首爾的照片搬到 D:", None), ("把冰箱搬到廚房", None), ("把租約文件搬到雲端", None)]:
+        assert think.move_to(t) == y, t
+    for t, y in [("有沒有重複的檔案", 1), ("電腦裡有重複的照片嗎？", 1), ("幫我找重複的檔案", 1), ("把重複的檔案刪掉", 0), ("重複的檔案怎麼處理", 0), ("整理重複檔案", 0), ("這句話是不是重複了", 0), ("我是不是一直重複講一樣的話", 0)]:
+        assert think.asks_same(t) == bool(y), t
+    root = build(tmp_path / "disk"); db = DB(tmp_path / "x.db"); scan.scan(db, root); scan.hash_duplicates(db); db.run("UPDATE roots SET can_move=1")
+    before = sorted(str(p) for p in root.rglob("*"))
+    a, cards = ag.Agent(db, None), []
+    assert "一模一樣" in a.ask("有沒有重複的檔案", on_card=cards.append) and cards[-1]["type"] == "dups"
+    r = a.ask("把首爾的照片搬到 旅遊/韓國", on_card=cards.append)
+    assert cards[-1]["type"] == "plan" and "旅遊/韓國" in r and "還沒有動任何檔案" in r and before == sorted(str(p) for p in root.rglob("*"))
+    assert "寫信" in a.ask("你好啊，你會做什麼？")
+    r = a.ask("把重複的檔案全部刪掉", on_card=cards.append)
+    assert cards[-1]["type"] == "plan" and "沒有刪除檔案的功能" in r and "待確認" in r and before == sorted(str(p) for p in root.rglob("*"))
+
+
+def test_tomorrow_is_the_right_day():
+    import datetime as dt
+    from butler import think
+    t = dt.date(2026, 12, 30)
+    r = think.right_day_word("台北明天是 1 月 2 日，你可以直接搜尋「2027 年 1 月 2 日 台北 天氣」來看預報。", t)
+    assert "1 月 2 日" not in r and "明天是 12 月 31 日" in r and "2026 年 12 月 31 日 台北" in r
+    assert think.right_day_word("明天是 12 月 31 日。", t) == "明天是 12 月 31 日。"

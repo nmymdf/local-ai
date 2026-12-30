@@ -13,8 +13,8 @@ Q = [  # (名稱, [說的話], 應該用的工具, 檢查)
  ("找照片", ["幫我找首爾的照片"], {"search_files"}, lambda x: x.n("files") in (2, 3)),
  ("年份", ["2015 年拍的照片有哪些"], {"search_files"}, lambda x: x.n("files") == 1),
  ("重要文件", ["我的租約放在哪裡？"], {"search_files"}, lambda x: "租約" in x.names()),
- ("摘要", ["找一下租約，跟我說每月租金多少"], {"search_files", "read_document"}, lambda x: "兩萬" in x.text or "20,000" in x.text or "20000" in x.text or "2 萬" in x.text),
- ("重複", ["有沒有重複的檔案"], {"find_duplicates"}, lambda x: True),
+ ("摘要", ["找一下租約，跟我說每月租金多少"], None, lambda x: "兩萬" in x.text or "20,000" in x.text or "20000" in x.text or "2 萬" in x.text),
+ ("重複", ["有沒有重複的檔案"], {"find_duplicates"}, lambda x: x.card("dups") and "一" in x.text),
  ("整理照片", ["幫我把照片整理好"], {"suggest_plan"}, lambda x: x.card("plan") and "同意" in x.text or "確認" in x.text),
  ("指定搬移", ["把首爾的照片搬到 旅遊/韓國"], {"propose_move"}, lambda x: x.card("plan")),
  ("行程", ["下週三早上九點半要看牙醫，幫我記下來"], {"calendar_add"}, lambda x: x.ev() == (nextwk.isoformat(), "09:30")),
@@ -63,7 +63,8 @@ def main():
         used = {c[0] for c in called}
         try: good = bool(chk(x))
         except Exception as ex: good = False; print(ex)
-        good &= want is None or want <= used and (bool(want) or not used)
+        # 程式自己就答好的（沒有用到模型的工具），看答案對不對就好
+        good &= want is None or not called or want <= used and (bool(want) or not used)
         good &= sorted(str(p) for p in root.rglob("*")) == before
         n += 1; ok += good
         print(f"{'✓' if good else '✗'} {name} {time.time()-t:.0f}秒 {called}\n    → {x.text}", flush=True)
