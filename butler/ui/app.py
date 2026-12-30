@@ -275,7 +275,7 @@ class EventTable(ExcelTable):
         """視窗小的時候，其他欄收窄，「什麼事」一定要看得到。"""
         super().resizeEvent(e)
         wide = self.viewport().width() > 1000
-        for i, w in ((1, 210 if wide else 188), (2, 95 if wide else 84), (4, 135 if wide else 118), (5, 145 if wide else 122), (6, 150 if wide else 92)):
+        for i, w in ((1, 210 if wide else 206), (2, 95 if wide else 84), (4, 135 if wide else 118), (5, 145 if wide else 122), (6, 150 if wide else 92)):
             if self.columnWidth(i) != w:
                 self.setColumnWidth(i, w)
 

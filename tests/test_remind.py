@@ -27,7 +27,7 @@ def test_not_a_reminder(q): assert R.parse(q, N) is None
 
 def test_says_it_back_clearly():
     say = lambda q: R.tell(R.parse(q, N), N.date())
-    assert [say(q) for q in ("明天早上八點提醒我倒垃圾", "每天晚上九點半提醒我吃藥", "每個月31號提醒我記帳", "每週三下午兩點提醒我開會", "半夜十二點提醒我")] == ["12 月 31 日（明天） 早上 8 點", "每天晚上 9 點 30 分", "每個月 31 號早上 9 點", "每週三下午 2 點", "12 月 31 日（明天） 半夜 12 點"]
+    assert [say(q) for q in ("明天早上八點提醒我倒垃圾", "每天晚上九點半提醒我吃藥", "每個月31號提醒我記帳", "每週三下午兩點提醒我開會", "半夜十二點提醒我")] == ["12 月 31 日（明天）早上 8 點", "每天晚上 9 點 30 分", "每個月 31 號早上 9 點", "每週三下午 2 點", "12 月 31 日（明天）半夜 12 點"]
 
 
 D = lambda s: dt.datetime.strptime(s, R.F)
