@@ -786,3 +786,22 @@ def test_that_day_looks_back_in_the_talk():
     r = th.that_day("那天是星期幾？", h, T)
     assert "1 月 5 日，星期二　看牙醫時順便去找阿明" in r and "1 月 7 日，星期四" in r
     assert th.that_day("那天是星期幾？", h[:1], T) == "1 月 5 日，星期二。" and th.that_day("那天是星期幾？", [], T) == "" and th.that_day("那天你說什麼", h, T) == ""
+
+
+def test_talking_about_scanned_receipts(tmp_path):
+    from butler import inside, scan
+    from butler.agent import Agent
+    from butler.db import DB
+    r = tmp_path / "碟"; r.mkdir()
+    (r / "IMG_2001.txt").write_text("和平診所　收據\n日期：2026 年 12 月 3 日\n掛號費 150 元\n部分負擔 200 元\n合計 350 元\n下次回診：2099 年 1 月 14 日 上午 10 點", encoding="utf-8")
+    (r / "IMG_2002.txt").write_text("大明水電行　估價單\n更換熱水器　12,800 元\n安裝工資　2,500 元\n合計　15,300 元", encoding="utf-8")
+    d = DB(tmp_path / "x.db"); d.set("name", "A"); d.set("standby", "0"); scan.scan(d, r); inside.build(d)
+    assert [x["row"]["name"] for x in inside.find(d, ["看診"])] == ["IMG_2001.txt"]
+    a, cards = Agent(d, None), []
+    a.history = [{"role": "user", "content": "我什麼時候要回診？"}, {"role": "assistant", "content": "根據和平診所的收據，你下次回診是 2099 年 1 月 14 日上午 10 點。這份收據是 2026 年 12 月 3 日掛號時開的。"}]
+    t = a.ask("提前一天提醒我", on_card=cards.append); e = d.one("SELECT * FROM events")
+    assert (e["day"], e["time"], e["title"], e["remind"]) == ("2099-01-14", "10:00", "回診", "前一天") and "前一天提醒你" in t and cards[0]["type"] == "events"
+    ids = {x["name"]: x["id"] for x in d.q("SELECT id,name FROM files")}
+    a._shown = [ids["IMG_2001.txt"], ids["IMG_2002.txt"], ids["IMG_2002.txt"]]
+    t = a.ask("這兩張單子加起來多少錢？"); assert t.startswith("加起來 15,650 元") and "350 元" in t and "15,300 元" in t
+    assert Agent(d, None)._remind_that("提前一天提醒我", cards.append) == ""

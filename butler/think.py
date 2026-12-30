@@ -868,6 +868,27 @@ def that_day(user, history, today=None) -> str:
     return "我們剛剛說到這幾天，看你指的是哪一天：\n" + "\n".join(f"・{say(d)}　{w}" for d, w in rows)
 
 
+def one_day(t, today=None):
+    """剛才的回答裡，唯一還沒到的那一天和時間：(日期, "10:00")。有兩個以上就不猜。"""
+    today, ds = today or dt.date.today(), {}
+    for m in re.finditer(r"(?:((?:19|20)\d\d)\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*[日號]", t):
+        try:
+            d = dt.date(int(m[1] or today.year), int(m[2]), int(m[3]))
+            if not m[1] and (today - d).days > 60:
+                d = d.replace(year=today.year + 1)
+        except ValueError:
+            continue
+        if d >= today:
+            ds.setdefault(d, m.end())
+    if len(ds) != 1:
+        return None
+    d, at = next(iter(ds.items()))
+    tm = sorted(values(t[at:at + 24])["times"])
+    near = re.match(r"\s*[（(]?[^）)]{0,6}[）)]?\s*的?(早上|上午|中午|下午|晚上)?\s*(\d{1,2}|[一二兩三四五六七八九十]+)\s*[點:：]", t[at:at + 24])
+    h = tm[0] if near and tm else None
+    return d, f"{h[0] + (12 if near[1] in ('下午', '晚上') and h[0] < 12 else 0):02d}:{h[1]:02d}" if h else ""
+
+
 def no_repeat(t) -> str:
     """同一句話講兩次，第二次拿掉。條列和表格不動。"""
     seen, out = set(), []

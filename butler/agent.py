@@ -195,6 +195,7 @@ class Agent:
     def open(self, conv):
         """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
         self.conv, self.history, self.looked, self.scene, self._before = conv, [], 0, "", ("", "", [])
+        self._shown, self._found = [], None
         self.reminds, self.dues, self._draft = remind.Talk(self.db), expiry.Dues(self.db), None
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
@@ -300,6 +301,12 @@ class Agent:
             self.looked = 6
             on_text(got[0])
             return self._finish(clean, got[0])
+        if not self.scene and not hidden and (msg := self._remind_that(clean, on_card)):       # 剛說完回診日，接著說「提前一天提醒我」
+            self.looked = 6
+            if self.db.get("standby") == "":
+                on_card({"type": "standby"})
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and not hidden:       # 「每天早上八點提醒我吃藥」：時間由程式算，不靠 AI
             msg, more = self.reminds.hear(clean)
             if msg:
@@ -322,6 +329,9 @@ class Agent:
             return self._finish(clean, msg)
         if not self.scene and re.fullmatch(r"(小管家)?[，, ]*(請問)?你(能|可以|會)?(幫我)?(做|幫)?(哪些|什麼|些什麼|啥)(事情?|忙|功能|東西)?(呢|啊|呀)?|你(有|的)(哪些|什麼)?(功能|本領|能力)(有哪些|是什麼)?|(怎麼用|如何使用)(你|小管家)?|你會什麼", re.sub(r"^(你好|您好|嗨|哈囉|早安|午安|晚安)[啊呀喔，,。！! ]*(小管家)?[，, ]*", "", clean).strip("。？?！! ")):
             msg = CAN + ("" if self.db.one("SELECT 1 FROM files") else "\n\n先到左邊「我的硬碟」加入一個資料夾，我看過之後才找得到裡面的東西。")       # 會做什麼由程式說，不讓小模型自己講多或講少
+            on_text(msg)
+            return self._finish(clean, msg)
+        if not self.scene and not hidden and (msg := self._add_shown(clean)):       # 「這兩張單子加起來多少」
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and (msg := think.that_day(clean, self.history) or self._where(clean, on_card) or self._did(clean) or think.unseen(self.db, clean)):
@@ -564,7 +574,51 @@ class Agent:
         on_card({"type": "files", "title": "存好了", "total": 1, "bytes": p.stat().st_size, "rows": [{"name": p.name, "folder": str(p.parent), "root": str(p.parent.parent), "path": str(p), "taken": None, "important": "", "size": p.stat().st_size}]})
         return f"存好了：「{p.name}」，{hands.place(p.parent)}。" + more + hands.why_there(p.parent)
 
+    def _remind_that(self, user, on_card) -> str:
+        """「我什麼時候要回診？」答完之後說「提前一天提醒我」：就是剛剛那一天，不用再問一次。"""
+        if len(self.history) < 2 or not re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(在)?(提前|提早|前)?\s*(半|[一二兩三四五六七八九十\d]+)\s*個?\s*(天|日|週|周|星期|禮拜|月)(前|之前|以前)?(的時候)?(再)?(提醒我|叫我|跟我說)(一下)?[。！! ]*", user):
+            return ""
+        q, a = self.history[-2]["content"], self.history[-1]["content"]
+        got = think.one_day(a)
+        what = re.sub(r"^(請問|那|對了)|我們?的?|什麼時候|哪一?天|何時|幾月幾號|幾號|幾點|下次|下一次|要|是|該|會|[？?。，, ]", "", q)
+        if not got or not 2 <= len(what) <= 12 or re.search(r"多少|哪|誰|什麼|怎麼|嗎", what):
+            return ""
+        day, time = got
+        today = dt.date.today()
+        if day <= today:
+            return f"剛剛說的那天是 {think.nice(day)}，已經到了，沒辦法再提前提醒。"
+        w = expiry.ahead(user if re.search(r"前|早", user) else "提前" + user)
+        if remind.AHEAD[w] / 1440 >= (day - today).days:
+            w = "前一天" if (day - today).days > 1 else "準時"
+        title = scrub(what)[0]
+        old = self.db.one("SELECT * FROM events WHERE day=? AND title=?", (day.isoformat(), title))
+        if old:
+            self.db.run("UPDATE events SET remind=? WHERE id=?", (w, old["id"]))
+        else:
+            self.db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,?,?,'',?,'',?)", (day.isoformat(), time, title, w, dt.datetime.now().strftime(remind.F)))
+        row = self.db.one("SELECT * FROM events WHERE day=? AND title=?", (day.isoformat(), title))
+        on_card({"type": "events", "rows": [dict(row)], "added": True})
+        return f"好，{think.nice(day)}{(' ' + time) if time else ''}「{title}」，{w}提醒你，也記到行事曆了。日期是照剛剛查到的，請對一下。"
+
+    def _add_shown(self, user) -> str:
+        """「這兩張單子加起來多少錢」：剛剛找出來的那幾份，把上面寫的合計加起來。"""
+        m = re.fullmatch(r"[，, ]*(那|所以)?(這|那|剛才那|剛剛那)(兩|二|三|四|幾|些)(張|份|個|筆)?(單子|單據|收據|帳單|發票|文件|估價單)?(全部)?(加起來|加總|合計|總共|一共)(是|要|花)?(多少)(錢)?[？?。 ]*", user)
+        n = {"兩": 2, "二": 2, "三": 3, "四": 4}.get(m[3], 0) if m else 0
+        ids = list(dict.fromkeys(reversed(getattr(self, "_shown", []))))
+        if not m or len(ids) < (n or 2):
+            return ""
+        rows = []
+        for i in ids[:n or 6]:
+            f = self.db.one("SELECT * FROM files WHERE id=? AND locked=''", (i,))
+            t = "\n".join(r["text"] for r in self.db.q("SELECT text FROM pieces WHERE file=? ORDER BY id", (i,)))
+            x = re.findall(r"(合計|總計|總金額|總額|應繳(?:總)?(?:金額|額)|實付(?:金額)?|年繳保費|保費)[^\d\n]{0,8}(\d[\d,]*)", t)
+            if not f or not x:
+                return ""                     # 有一份看不出總額，就不硬算
+            rows.append((f["name"], x[0][0], int(x[0][1].replace(",", ""))))
+        return f"加起來 {sum(r[2] for r in rows):,} 元：\n" + "\n".join(f"・{a}　{b} {c:,} 元" for a, b, c in rows) + "\n如果你說的不是這幾份，跟我說是哪幾份。"
+
     def _finish(self, user, text):
+        self._shown = (getattr(self, "_shown", []) + [c["rows"][0]["id"] for c in self._cards if c.get("type") == "files" and c.get("total") == 1 and c.get("rows") and "id" in c["rows"][0]])[-8:]       # 剛剛找出來給他看的是哪幾份
         last = {c["type"]: c for c in self._cards}
         keep = [{**c, "rows": c["rows"][:8]} if "rows" in c else c for c in last.values() if c["type"] not in ("learn", "open")]       # 「打開」只做一次，回來看對話時不會再開
         if not text.startswith(("改好了", "存好了")):
