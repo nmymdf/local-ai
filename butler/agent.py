@@ -261,6 +261,9 @@ class Agent:
                 on_card(c)
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not care.risky(clean) and (msg := think.outward(clean)):       # 「同步到雲端」「你會傳出去嗎」
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and (msg := self._change_plan(clean, on_card)):       # 「只要 2015 年的就好」
             on_text(msg)
             return self._finish(clean, msg)

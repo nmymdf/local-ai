@@ -120,7 +120,27 @@ def install():
     socket.socket.connect_ex = connect_ex
     socket.socket.sendto = sendto
     socket.getaddrinfo = getaddrinfo
+    if os.name == "nt":
+        _windows_async()
     _installed = True
+
+
+def _windows_async():
+    """Windows 的非同步連線直接叫系統，不經過上面任何一關（2026-12-30 在真的 Windows 上測到真的連了出去），要另外堵。"""
+    from asyncio import windows_events as w
+    P = w.IocpProactor
+    real, send = P.connect, P.sendto
+
+    def connect(self, conn, address):
+        if not _local(address[0]):
+            _stop(address[0])
+        return real(self, conn, address)
+
+    def sendto(self, conn, buf, flags=0, addr=None):
+        if addr is not None and not _local(addr[0]):
+            _stop(addr[0])
+        return send(self, conn, buf, flags, addr)
+    P.connect, P.sendto = connect, sendto
 
 
 def self_test() -> list[tuple[str, bool, str]]:
@@ -132,7 +152,7 @@ def self_test() -> list[tuple[str, bool, str]]:
             out.append((name, False, "連出去了，不安全"))
         except NetworkBlocked:
             out.append((name, True, "已擋住"))
-        except OSError as e:
+        except (OSError, TimeoutError) as e:
             out.append((name, True, f"連不出去（{type(e).__name__}）"))
     attempt("連到外部主機", lambda: socket.create_connection(("1.1.1.1", 443), 3).close())
     attempt("查詢外部網址", lambda: socket.getaddrinfo("example.com", 443))
@@ -143,6 +163,10 @@ def self_test() -> list[tuple[str, bool, str]]:
         finally:
             s.close()
     attempt("直接傳送資料", udp)
+    def later():
+        import asyncio
+        asyncio.run(asyncio.wait_for(asyncio.open_connection("1.1.1.1", 443), 3))
+    attempt("換一種方式連出去", later)
     attempt("用老方法查網址", lambda: socket.gethostbyname("example.com"))
     attempt("讓別台電腦連進來", lambda: socket.create_server(("0.0.0.0", 0)).close())
     attempt("叫別的程式上網", lambda: __import__("subprocess").run(["curl", "-m", "3", "http://example.com"], capture_output=True))

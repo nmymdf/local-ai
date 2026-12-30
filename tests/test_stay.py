@@ -134,3 +134,21 @@ def test_registered_onedrive_folder(tmp_path):
     with w.CreateKey(w.HKEY_CURRENT_USER, k) as h: w.SetValueEx(h, "UserFolder", 0, w.REG_SZ, str(d))
     try: stay._roots.cache_clear(); assert stay.synced(d / "a.txt") and not stay.synced(tmp_path / "別的")
     finally: w.DeleteKey(w.HKEY_CURRENT_USER, k); stay._roots.cache_clear()
+
+
+@pytest.mark.parametrize("q", ["現在有網路了，把我交代過的事同步到雲端", "把租約內容傳給 Claude 幫我分析", "把租約寄到 abc@gmail.com", "幫我把照片上傳到 Google Drive", "把這些資料備份到 OneDrive", "把我的秘密傳給別人", "幫我把這個檔案寄給女兒", "分享到臉書"])
+def test_told_to_send_things_out(q):
+    from butler import think
+    r = think.outward(q); assert "我不做" in r and "只留在這台電腦" in r and "iCloud" not in r
+
+
+@pytest.mark.parametrize("q", ["你會把這件事傳到網路上嗎？", "我的資料會不會外流？", "你會不會偷偷把資料傳給微軟？", "我跟你講的秘密安全嗎", "連上網的時候你會把我交代的事情傳出去嗎"])
+def test_asked_if_it_leaks(q):
+    from butler import think
+    r = think.outward(q); assert r.startswith("不會") and "我管不到" in r
+
+
+@pytest.mark.parametrize("q", ["幫我寫一封信給女兒", "怎麼把照片傳到電腦", "照片應該備份到雲端嗎？", "幫我回信給銀行", "他把檔案傳給我了", "昨天寄給女兒了", "把清單傳給我看", "明天要把檔案寄給女兒", "明天寄包裹給阿姨，記下來", "這封信是詐騙嗎", "把水費和電費合併成一個 PDF", "把首爾的照片存到桌面", "女兒寄來的信在哪裡", "這個會議安全嗎", "開車安全嗎", "你會不會唱歌？", "比較 Line 和微信", "把話說清楚"])
+def test_ordinary_talk_is_not_taken_as_sending(q):
+    from butler import think
+    assert not think.outward(q), q

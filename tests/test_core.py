@@ -200,7 +200,7 @@ def test_reader_hides(env):
 
 
 def test_netguard():
-    code = "from butler import netguard as n;n.install();r=n.self_test();print(r);assert all(x[1] for x in r) and len(n.blocked)==6\n" \
+    code = "from butler import netguard as n;n.install();r=n.self_test();print(r);assert all(x[1] for x in r) and len(n.blocked)==7\n" \
            "import socket;s=socket.create_server(('127.0.0.1',0));socket.create_connection(s.getsockname()).close()\n" \
            "import urllib.request\ntry:\n urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://example.com',timeout=3);raise SystemExit(5)\nexcept OSError: pass"
     subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(__file__).parent.parent)
