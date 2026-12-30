@@ -94,3 +94,12 @@ def test_revise_never_changes_numbers(letter):
 def test_revise_pasted_text(letter): e = Script("您好，麻煩把音樂關小聲。"); r = Agent(letter, e).ask("幫我改得客氣一點：你們音樂開那麼大聲是要吵死誰，關小聲一點啦"); assert "麻煩把音樂關小聲" in r and "吵死誰" in str(e.saw)
 def test_draft_is_dropped_when_he_moves_on(letter): e = Script("您好，謝謝。", "天氣不錯。", "什麼短一點？"); a = Agent(letter, e); a.ask("把給管委會的信改得客氣一點"); a.ask("今天天氣真好"); assert a._draft is None and not a.ask("再短一點").startswith("改好了")
 def test_cannot_find_the_file_says_so_or_chats(letter): e = Script("你想改哪一份？"); assert "改好了" not in Agent(letter, e).ask("把給市長的信改得客氣一點")
+
+
+def test_scan_with_a_meaningless_name_is_still_found(tmp_path):
+    """9B 重考抓到：檔名叫「掃描001」、裡面是汽車保險單，問「車險什麼時候到期」卻說沒有。"""
+    r = tmp_path / "碟"; r.mkdir(); (r / "掃描001.txt").write_text("汽車保險單　要保人：王先生\n強制險與第三責任險\n保險期間：自 2026 年 3 月 15 日起至 2027 年 3 月 15 日止", encoding="utf-8")
+    d = DB(tmp_path / "x.db"); d.set("name", "A"); d.set("standby", "0"); scan.scan(d, r); inside.build(d)
+    a = ask(d, "我的車險什麼時候到期？")[0]
+    assert "2027 年 3 月 15 日" in a and "掃描001（保險）" in a
+    assert "沒有找到" in ask(d, "我的護照什麼時候到期？")[0]

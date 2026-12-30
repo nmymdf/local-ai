@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-from . import inside, remind
+from . import inside, remind, words
 from .letters import dates_in, no_orders
 from .sensitive import scrub
 from .think import _cn, nice, span
@@ -50,8 +50,14 @@ def found(db, today=None) -> list[dict]:
                 continue
             line = t[t.rfind("\n", 0, a) + 1:(t.find("\n", b) if t.find("\n", b) >= 0 else len(t))].strip()
             stem = re.sub(r"(影本|掃描檔?|副本|複製| - 複製|\(\d+\))+$", "", os.path.splitext(scrub(f["name"])[0])[0]).strip() or f["name"]
-            kind = next((k for k, rx in KINDS.items() if re.search(rx, stem)), "") or next((k for k, rx in KINDS.items() if re.search(rx, line)), "") or "其他"
-            out[f["full"] or f["id"], d] = {"day": d, "name": no_orders(stem)[0][:40], "line": no_orders(re.sub(r"\s+", " ", line))[0][:80], "kind": kind, "file": dict(f)}
+            # 檔名叫「掃描001」時，看文件開頭是什麼：「汽車保險單」
+            first = db.one("SELECT text FROM pieces WHERE file=? ORDER BY id LIMIT 1", (r["file"],))
+            top = no_orders(re.sub(r"\s+", " ", (first or r)["text"][:80]))[0]
+            by_name = next((k for k, rx in KINDS.items() if re.search(rx, stem)), "")
+            kind = by_name or next((k for t_ in (top, line) for k, rx in KINDS.items() if re.search(rx, t_)), "") or "其他"
+            if not by_name and kind != "其他" and re.fullmatch(r"(掃描|scan|未命名|新?文件|新增|img|image|dsc|doc|untitled|[a-z])*[\s_\-()（）\d]*(\w{0,2}\d+)?", stem, re.I):
+                stem = f"{stem}（{kind}）"
+            out[f["full"] or f["id"], d] = {"day": d, "top": top, "name": no_orders(stem)[0][:40], "line": no_orders(re.sub(r"\s+", " ", line))[0][:80], "kind": kind, "file": dict(f)}
     return sorted(out.values(), key=lambda x: (x["day"], x["name"]))
 
 
@@ -99,6 +105,8 @@ class Dues:
         exact = [w for w in dict.fromkeys(m[0] for m in _TOPIC.finditer(user)) if w not in ("保單", "保險", "證件", "合約", "保固", "帳單", "契約")]
         if exact:
             hit = [x for x in rows if any(w in x["name"] + x["line"] or w[:2] in x["name"] for w in exact)]
+            if not hit:                        # 檔名看不出來的，看文件開頭：問「車險」，文件寫「汽車保險單」
+                hit = [x for x in rows if any(y in x["top"].lower() for w in exact for y in (w, *words.related(w)) if len(y) > 1)]
             generic = {k for k in kinds if re.search({"證件": "證件", "保險": "保單|保險", "合約": "合約|契約", "保固": "保固", "帳單": "帳單", "會員": "會員"}[k], user)}
             return hit + [x for x in rows if x not in hit and x["kind"] in generic and len(exact) < 1]
         return [x for x in rows if x["kind"] in kinds] if kinds else rows

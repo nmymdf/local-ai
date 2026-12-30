@@ -894,8 +894,8 @@ def test_plan_instead_of_asking_back(env):
     from butler.agent import Agent
     db, root = env; allow(db, root); cards = []
     e = ToolEngine(("overview", {}), "要按年份還是地點？", ("suggest_plan", {"what": "照片影片"}), "列好了，你看看。")
-    out = Agent(db, e).ask("幫我整理照片", on_card=cards.append); assert any(c["type"] == "plan" for c in cards) and e.musts == [False, False, True] and "看計畫" in out
-    e = ToolEngine("要按年份還是地點？", "還是想問你"); Agent(db, e).ask("幫我整理照片"); assert len(e.musts) == 2
+    out = Agent(db, e).ask("幫我整理旅行的照片", on_card=cards.append); assert any(c["type"] == "plan" for c in cards) and e.musts == [False, False, True] and "看計畫" in out
+    e = ToolEngine("要按年份還是地點？", "還是想問你"); Agent(db, e).ask("幫我整理旅行的照片"); assert len(e.musts) == 2
 
 
 @pytest.fixture

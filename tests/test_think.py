@@ -693,6 +693,8 @@ def test_clear_requests_do_not_wait_for_the_model(tmp_path):
     assert "寫信" in a.ask("你好啊，你會做什麼？")
     r = a.ask("把重複的檔案全部刪掉", on_card=cards.append)
     assert cards[-1]["type"] == "plan" and "沒有刪除檔案的功能" in r and "待確認" in r and before == sorted(str(p) for p in root.rglob("*"))
+    r = a.ask("幫我把照片整理好", on_card=cards.append)
+    assert cards[-1]["type"] == "plan" and "2018" in r and "2019" in r
     a._found = (len(a.history), {"kind": "照片", "words": ["首爾"]}); a.history += [{"role": "user", "content": "找首爾的照片"}, {"role": "assistant", "content": "兩張"}]
     r = a.ask("那 2019 年的呢？", on_card=cards.append)
     assert r.startswith("2019 年沒有「首爾」的照片") and "別的照片有 1 個" in r and cards[-1]["type"] == "files" and cards[-1]["total"] == 1
@@ -713,3 +715,11 @@ def test_tomorrow_is_the_right_day():
     r = think.right_day_word("台北明天是 1 月 2 日，你可以直接搜尋「2027 年 1 月 2 日 台北 天氣」來看預報。", t)
     assert "1 月 2 日" not in r and "明天是 12 月 31 日" in r and "2026 年 12 月 31 日 台北" in r
     assert think.right_day_word("明天是 12 月 31 日。", t) == "明天是 12 月 31 日。"
+
+
+def test_letters_do_not_invent_a_name():
+    from butler import think
+    said = "幫我寫一段話給住很遠的女兒，說我們很想她，過年等她回來"
+    assert think.right_dear("「阿華，好久沒見，家裡人都挺想你的。」", said).startswith("「女兒，")
+    assert think.right_dear("阿華，好久沒見。", said + "，她叫阿華").startswith("阿華，")
+    assert think.right_dear("過年，等你回來。", said) == "過年，等你回來。"

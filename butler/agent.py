@@ -720,6 +720,8 @@ class Agent:
                     self._noted |= c["name"] in ("calendar_add", "remember")
                     on_step(STEP.get(c["name"], "想一想"))
                     bad = ""
+                    if c["name"] in ("suggest_plan", "propose_move") and isinstance(c["args"], dict) and c["args"].get("year") and not re.search(r"\d{2,4}|[去今前]年|[〇零一二三四五六七八九]{2,4}\s*年", user + "".join(m["content"] for m in self.history[-4:] if m["role"] == "user")):
+                        c["args"].pop("year")            # 他沒說哪一年，不可以自己加
                     if c["name"] == "calendar_add" and isinstance(c["args"], dict):
                         c["args"]["day"], bad = right_day(user, c["args"].get("day"))
                     res, card = ({"error": bad}, None) if bad else self.tools.run(c["name"], c["args"], tainted)
@@ -877,6 +879,12 @@ class Agent:
                 return "".join(str(res.get(k, "")) for k in ("message", "error"))
             on_card(card)
             return self._told_plan(card, user)
+        if re.fullmatch(r"(小管家)?[，, ]*(請|麻煩)?(你)?(幫我|替我)?(把|將)?(我)?(的)?(整理|歸類|分類)?(一下|整齊)?(我)?(的)?(全部|所有)?(的)?(照片|相片)(和影片|影片)?(都|全部)?(整理|歸類|分類|收)?(好|一下|整齊)?(吧)?[。！! ]*", user) and self._wants_plan(user):
+            on_step("列整理計畫")                     # 沒說哪一年就是全部：模型會自己加上「2015 年」
+            res, card = self.tools.run("suggest_plan", {"what": "照片影片"}, False)
+            if card:
+                on_card(card)
+                return self._told_plan(card, user)
         if msg := self._other_year(user, on_card, on_step):
             return msg
         if not (a := think.move_to(user)):
@@ -1038,6 +1046,8 @@ class Agent:
                 text = re.sub(r"(?m)^[ 　]*[\[〔【（(](?:這裡|此處|可以|可|請|如果|視情況|例如)[^\]〕】）)\n]{6,}[\]〕】）)][ 　]*\n?", "", text)
                 text = re.sub(r"(?:爸爸?|父親?)\s*[/／或]\s*(?:媽媽?|母親?)(?=\s*(?:敬上|上|筆|字|$))", self.db.get("name") or "爸爸/媽媽", text)
                 text = re.sub(r"\n{3,}", "\n\n", text)
+            if self._letter:                                   # 寫給女兒，卻自己編一個「阿華」
+                text = think.right_dear(text, self._said, self._known())
             if self._letter and self.name:
                 text = re.sub(r"[\[〔【（(](你|您)的(名字|姓名|稱呼)[\]〕】）)]", self.name, text)
             if self._letter:                                   # 信尾署名用他的名字：小模型會自己翻譯成別的

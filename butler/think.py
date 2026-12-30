@@ -833,6 +833,15 @@ def only_his(t, said="") -> str:
     return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()
 
 
+def right_dear(t, said, known="") -> str:
+    """信開頭的稱呼：他沒說過的名字拿掉，換成他說的那個人（女兒、老朋友）。"""
+    who = re.search(r"(女兒|兒子|孫子|孫女|太太|老婆|先生|老公|媽媽|爸爸|哥哥|姐姐|姊姊|弟弟|妹妹|媳婦|女婿|老朋友|老同學|朋友|同學|鄰居|老師|醫師|房東)", said)
+    m = re.search(r"(?m)^([「『“\"]?(?:親愛的)?)((?:阿|小)[\u4e00-\u9fff]|[\u4e00-\u9fff]{2,3})(?=[，,：:])", t)
+    if not who or not m or m[2] in said + known or not re.match(r"(阿|小)[\u4e00-\u9fff]$|[王李張陳林黃吳劉蔡楊許鄭謝郭洪曾邱廖賴徐周葉蘇莊呂江何蕭羅高潘簡朱鍾彭游詹胡施沈余趙盧梁顏柯翁魏孫戴范方宋鄧杜傅侯曹薛丁馬卓溫].{1,2}$", m[2]) or re.match(r"小(朋友|姐|心|時)|高興|方便|何時|周末|施工|馬上|溫馨|簡單|江湖|游泳", m[2]):
+        return t
+    return t[:m.start(2)] + who[1] + t[m.end(2):]
+
+
 def not_for_him(t) -> str:
     for a, b in YES:
         t = re.sub(a, b, t)
