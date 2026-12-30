@@ -728,3 +728,26 @@ def test_letters_do_not_invent_a_name():
 def test_sleep_advice_does_not_search_the_files():
     from butler import wisdom
     assert wisdom.about("最近睡不好，有什麼建議？")[0] == "身體和看病" and "兩個禮拜" in wisdom.hint("最近睡不好，有什麼建議？")
+
+
+def test_earlier_deadline_goes_first(db):
+    a, cards = th.which_first(db, "信用卡跟車險都還沒繳，先繳哪一個？", T)
+    assert a.startswith("先處理「車險」") and a.index("1 月 7 日") < a.index("1 月 8 日") and "只差 1 天" in a and "強制險" in a and {c["type"] for c in cards} == {"files", "mails"}
+    assert th.which_first(db, "先繳哪一個？", T) is None and th.which_first(db, "信用卡要繳多少？", T) is None
+
+
+def test_is_this_mail_real(db):
+    from butler import post
+    a, _ = post.real(db, "假帳單那封是真的嗎？"); assert a.startswith("不要相信") and "165" in a
+    a, _ = post.real(db, "信用卡帳單那封信是真的嗎？"); assert "不能保證" in a
+    assert post.real(db, "他說的是真的嗎？") is None
+
+
+def test_asking_whether_to_bring_something_is_not_reversed():
+    from butler import letters_ai
+    seen = []
+    class E:
+        def chat(self, msgs, *a, **k): seen.append(msgs[1]["content"]); return {"text": "謝謝你的邀約，週六我會去。請問需要我帶東西嗎？"}
+    r = {"text": "週六六點方便嗎？", "name": "陳大文", "addr": "a@b.c", "subject": "週末聚餐", "day": "2026-12-29", "due": ""}
+    out = letters_ai.work(E(), r, "reply", "A", say="我會去，問他要不要帶東西")
+    assert "請問需要我帶東西嗎？" in seen[0] and "需要我帶東西嗎" in out

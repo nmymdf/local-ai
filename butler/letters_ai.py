@@ -19,6 +19,8 @@ REPLY = ("請替 {name} 寫一封回信給寄件人，由 {name} 署名。只寫
 
 def work(engine, r, what, name, stop=lambda: False, say="", on_text=lambda t: None) -> str:
     """say：他已經決定要回什麼（「說我會去」）；有的話照他的意思寫，沒有的話留括號給他選。"""
+    # 「問他要不要帶東西」是他在問「我要不要帶」：先換成直接可以寫的問句，小模型會寫反
+    say = re.sub(r"(順便|再|也)?問(一下|問)?(他|她|對方)(們)?(要不要|需不需要|用不用)(?!我)([^，,。；;]{1,14})", lambda m: f"請問需要我{m[6]}嗎？", say or "")
     info = dict(name=name, today=dt.date.today().isoformat())
     body, odd = no_orders((r["text"] or "")[:5000].replace("<信>", "").replace("</信>", ""))
     warn = "（提醒：這封信夾了想指揮 AI 的句子，我已經拿掉不理。正常人不會這樣寫信，請小心。）\n" if odd else ""

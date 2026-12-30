@@ -6,7 +6,7 @@ import datetime as dt
 import functools
 import os
 import re
-from . import dates, inside, post
+from . import dates, inside, post, words as wordbook
 from .letters import _DUEWORD, dates_in, no_orders
 from .sensitive import scrub
 
@@ -462,6 +462,47 @@ def outlay(db, user) -> tuple[str, list] | None:
     out.append("租金是你收的還是付的，我分不出來，請自己看一下。沒有存成文件的（例如信用卡自動扣款），我看不到。")
     fs = list(files.values())
     return "\n\n".join(out), [{"type": "files", "total": len(fs), "bytes": sum(f["size"] for f in fs), "rows": [dict(f) for f in fs[:50]]}]
+
+
+def which_first(db, user, today=None):
+    """「信用卡跟車險都還沒繳，先繳哪一個」：照到期日排。小模型看著 1 月 7 日和 1 月 8 日，還會說 8 日的比較急。"""
+    if not re.search(r"(先|優先)(繳|付|處理|辦|弄)(哪|什麼|誰)|哪(一?(個|件|筆|張|邊))?.{0,3}(比較|最)?(急|趕|要緊|優先|先(繳|付|處理|辦))", user) or len(user) > 40:
+        return None
+    ws = [w for w in dict.fromkeys(re.findall(r"信用卡|車險|火險|壽險|醫療險|保險|保單|電費|水費|瓦斯費?|房租|管理費|停車費|電話費|網路費|健保費?|牌照稅|燃料稅|房屋稅|地價稅|所得稅|貸款|房貸|車貸|學費|護照|駕照|租約", user))]
+    if len(ws) < 2:
+        return None
+    today = today or dt.date.today()
+    a, b, items = today - dt.timedelta(days=60), today + dt.timedelta(days=400), []
+    if db.one("SELECT 1 FROM boxes"):
+        for r in post.listing(db, text=True):
+            if r["due"] and post.group(r) not in ("可疑", "廣告") and a.isoformat() <= r["due"] <= b.isoformat():
+                n = f"{no_orders(r['name'])[0] or r['addr']}：{no_orders(r['subject'])[0]}"
+                items.append((dt.date.fromisoformat(r["due"]), n, n, {"type": "mails", "total": 1, "rows": [{"who": r["name"] or r["addr"], "subject": r["subject"], "grp": post.group(r), "due": r["due"], "day": r["day"][:10]}]}))
+    if inside.ready(db):
+        for d, s, f in _doc_dues(db, a, b, today):
+            items.append((d if isinstance(d, dt.date) else dt.date.fromisoformat(d), f"{f['name']} {s}", f"文件「{f['name']}」", {"type": "files", "total": 1, "bytes": f["size"], "rows": [dict(f)]}))
+    got, none = {}, []
+    for w in ws:
+        keys = [w, *(x for x in wordbook.related(w) if len(x) > 1)]
+        hit = [x for x in items if w in x[1]] or [x for x in items if any(k in x[1].lower() for k in keys)]
+        nxt = min((x for x in hit if x[0] >= today), key=lambda x: x[0], default=None) or max(hit, key=lambda x: x[0], default=None)
+        if nxt:
+            got[w] = nxt
+        else:
+            none.append(w)
+    if len(got) < 2:
+        return None
+    rows = sorted(got.items(), key=lambda x: x[1][0])
+    first, (d1, *_), d2 = rows[0][0], rows[0][1], rows[1][1][0]
+    line = lambda w, x: f"・{w}：{nice(x[0], today)}{'，已經過了' if x[0] < today else ''}（看到的地方：{x[2]}）"
+    out = (f"先處理「{first}」，它的期限最早。" if d1 != d2 else f"「{rows[0][0]}」和「{rows[1][0]}」是同一天到期，兩個都要在那天以前辦好。") + "\n" + "\n".join(line(w, x) for w, x in rows)
+    if d1 != d2 and (d2 - d1).days <= 3:
+        out += f"\n只差 {(d2 - d1).days} 天，可以的話一次一起辦完，比較不會忘。"
+    if any(re.search("車險", w) for w in got):
+        out += "\n車險過期那天起，出事就沒有保障，強制險過期還會被罰，不要拖。"
+    if none:
+        out += f"\n「{'」「'.join(none)}」我找不到期限，請自己看一下單子。"
+    return out + "\n日期是從信和文件裡抓的，繳之前對一下原本的。", [x[3] for _, x in rows]
 
 
 # ---------------------------------------------------------------- 每個數字都要有依據

@@ -334,7 +334,7 @@ class Agent:
             self.looked = 6
             on_text(msg)
             return self._finish(clean, msg)
-        if not self.scene and not care.risky(clean) and (f := post.answer(self.db, clean)):       # 「有沒有可疑的信」
+        if not self.scene and not care.risky(clean) and (f := post.answer(self.db, clean) or post.real(self.db, clean) or think.which_first(self.db, clean)):       # 「有沒有可疑的信」
             for c in f[1]:
                 on_card(c)
             self.looked = 6

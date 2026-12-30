@@ -157,6 +157,27 @@ _REPLY = re.compile(r"(信|郵件).{0,8}(要|該|得|需要|等).{0,4}(回|處�
 _TOSS = re.compile(r"(把|將)?.{0,6}(廣告|垃圾|可疑|詐騙|沒用的?|不要的?)(信件?|郵件|mail).{0,6}(刪|丟|清)|(刪|丟|清)(掉|除|光|理|一下)?.{0,6}(廣告|垃圾|可疑|詐騙|沒用的?|不要的?)(信|郵件|mail)", re.I)
 
 
+_REAL = re.compile(r"是真的(嗎|還是假的)|真的假的|是不是(真的|假的|詐騙|騙人)|(可以|能)(相)?信嗎|是詐騙(嗎|吧)|可疑嗎")
+
+
+def real(db, user):
+    """「國泰世華那封是真的嗎」：分在「可疑」的，直接說理由。看起來正常的不替它保證。"""
+    if len(user) > 40 or not _REAL.search(user) or not re.search(r"信|郵件|mail|封", user, re.I) or not db.one("SELECT 1 FROM boxes"):
+        return None
+    ws = [w for w in mentioned(db, _REAL.sub("", user)) if len(w) > 1]
+    rows = [r for r in listing(db, text=True) if any(w in f"{r['name']} {r['subject']}" for w in ws)]
+    if not rows:
+        return None
+    bad = [r for r in rows if group(r) == "可疑"]
+    card = [{"type": "mails", "total": len(rows), "rows": [{"who": r["name"] or r["addr"], "subject": r["subject"], "grp": group(r), "due": r["due"], "day": r["day"][:10]} for r in rows[:8]]}]
+    who = lambda r: f"{letters.no_orders(r['name'])[0] or r['addr']}：{letters.no_orders(r['subject'])[0]}"
+    if not bad:
+        return f"「{who(rows[0])}」這封，我沒有看到詐騙信常見的樣子，不過我不能保證是真的。\n要付錢、給密碼或卡號的，先自己查官方電話打去確認，不要用信裡的連結和電話。", card
+    x = bad[0]
+    says = [letters.no_orders(w)[0] for w in why(x)]
+    return f"不要相信，這封很可疑：「{who(x)}」。" + ("\n理由：\n" + "\n".join("・" + w for w in says if w) if any(says) else "") + "\n不要點連結、不要開附件、不要回。擔心帳戶的話，打提款卡背面印的那支電話去問，或打 165。", card
+
+
 def answer(db, user) -> tuple[str, list] | None:
     """「有沒有可疑的信」「哪些信要我回」「把廣告信刪掉」：照分類好的直接回答。小模型要想兩分鐘，還會把理由說錯。"""
     if len(user) > 26 or re.search(r"怎麼|如何|為什麼|是真的嗎|這封|那封|寫|擬|說我|說可以|記住|的內容", user) or not db.one("SELECT 1 FROM boxes"):
@@ -174,6 +195,8 @@ def answer(db, user) -> tuple[str, list] | None:
     rows = listing(db, g)
     if g == "要處理":
         rows += [r for r in listing(db) if r["reply"] and not r["answered"] and group(r) not in ("可疑", "廣告", "要處理")]
+        today = dt.date.today().isoformat()                       # 有期限的帳單也是要處理的事
+        rows += [r for r in listing(db, "帳單和期限") if r["due"] and r["due"] >= today and r["id"] not in {x["id"] for x in rows}] if re.search(r"處理", user) else []
     say = {"可疑": "可疑的信", "廣告": "廣告信", "要處理": "要你回或要處理的信"}[g]
     if not rows:
         return f"收進來的信裡，沒有{say}。" + ("不過我只是照特徵判斷，要你給密碼、卡號或匯款的，都不要理。" if g == "可疑" else ""), []
