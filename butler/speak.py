@@ -1,6 +1,6 @@
 """說話的小程式：自己一個行程，用 Qwen3-TTS 官方程式把文字變成聲音。只從 stdin 收文字、從 stdout 交回聲音，不上網。
 中文是 Archie 選定的 Serena，英文是 Claire；起始值固定，同一句話每次都一樣。
-要改這裡之前先看 docs/TODO.md「聲音」：任何改動都要和他選的錄音對照。"""
+要改這裡之前先看 CLAUDE.md「聲音」：任何改動都要和他選的錄音對照。"""
 from __future__ import annotations
 import json
 import os

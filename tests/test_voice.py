@@ -100,6 +100,6 @@ def test_exactly_the_voice_he_chose():
     import wave, numpy as np
     m = v.Mouth(HOME)
     for i, x in enumerate(["Archie，早安。今天想先整理照片，還是先聊聊天？", "上個月你去首爾拍的照片，我幫你找到了，一共三百多張。要不要我陪你慢慢看？"]):
-        w = wave.open(f"/home/claude/keep/o1_{i}.wav"); o = np.frombuffer(w.readframes(w.getnframes()), np.int16) / 32768
+        w = wave.open(str(Path(__file__).parent / "data" / "voice" / f"o1_{i}.wav")); o = np.frombuffer(w.readframes(w.getnframes()), np.int16) / 32768
         a, r = m.make(x); assert len(a) == len(o) and np.abs(a - o).max() < 1e-4
     m.close()
