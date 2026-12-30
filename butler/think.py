@@ -704,6 +704,9 @@ def no_proof(answer, evidence) -> list[str]:
     out += [f"{h or 12} 點{f' {n} 分' if n else ''}" for h, n in sorted(a["times"] - e["times"])]
     ns = sorted(e["nums"])[:60]
     fine = set(ns) | {round(x + y, 4) for x in ns for y in ns} | {round(abs(x - y), 4) for x in ns for y in ns} | {round(sum(ns), 4)}
+    from itertools import combinations
+    said = sorted(a["nums"] & e["nums"])[:9]                         # 它自己把資料裡的幾筆列出來再加總：真的加得起來就是對的
+    fine |= {round(sum(c), 4) for k in range(3, len(said) + 1) for c in combinations(said, k)}
     if re.search(r"一年|每年|年繳|\*\s*12|12\s*個月", answer):         # 每月的錢乘十二，是算出來的，不是編的
         fine |= {round(x * 12, 4) for x in list(fine)}
     out += [f"{x:,.10g}" for x in sorted(a["nums"] - fine) if not (1900 < x < 2100) and not any(str(int(x)) in p for p in e["phones"])]

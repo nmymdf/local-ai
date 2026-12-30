@@ -93,3 +93,11 @@ def test_medicine_last_day_is_counted_from_the_paper(db):
 def test_receipt_known_only_by_its_file_name_is_read(db):
     from butler import think
     t = str(think.look_up(db, "住院花了多少？保險可以賠嗎？要準備什麼文件？")[0]); assert "26,150" in t and "診斷證明書" in t
+
+
+def test_a_correct_sum_of_three_is_not_doubted():
+    from butler import care, think
+    know = "捐款 6,000 元 醫療 41,300 元 合計 26,150 元 日額 2,000 元 差額 9,000 元"
+    assert think.no_proof("捐款 6,000 元，醫療 26,150 元和 41,300 元，總共 73,450 元。", know) == []
+    assert think.no_proof("捐款 6,000 元，醫療 26,150 元和 41,300 元，總共 73,540 元。", know) and think.no_proof("總共 73,450 元。", know)
+    t = care.right_tax("可以抵稅嗎", "加起來 73,450 元。\n捐款通常要捐給慈善機構，醫療費則要超過一定門檻才能列報。\n可以抵稅。"); assert "門檻" not in t and "73,450" in t

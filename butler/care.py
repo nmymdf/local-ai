@@ -71,7 +71,7 @@ def right_tax(said, t) -> str:
     """問捐款、醫療費能不能抵稅：加總留著，規定換成查過的。"""
     if not re.search(r"(可以|能|能不能|可不可以|怎麼|要不要).{0,6}(抵|扣|節|減)稅|(抵|扣|節|減)稅(嗎|多少)", said) or not re.search(r"稅", t):
         return t
-    keep = "".join(s for s in re.findall(r"[^。！？\n]+[。！？]?|\n+", t) if not re.search(r"稅|扣除|減免|會計師", s)).strip()
+    keep = "".join(s for s in re.findall(r"[^。！？\n]+[。！？]?|\n+", t) if not re.search(r"稅|扣除|減免|會計師|門檻|列報|申報|才能列|通常要捐", s)).strip()
     return (keep + "\n\n" if keep else "") + TAX
 
 
