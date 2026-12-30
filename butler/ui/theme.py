@@ -39,6 +39,7 @@ QFrame#card {{ background:{c['card']}; border:1px solid {c['line']}; border-radi
 QFrame#mail {{ background:{c['card']}; border:1px solid {c['line']}; border-radius:12px; }}
 QFrame#mail:hover, QFrame#mail:focus {{ border-color:{c['gold']}; }}
 QLabel#strong {{ font-weight:600; }}
+QLabel#gold {{ color:{c['gold']}; font-weight:600; }}
 QLabel#draft {{ background:{c['bg']}; border:1px solid {c['line']}; border-radius:9px; padding:12px 14px; }}
 QPushButton#tab {{ padding:7px 15px; }}
 QPushButton#tab:checked {{ background:{c['gold']}; color:{c['goldink']}; border-color:{c['gold']}; font-weight:600; }}

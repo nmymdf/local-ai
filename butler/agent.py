@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import os
 import re
-from . import care, desk, hands, learn, practice, rules
+from . import care, desk, hands, learn, practice, remind, rules
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -168,6 +168,7 @@ class Agent:
         self.tools = Toolbox(db)
         self.history: list[dict] = []
         self._names = ""
+        self.reminds = remind.Talk(db)
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
     @property
@@ -178,6 +179,7 @@ class Agent:
     def open(self, conv):
         """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
         self.conv, self.history, self.looked, self.scene, self._before = conv, [], 0, "", ("", "", [])
+        self.reminds = remind.Talk(self.db)
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
             self.scene = r["practice"] if r else ""
@@ -206,7 +208,7 @@ class Agent:
     def system(self):
         t = dt.date.today()
         mem = learn.notes(self.db)
-        soon = self.db.q("SELECT day,time,title FROM events WHERE day BETWEEN ? AND ? ORDER BY day,time LIMIT 15", (t.isoformat(), (t + dt.timedelta(days=14)).isoformat()))
+        soon = [r for r in remind.between(self.db, t, t + dt.timedelta(days=14)) if r["every"] not in ("day", "work")][:15]
         cal = "行事曆這兩週已經有：" + ("；".join(f"{r['day']} {r['time'] or '全天'} {r['title']}" for r in soon) if soon else "沒有任何行程") + "。新的行程一定要用 calendar_add 才算記下。\n"
         return SYSTEM.format(name=self.name, today=f"{t.isoformat()} 週{WEEK[t.weekday()]}", dates=today_table(),
                              memory=cal + ("關於對方，你記得的事（自然地用，不要背出來）：" + "；".join(mem) if mem else ""))
@@ -262,6 +264,15 @@ class Agent:
                 on_card(c)
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not care.risky(clean) and not hidden:       # 「每天早上八點提醒我吃藥」：時間由程式算，不靠 AI
+            msg, more = self.reminds.hear(clean)
+            if msg:
+                for c in more:
+                    on_card(c)
+                if self.reminds.last and self.db.get("standby") == "":       # 第一次設提醒：要不要待命，由他決定
+                    on_card({"type": "standby"})
+                on_text(msg)
+                return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and (msg := think.outward(clean)):       # 「同步到雲端」「你會傳出去嗎」
             on_text(msg)
             return self._finish(clean, msg)

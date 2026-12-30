@@ -1,5 +1,5 @@
 """提醒：聽懂「每天早上八點提醒我吃藥」，到時間告訴他，電腦關著時錯過的，開機後補說。
-時間全部由程式算，不靠 AI。（畫面要等 Archie 看過示意圖才接上去）"""
+時間全部由程式算，不靠 AI。提醒就是行事曆上的一筆，多了「提醒」和「重複」兩欄，所以只有一個地方要看。"""
 from __future__ import annotations
 import calendar
 import datetime as dt
@@ -7,12 +7,10 @@ import re
 from .sensitive import scrub
 from .think import WEEK, _cn, nice, span
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, at TEXT NOT NULL, first TEXT NOT NULL, every TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'on', later TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT '');
-CREATE INDEX IF NOT EXISTS i_remind ON reminders(state, at);
-"""
 F = "%Y-%m-%d %H:%M"
 EVERY = {"day": "每天", "work": "週一到週五", "week": "每週", "month": "每個月", "year": "每年"}
+AHEAD = {"準時": 0, "10 分鐘前": 10, "30 分鐘前": 30, "1 小時前": 60, "前一天": 1440, "3 天前": 4320, "一週前": 10080}
+NINE = "09:00"                       # 沒寫幾點的事，早上九點說
 ASK = re.compile(r"提醒(我|一下)|(叫|喊)我(起床|吃藥|出門|關|去|要|回|打|看|做|一聲|一下)|(設|定)(一?個)?鬧鐘|別讓我忘")
 _NOT = re.compile(r"(怎麼|如何|為什麼|不要|不用|別|取消|有沒有|哪些|什麼).{0,6}(提醒|鬧鐘)|提醒.{0,6}(哪些|什麼時候|有哪|取消|刪)|剛才提醒|謝謝|提醒我(自己|什麼)")
 _NUM = r"(?:\d{1,3}|[一二兩三四五六七八九十]{1,3}|半)"
@@ -182,49 +180,208 @@ def _say(t) -> str:
 def tell(r, today=None) -> str:
     """說清楚設成什麼，讓他一聽就知道對不對。"""
     at = r["at"] if isinstance(r["at"], dt.datetime) else dt.datetime.strptime(r["at"], F)
-    when = {"day": "每天", "work": "週一到週五", "week": f"每週{WEEK[at.weekday()]}", "month": f"每個月 {r['first'] if isinstance(r['first'], int) else at.day} 號", "year": f"每年 {at.month} 月 {at.day} 日"}.get(r["every"]) or nice(at.date(), today) + " "
+    when = {"day": "每天", "work": "週一到週五", "week": f"每週{WEEK[at.weekday()]}", "month": f"每個月 {r['first'] if isinstance(r['first'], int) else at.day} 號", "year": f"每年 {at.month} 月 {at.day} 日"}.get(r["every"]) or nice(at.date(), today)
     return f"{when}{_say(at.time())}"
 
 
-def add(db, r) -> int:
+def occurs(e, a, b) -> list[dt.date]:
+    """這件事在 a 到 b 之間（含頭尾）是哪幾天。"""
+    d0 = dt.date.fromisoformat(e["day"])
+    if not e["every"]:
+        return [d0] if a <= d0 <= b else []
+    out, d = [], max(a, d0)
+    if e["every"] in ("day", "work"):
+        while d <= b and len(out) < 1000:
+            if e["every"] == "day" or d.weekday() < 5:
+                out.append(d)
+            d += dt.timedelta(days=1)
+    elif e["every"] == "week":
+        d += dt.timedelta(days=(d0.weekday() - d.weekday()) % 7)
+        while d <= b and len(out) < 1000:
+            out.append(d)
+            d += dt.timedelta(days=7)
+    else:
+        y, m = d.year, d.month if e["every"] == "month" else d0.month
+        while (x := _month_day(y, m, d0.day)) <= b and len(out) < 1000:
+            if x >= d:
+                out.append(x)
+            y, m = (y + m // 12, m % 12 + 1) if e["every"] == "month" else (y + 1, m)
+    return out
+
+
+def between(db, a, b) -> list[dict]:
+    """行事曆上這段時間的每一件，會重複的也照日子展開。"""
+    out = [{**dict(e), "base": e["day"], "day": d.isoformat()} for e in db.q("SELECT * FROM events WHERE day<=? AND (every<>'' OR day>=?)", (b.isoformat(), a.isoformat())) for d in occurs(e, a, b)]
+    return sorted(out, key=lambda r: (r["day"], r["time"] or "", r["id"]))
+
+
+def shown(e, today=None) -> str:
+    """畫面上的日期：會重複的顯示下一次。"""
+    if not e["every"]:
+        return e["day"]
+    t = today or dt.date.today()
+    x = occurs(e, t, t + dt.timedelta(days=370))
+    return x[0].isoformat() if x else e["day"]
+
+
+def add(db, r, now=None) -> int:
     """r 是 parse 的結果。一模一樣的不重複設。"""
-    at = r["at"].strftime(F)
-    old = db.one("SELECT id FROM reminders WHERE state='on' AND at=? AND every=? AND title=?", (at, r["every"], r["title"]))
-    return old["id"] if old else db.run("INSERT INTO reminders(at,first,every,title,created) VALUES(?,?,?,?,?)", (at, str(r["first"]), r["every"], r["title"], dt.datetime.now().strftime(F))).lastrowid
+    day, time = r["at"].strftime("%Y-%m-%d"), r["at"].strftime("%H:%M")
+    if r["every"] == "month" and r["at"].day != int(r["first"]):          # 31 號：從有 31 號的那個月算起，之後才會回到 31 號
+        y, m = r["at"].year, r["at"].month
+        while calendar.monthrange(y, m)[1] < int(r["first"]):
+            y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+        day = dt.date(y, m, int(r["first"])).isoformat()
+    old = db.one("SELECT id FROM events WHERE day=? AND time=? AND every=? AND title=? AND remind<>''", (day, time, r["every"], r["title"]))
+    return old["id"] if old else db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,?,?,'','準時',?,?)", (day, time, r["title"], r["every"], (now or dt.datetime.now()).strftime(F))).lastrowid
+
+
+def _when(e, d) -> dt.datetime:
+    """哪一天的那一次，什麼時候要說。"""
+    return dt.datetime.combine(d, dt.time.fromisoformat(e["time"] or NINE)) - dt.timedelta(minutes=AHEAD.get(e["remind"], 0))
 
 
 def due(db, now=None) -> list[dict]:
     """現在該說的。電腦關著時錯過的也在裡面，late=True；重複的提醒錯過好幾次也只說一次。"""
     now = now or dt.datetime.now()
     out = []
-    for r in db.q("SELECT * FROM reminders WHERE state='on' AND (CASE WHEN later<>'' THEN later ELSE at END)<=? ORDER BY at", (now.strftime(F),)):
-        at = dt.datetime.strptime(r["later"] or r["at"], F)
-        out.append({**dict(r), "late": now - at > dt.timedelta(minutes=5)})
-    return out
+    for e in db.q("SELECT * FROM events WHERE remind<>'' ORDER BY day,time"):
+        if e["later"]:
+            at = dt.datetime.strptime(e["later"], F)
+            if at <= now:
+                out.append({**dict(e), "on": e["said"], "at": at, "late": now - at > dt.timedelta(minutes=5)})
+            continue
+        made = dt.datetime.strptime(e["made"], F) if e["made"] else dt.datetime.min
+        a = max(dt.date.fromisoformat(e["day"]), now.date() - dt.timedelta(days=400)) if e["every"] else dt.date.fromisoformat(e["day"])
+        for d in reversed(occurs(e, a, now.date() + dt.timedelta(days=8))):
+            at = _when(e, d)
+            if d.isoformat() <= e["said"] or at < made:             # 說過了；或是記下來的時候就已經過了
+                break
+            if at <= now:
+                out.append({**dict(e), "on": d.isoformat(), "at": at, "late": now - at > dt.timedelta(minutes=5)})
+                break
+    return sorted(out, key=lambda r: r["at"])
 
 
-def seen(db, i, now=None):
-    """他按了「知道了」：只有一次的結束，重複的排下一次。"""
+def seen(db, i, on=None, now=None):
+    """他按了「知道了」。on 是哪一天的那一次。"""
+    on = on or next((r["on"] for r in due(db, now) if r["id"] == i), None)
+    if on:
+        db.run("UPDATE events SET said=?,later='' WHERE id=?", (on, i))
+
+
+def snooze(db, i, minutes=10, on=None, now=None):
     now = now or dt.datetime.now()
-    r = db.one("SELECT * FROM reminders WHERE id=?", (i,))
-    if not r or r["state"] != "on":
-        return
-    if not r["every"]:
-        db.run("UPDATE reminders SET state='done',later='' WHERE id=?", (i,))
-        return
-    at = dt.datetime.strptime(r["at"], F)
-    while at <= now:
-        at = _next(at, r["every"], int(r["first"]))
-    db.run("UPDATE reminders SET at=?,later='' WHERE id=?", (at.strftime(F), i))
-
-
-def snooze(db, i, minutes=10, now=None):
-    db.run("UPDATE reminders SET later=? WHERE id=? AND state='on'", (((now or dt.datetime.now()) + dt.timedelta(minutes=minutes)).strftime(F), i))
+    on = on or next((r["on"] for r in due(db, now) if r["id"] == i), "")
+    db.run("UPDATE events SET said=?,later=? WHERE id=?", (on, (now + dt.timedelta(minutes=minutes)).strftime(F), i))
 
 
 def off(db, i):
-    db.run("UPDATE reminders SET state='off' WHERE id=?", (i,))
+    """不提醒了。本來就是為了提醒才記的，整筆拿掉；行事曆上自己的行程只關掉提醒。"""
+    db.run("UPDATE events SET remind='',later='' WHERE id=?", (i,))
 
 
-def coming(db) -> list:
-    return db.q("SELECT * FROM reminders WHERE state='on' ORDER BY at")
+def fresh(db, i):
+    """日期、時間、提醒改過了：重新算，不拿舊的「說過了」來擋。"""
+    db.run("UPDATE events SET said='',later='',made=? WHERE id=?", (dt.datetime.now().strftime(F), i))
+
+
+def coming(db, now=None) -> list[dict]:
+    """還會提醒的，照下一次的時間排。"""
+    now, out = now or dt.datetime.now(), []
+    for e in db.q("SELECT * FROM events WHERE remind<>''"):
+        for d in occurs(e, now.date(), now.date() + dt.timedelta(days=400)):
+            if d.isoformat() > e["said"] and _when(e, d) > now:
+                out.append({**dict(e), "at": _when(e, d), "on": d.isoformat()})
+                break
+    return sorted(out, key=lambda r: r["at"])
+
+
+def line(e) -> str:
+    """一行說清楚：每天早上 8 點「吃藥」。"""
+    d = dt.date.fromisoformat(shown(e))
+    t = dt.time.fromisoformat(e["time"] or NINE)
+    head = tell({"at": dt.datetime.combine(d, t), "every": e["every"], "first": dt.date.fromisoformat(e["day"]).day if e["every"] == "month" else d.day})
+    return f"{head}「{e['title']}」" + (f"（{e['remind']}說）" if e["remind"] not in ("", "準時") else "")
+
+
+# ---------------------------------------------------------------- 接到對話
+_LIST = re.compile(r"(有|設了?|還有)?(哪些|什麼|多少|幾個)(提醒|鬧鐘)|(提醒|鬧鐘)(有哪些|清單|列出來)|(列出|看一下|看看)(所有|全部|我的)?的?(提醒|鬧鐘)")
+_OFF = re.compile(r"(取消|關掉|刪掉|刪除|拿掉|停掉)(?P<a>.{0,20}?)(的)?(提醒|鬧鐘)|(不要|不用|別)再?提醒我?(?P<b>.{0,20})|(?P<c>.{1,20}?)的?(提醒|鬧鐘)(取消|關掉|刪掉|拿掉|不用了|不要了)")
+_FIX = re.compile(r"^(不對|不是|錯了|等一下)?[，, ]*(改成|改到|改為|換成|換到|應該是)")
+
+
+def _strip(s) -> str:
+    return re.sub(r"[，,。！!？?\s]|了$|的$|這個|那個|我", "", s or "")
+
+
+class Talk:
+    """聊天裡說的提醒。last：剛設好的那一筆，馬上說「改成九點」就改它；half：剛才問他時間，等他補。"""
+
+    def __init__(self, db):
+        self.db, self.last, self.half = db, None, ""
+
+    def hear(self, user, now=None) -> tuple[str, list]:
+        """（要回他的話, 給畫面的卡片）；跟提醒無關就回 ("", [])。"""
+        half, self.half = self.half, ""
+        if half and len(user) <= 16 and not re.search(r"你|嗎|呢|[？?]", user) and (clock(user) or span(user, (now or dt.datetime.now()).date()) or re.search(r"\d+\s*[月號日/]|[分時]鐘?後", user)) and not ASK.search(user):
+            user = user.strip("。！! ") + half                         # 「提醒我繳錢」→「什麼時候？」→「明天早上八點」
+        if self.last and (m := _FIX.match(user)) and len(user) <= 24 and (clock(user) or span(user)):
+            return self._change(user[m.end():], now)
+        if _LIST.search(user):
+            rows = coming(self.db, now)
+            if not rows:
+                return "現在沒有設任何提醒。要的話，跟我說「明天早上八點提醒我倒垃圾」這樣就好。", []
+            return f"有 {len(rows)} 個提醒：\n" + "\n".join("・" + line(r) for r in rows[:15]), []
+        if (m := _OFF.search(user)) and not re.search(r"[嗎？?]|怎麼", user):
+            return self._off(_strip(m["a"] or m["b"] or m["c"]), now), []
+        r = parse(user, now)
+        if not r:
+            self.last = None                                    # 已經聊到別的，之後的「改成」就不是在講這個
+            return "", []
+        if "ask" in r:
+            self.half = user
+            return r["ask"], []
+        i = self.last = add(self.db, r, now)
+        e = dict(self.db.one("SELECT * FROM events WHERE id=?", (i,)))
+        text = f"好，{tell(r, (now or dt.datetime.now()).date())}提醒你「{r['title']}」。"
+        if r["guess"]:
+            text += f"\n{r['guess']}{_say(r['at'].time())}，要改就說「改成幾點」。"
+        return text, [{"type": "events", "rows": [{**e, "day": shown(e)}], "added": True}]
+
+    def _change(self, text, now):
+        e = self.db.one("SELECT * FROM events WHERE id=?", (self.last,))
+        if not e:
+            self.last = None
+            return "剛才那個提醒已經不在了，請再說一次要提醒什麼。", []
+        r = parse(text + "提醒我" + e["title"], now)
+        c, s = clock(text), span(text, (now or dt.datetime.now()).date())
+        if not r or "ask" in r:
+            return (r or {}).get("ask") or "這個時間我沒聽懂，請再說一次，例如「改成早上九點」。", []
+        day = r["at"].date().isoformat() if s or not e["every"] and not c else e["day"]
+        if c and not s and not e["every"] and dt.datetime.combine(dt.date.fromisoformat(day), dt.time(c[0], c[1])) <= (now or dt.datetime.now()):
+            day = r["at"].date().isoformat()
+        if c and not re.search(r"早|上午|下午|晚|中午|半夜|凌晨", text) and e["time"] >= "12:00" and c[0] < 12 and not re.search(r"[:：]", text):
+            c = (c[0] + 12, c[1], c[2])                             # 原本是下午，「改成五點」就是下午五點
+        self.db.run("UPDATE events SET day=?,time=? WHERE id=?", (day, f"{c[0]:02d}:{c[1]:02d}" if c else e["time"], e["id"]))
+        fresh(self.db, e["id"])
+        e = dict(self.db.one("SELECT * FROM events WHERE id=?", (e["id"],)))
+        return f"改好了：{line(e)}。", [{"type": "events", "rows": [{**e, "day": shown(e)}], "added": True}]
+
+    def _off(self, what, now=None) -> str:
+        rows = [dict(r) for r in self.db.q("SELECT * FROM events WHERE remind<>''")]
+        rows = [r for r in rows if r["every"] or r["id"] in {x["id"] for x in coming(self.db, now)} | {x["id"] for x in due(self.db, now)}]
+        if not rows:
+            return "現在沒有設任何提醒，不用取消。"
+        if what in ("全部", "所有", "全部都"):
+            hit = rows
+        else:
+            hit = [r for r in rows if what and (what in _strip(r["title"]) or _strip(r["title"]) in what)] or (rows if len(rows) == 1 and not what else [])
+        if not hit:
+            return (f"我找不到「{what}」的提醒。" if what else "要取消哪一個？") + "現在有的是：\n" + "\n".join("・" + line(r) for r in rows[:10])
+        if len(hit) > 1 and what not in ("全部", "所有", "全部都"):
+            return "符合的有好幾個，要取消哪一個？說清楚一點，或到行事曆把「提醒」那一格改成「不提醒」：\n" + "\n".join("・" + line(r) for r in hit[:10])
+        for r in hit:
+            off(self.db, r["id"])
+        self.last = None
+        return "好，不再提醒：" + "、".join(line({**r, "remind": ""}) for r in hit[:6]) + "。行事曆上還留著，不要的話可以在那裡勾選刪掉。"

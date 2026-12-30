@@ -36,7 +36,7 @@ w.undo_plan(); pump(lambda: not w.jobs); shot("5_復原"); assert not (root / "�
 assert n0 == sorted(p.read_bytes() for p in root.rglob("*") if p.is_file())
 w.go(3); e = w.ev; r = len(e.rows)
 e.commit_text(r, 1, "13/45"); pump(sec=.1); assert (r, 1) in e.errors; shot("6_行事曆錯誤")
-e.commit_text(r, 1, "1/5"); pump(sec=.1); e.commit_text(r, 3, "930"); pump(sec=.1); e.commit_text(r, 4, "繳水費"); pump(sec=.1); assert len(e.rows) == r + 1; shot("7_行事曆")
+e.commit_text(r, 1, "1/5"); pump(sec=.1); e.commit_text(r, 2, "930"); pump(sec=.1); e.commit_text(r, 3, "繳水費"); pump(sec=.1); assert len(e.rows) == r + 1; shot("7_行事曆")
 w.go(4); w.mem.commit_text(1, 1, "密碼是 abc123"); pump(sec=.1); assert (1, 1) in w.mem.errors; w.mem.commit_text(1, 1, "喜歡走路去河邊"); pump(sec=.1); assert len(w.mem.rows) == 2; w.test_net(); pump(lambda: not w.jobs); assert all(x[1] for x in w.test_result); shot("8_安全")
 import shutil
 copy = d / "備份"; shutil.copytree(root, copy); (copy / "報價單.txt").unlink(); w.go(1); w.do_scan(str(copy)); pump(lambda: not w.scanning)

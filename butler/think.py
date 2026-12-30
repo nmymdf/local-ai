@@ -147,7 +147,7 @@ _FREE = re.compile(r"(有空|沒空|有沒有空|有時間|能不能(約|排)|�
 
 def free(db, user, today=None) -> tuple[str, list] | None:
     """「明天下午兩點還能約牙醫嗎」：看行事曆就有答案，由程式直接說可以還是不行。"""
-    from .remind import _say, clock
+    from .remind import _say, between, clock
     t = today or dt.date.today()
     if not _FREE.search(user) or not re.search(r"[嗎呢？?]|有沒有|能不能|可不可以", user) or len(user) > 40 or re.match(r"(小管家)?[，, ]*你(?!.{0,3}(幫|看|說|查|覺得))", user) or re.search(r"他|她|老闆|怎麼|為什麼|如果|的話", user):
         return None
@@ -157,7 +157,7 @@ def free(db, user, today=None) -> tuple[str, list] | None:
     if not s or s[0] != s[1] or s[0] < t:
         return None
     day, c = s[0], clock(user)
-    rows = db.q("SELECT * FROM events WHERE day=? AND done=0 ORDER BY time", (day.isoformat(),))
+    rows = [r for r in between(db, day, day) if not r["done"]]
     say = lambda r: (_say(dt.time(*map(int, r["time"].split(":")))) if r["time"] else "沒寫幾點") + f"「{r['title']}」"
     when, note = nice(day, t), "（我只看得到記在行事曆裡的事。）"
     cards = [{"type": "events", "rows": [dict(r) for r in rows]}] if rows else []
@@ -225,8 +225,14 @@ def look_around(db, a, b, today=None) -> tuple[dict, list]:
     today = today or dt.date.today()
     day = lambda s: s
     cards, facts = [], []
-    ev = db.q("SELECT * FROM events WHERE day BETWEEN ? AND ? ORDER BY day,time", (a.isoformat(), b.isoformat()))
-    facts += [{"日期": day(r["day"]), "事情": f"{r['time']} {r['title']}".strip(), "出處": "行事曆", "期限": bool(_PAY.search(r["title"]))} for r in ev]
+    from .remind import between
+    ev, often = between(db, a, b), {}
+    if (b - a).days > 1:                              # 「每天吃藥」在一個月的清單裡只說一次，不要洗版
+        for r in ev:
+            if r["every"] in ("day", "work"):
+                often.setdefault(r["id"], r)
+        ev = [r for r in ev if r["id"] not in often or often[r["id"]] is r]
+    facts += [{"日期": day(r["day"]), "事情": f"{r['time']} {r['title']}".strip() + ({"day": "（每天）", "work": "（週一到週五）"}.get(r["every"], "") if r["id"] in often else ""), "出處": "行事曆", "期限": bool(_PAY.search(r["title"]))} for r in ev]
     if ev:
         cards.append({"type": "events", "rows": [dict(r) for r in ev], "added": False})
     checked, wait, unsure = ["行事曆"], [], []

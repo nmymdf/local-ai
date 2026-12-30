@@ -6,7 +6,7 @@ import json
 import operator
 import os
 import re
-from . import classify, dates, guard, inside, learn, organize, plans, post, reader, scan, words as wordbook
+from . import classify, dates, guard, inside, learn, organize, plans, post, reader, remind, scan, words as wordbook
 from .db import like
 from .guard import safe_name
 from .letters import no_orders
@@ -394,7 +394,8 @@ class Toolbox:
         same = self.db.one("SELECT 1 FROM events WHERE day=? AND time=? AND title=?", (day, time, title))
         if same:
             return {"message": "這件事之前已經記過了，沒有重複記"}, None
-        clash = self.db.q("SELECT * FROM events WHERE day=? AND time<>'' AND ?<>'' AND ABS(strftime('%s','2000-01-01 '||time)-strftime('%s','2000-01-01 '||?))<3600", (day, time, time or "00:00"))
+        mins = lambda s: int(s[:2]) * 60 + int(s[3:])
+        clash = [r for r in remind.between(self.db, d, d) if time and r["time"] and abs(mins(r["time"]) - mins(time)) < 60]
         eid = self.db.run("INSERT INTO events(day,time,title,note) VALUES(?,?,?,'')", (day, time, title)).lastrowid
         return {"已記下": f"{day}（週{'一二三四五六日'[d.weekday()]}）{time} {title}",
                 **({"提醒對方": "前後一小時內已經有：" + "、".join(f"{c['time']} {c['title']}" for c in clash)} if clash else {})}, \
@@ -404,7 +405,11 @@ class Toolbox:
         today = dt.date.today()
         s = str(a.get("start") or today.isoformat())
         e = str(a.get("end") or (today + dt.timedelta(days=60)).isoformat())
-        rows = self.db.q("SELECT * FROM events WHERE day BETWEEN ? AND ? ORDER BY day,time", (s, e))
+        try:
+            a, b = dt.date.fromisoformat(s), dt.date.fromisoformat(e)
+        except ValueError:
+            return {"error": "日期要是 YYYY-MM-DD"}, None
+        rows = remind.between(self.db, a, min(b, a + dt.timedelta(days=400)))[:200]
         return {"從": s, "到": e, "行程": [f"{r['day']}（週{'一二三四五六日'[dt.date.fromisoformat(r['day']).weekday()]}）{r['time']} {r['title']}" for r in rows]}, \
                ({"type": "events", "rows": [dict(r) for r in rows], "added": False} if rows else None)
 

@@ -8,19 +8,21 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from PySide6.QtCore import QEvent, QLibraryInfo, QObject, QStandardPaths, Qt, QThread, QTimer, QTranslator, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QEvent, QLibraryInfo, QLockFile, QObject, QStandardPaths, Qt, QThread, QTimer, QTranslator, QUrl, Signal
+from PySide6.QtGui import QBrush, QColor, QDesktopServices
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import hands, stay, APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, scan, vault, voice
+from .. import hands, stay, APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, remind, scan, vault, voice
 from ..agent import Agent, parse_name
 from ..organize import BASE
 from ..llm import Engine, LLMError
 from ..sensitive import scrub
+from ..think import span
 from ..tools import human
 from . import theme
 from .mail import MailPage
 from .talk import Talk
+from .nudge import Nudge, Tray, autostart, icon, starts_itself
 from .table import Col, ExcelTable
 
 
@@ -237,15 +239,17 @@ class PlanTable(ExcelTable):
 
 class EventTable(ExcelTable):
     KEYS = ("day", "time", "title", "note")
+    REMIND = ["不提醒", *remind.AHEAD]
+    EVERY = ["不重複", *remind.EVERY.values()]
 
     def __init__(self, db):
         self.db, self.rows, self.draft, self.picked = db, [], {}, set()
-        super().__init__([Col("on", "", "check", 50), Col("day", "日期", "text", 170), Col("week", "星期", "label", 80), Col("time", "時間", "text", 110),
-                          Col("title", "什麼事", "text", 360), Col("note", "備註", "text", 260, stretch=True)], blank_row=True, row_height=50)
+        super().__init__([Col("on", "", "check", 50), Col("day", "日期", "text", 210), Col("time", "時間", "text", 95), Col("title", "什麼事", "text", 300, stretch=True),
+                          Col("remind", "提醒", "combo", 135, self.REMIND), Col("every", "重複", "combo", 145, self.EVERY), Col("note", "備註", "text", 150)], blank_row=True, row_height=50)
         self.load()
 
     def load(self):
-        self.rows = [dict(r) for r in self.db.q("SELECT * FROM events ORDER BY day,time,id")]
+        self.rows = sorted(({**dict(r), "next": remind.shown(r)} for r in self.db.q("SELECT * FROM events")), key=lambda r: (r["next"], r["time"] or "", r["id"]))
         self.picked &= {r["id"] for r in self.rows}
         self.refresh()
         for i, k in enumerate(c.key for c in self.cols):
@@ -258,9 +262,27 @@ class EventTable(ExcelTable):
         return len(self.rows)
 
     def cell_text(self, r, k):
-        if k == "week":
-            return "週" + "一二三四五六日"[dt.date.fromisoformat(self.rows[r]["day"]).weekday()]
+        if k == "day":                                 # 會重複的顯示下一次
+            d = self.rows[r]["next"]
+            return f"{d}（{'一二三四五六日'[dt.date.fromisoformat(d).weekday()]}）"
+        if k == "remind":
+            return self.rows[r]["remind"] or "不提醒"
+        if k == "every":
+            return remind.EVERY.get(self.rows[r]["every"], "不重複")
         return self.rows[r][k] or ""
+
+    def resizeEvent(self, e):
+        """視窗小的時候，其他欄收窄，「什麼事」一定要看得到。"""
+        super().resizeEvent(e)
+        wide = self.viewport().width() > 1000
+        for i, w in ((1, 210 if wide else 188), (2, 95 if wide else 84), (4, 135 if wide else 118), (5, 145 if wide else 122), (6, 150 if wide else 92)):
+            if self.columnWidth(i) != w:
+                self.setColumnWidth(i, w)
+
+    def decorate(self, r, items):
+        for k in ("remind", "every"):
+            if not self.rows[r][k]:
+                items[k].setForeground(QBrush(QColor(140, 144, 152)))
 
     def cell_check(self, r, k):
         return self.rows[r]["id"] in self.picked
@@ -273,9 +295,10 @@ class EventTable(ExcelTable):
         """回傳整理過的值；None 代表錯誤。"""
         t = t.strip()
         if k == "day":
-            m = re.fullmatch(r"(?:(\d{4})[-/.年])?(\d{1,2})[-/.月](\d{1,2})日?", t)
-            if not m:
-                return None
+            m = re.fullmatch(r"(?:(\d{4})[-/.年])?(\d{1,2})[-/.月](\d{1,2})日?(?:（.）)?", t)
+            if not m:                                  # 「明天」「下週三」也可以
+                s = span(t) if len(t) <= 6 else None
+                return s[0].isoformat() if s and s[0] == s[1] else None
             try:
                 today = dt.date.today()
                 d = dt.date(int(m[1] or today.year), int(m[2]), int(m[3]))
@@ -286,15 +309,28 @@ class EventTable(ExcelTable):
                 return None
         if k == "time" and t:
             m = re.fullmatch(r"(\d{1,2})[:：]?(\d{2})", t)
-            return f"{int(m[1]):02d}:{m[2]}" if m and int(m[1]) < 24 and int(m[2]) < 60 else None
+            if m:
+                return f"{int(m[1]):02d}:{m[2]}" if int(m[1]) < 24 and int(m[2]) < 60 else None
+            c = remind.clock(t) if len(t) <= 8 else None        # 「下午三點半」也可以
+            return f"{c[0]:02d}:{c[1]:02d}" if c and c[2].strip() == t else None
         return scrub(t)[0]
 
     def set_value(self, r, k, text):
+        if r < len(self.rows) and k in ("remind", "every"):
+            v = {"不提醒": "", "不重複": ""}.get(text, text if k == "remind" else next((a for a, b in remind.EVERY.items() if b == text), ""))
+            if v != self.rows[r][k]:
+                self.db.run(f"UPDATE events SET {k}=? WHERE id=?", (v, self.rows[r]["id"]))
+                remind.fresh(self.db, self.rows[r]["id"])
+            return True
+        if r < len(self.rows) and text == self.cell_text(r, k):
+            return True                                # 沒改就不動：每月 31 號顯示成 2 月 28 號，不可以被存成 28 號
         v = self.parse(k, text)
         if r < len(self.rows):
             if v is None or (k == "title" and not v):
                 return False
             self.db.run(f"UPDATE events SET {k}=? WHERE id=?", (v, self.rows[r]["id"]))
+            if k in ("day", "time"):
+                remind.fresh(self.db, self.rows[r]["id"])
         else:
             if not text.strip():
                 self.draft.pop(k, None)
@@ -303,7 +339,7 @@ class EventTable(ExcelTable):
                 return False
             self.draft[k] = v
             if self.draft.get("day") and self.draft.get("title"):       # 填完就自動存
-                self.db.run("INSERT INTO events(day,time,title,note) VALUES(?,?,?,?)", tuple(self.draft.get(x, "") for x in self.KEYS))
+                self.db.run("INSERT INTO events(day,time,title,note,made) VALUES(?,?,?,?,?)", (*(self.draft.get(x, "") for x in self.KEYS), dt.datetime.now().strftime(remind.F)))
                 self.draft = {}
                 self.errors = {}
         return True
@@ -359,12 +395,13 @@ class MemoryTable(ExcelTable):
 
 
 class Main(QMainWindow):
-    def __init__(self, db, data_dir, base=None):
+    def __init__(self, db, data_dir, base=None, asleep=False):
         super().__init__()
         self.db, self.data_dir, self.base, self.engine_exe, self.hw = db, str(data_dir), base, None, None
         self.agent = Agent(db)
         self.engine = None
         self.engine_error = ""
+        self.asleep, self.quitting, self.tray, self.nudge = asleep, False, None, None
         self.jobs: list[Job] = []
         self.busy = None
         self.setMinimumSize(1100, 700)
@@ -391,7 +428,8 @@ class Main(QMainWindow):
         self.asking = not self.db.get("name")
         self.new_chat()
         QApplication.instance().installEventFilter(self)
-        QTimer.singleShot(50, self.start_engine)
+        if not asleep:                       # 待命的時候不載入 AI，不占記憶體
+            QTimer.singleShot(50, self.start_engine)
 
     def apply_theme(self, dark=None):
         self.setStyleSheet(theme.qss(theme.colors(dark), int(self.db.get("font", "15"))))
@@ -1059,9 +1097,18 @@ class Main(QMainWindow):
                 w.row(f"{r['who']}　{r['subject']}", f"期限 {r['due']}" if r["due"] else r["grp"])
             w.buttons(btn("到信件頁看", lambda: self.go(5), True))
             return w
+        if c["type"] == "standby":
+            w = Card("要準時提醒你，小管家要一直開著")
+            w.v.addWidget(lab("現在這樣，關掉視窗就不會提醒；下次打開才補說。要讓它在右下角待命嗎？待命時不開 AI，幾乎不占記憶體。", "sub", True))
+            def choose(n):
+                self.set_standby(n)
+                empty(w.v)
+                w.v.addWidget(lab(("好，開著的時候才提醒。", "好，關掉視窗後會留在右下角，時間到就說。", "好，以後開機就會自己在右下角待命。")[n] + "要改的話，到「行事曆」右下角。", "sub", True))
+            w.buttons(btn("開機就待命", lambda: choose(2), True), btn("關掉視窗也待命", lambda: choose(1)), btn("不用", lambda: choose(0)))
+            return w
         w = Card("已記到行事曆" if c.get("added") else "行程")
         for r in c["rows"][:8]:
-            w.row(r["title"], f"{r['day']}　{r['time'] or '全天'}")
+            w.row(r["title"], f"{r['day']}　{r['time'] or '全天'}" + (f"　{remind.EVERY[r['every']]}" if r.get("every") else ""))
         return w
 
     # ---------- 我的硬碟
@@ -1298,12 +1345,93 @@ class Main(QMainWindow):
     def _calendar(self):
         w, v = page("行事曆", "直接在格子裡輸入，最下面那一列可以新增。填好日期和什麼事就會自動存。")
         self.ev = EventTable(self.db)
+        self.ev.changed.connect(lambda: self.nudge and self.nudge.check())
         v.addWidget(self.ev, 1)
         h = QHBoxLayout()
+        h.setSpacing(12)
         h.addWidget(btn("刪除打勾的", self.del_events))
         h.addStretch(1)
+        self.stand_msg = lab("", "sub")
+        h.addWidget(self.stand_msg)
+        self.stand_b = [btn(t, lambda n=n: self.set_standby(n)) for n, t in enumerate(self.STANDBY)]
+        for b in self.stand_b:
+            b.setObjectName("tab")
+            b.setCheckable(True)
+            h.addWidget(b)
         v.addLayout(h)
+        self.show_standby()
         return w
+
+    # 提醒要準時，小管家就要開著。要不要待命由他決定，沒選之前不會自己留在背景
+    STANDBY = ("開著才提醒", "關掉視窗也待命", "開機就待命")
+
+    def standby(self) -> int:
+        return int(self.db.get("standby") or 0)
+
+    def show_standby(self):
+        n = self.standby()
+        self.stand_msg.setText("提醒")
+        for i, b in enumerate(self.stand_b):
+            b.setChecked(i == n)
+
+    def set_standby(self, n):
+        try:
+            if not autostart(n == 2) and n == 2 and os.name == "nt":
+                n = 1
+        except OSError:
+            n = min(n, 1)
+            QMessageBox.information(self, APP_NAME, "Windows 不讓我設定開機自動啟動，先幫你設成「關掉視窗也待命」。")
+        self.db.set("standby", str(n))
+        self.show_standby()
+        self.use_tray()
+
+    def use_tray(self):
+        if self.standby() and self.tray is None:
+            self.tray = Tray(self)
+        if self.tray:
+            self.tray.setVisible(bool(self.standby()))
+
+    def watch_reminders(self, home=None):
+        self.nudge = Nudge(self.db, self.ev.load)
+        self.use_tray()
+        knock = Path(home) / "knock" if home else None
+        last = [knock.stat().st_mtime if knock and knock.exists() else 0]
+
+        def tick():
+            self.nudge.check()
+
+        def listen():                            # 他又按了一次圖示：把已經開著的叫出來
+            if knock and knock.exists() and (m := knock.stat().st_mtime) != last[0]:
+                last[0] = m
+                self.wake()
+        for ms, fn in ((10_000, tick), (700, listen)):
+            t = QTimer(self)
+            t.timeout.connect(fn)
+            t.start(ms)
+        QTimer.singleShot(1500, tick)
+
+    def wake(self):
+        self.showNormal() if self.isMinimized() else self.show()
+        self.raise_()
+        self.activateWindow()
+        if self.asleep:
+            self.asleep = False
+            self.start_engine()
+
+    def rest(self):
+        """關掉視窗：留在右下角等時間到，AI 先停掉，把記憶體還給電腦。"""
+        self.hide()
+        self.asleep = True
+        if self.engine:
+            self.engine.close()
+            self.engine = self.agent.engine = None
+        self.state.setText("待命中")
+
+    def quit_all(self):
+        self.quitting = True
+        self.show()                                  # 要先看得到，關閉時的提示才不會躲起來
+        if self.close():
+            QApplication.quit()
 
     def del_events(self):
         ids = list(self.ev.picked)
@@ -1443,6 +1571,12 @@ class Main(QMainWindow):
             QMessageBox.information(self, APP_NAME, "信還在搬，等它搬完再關。")
             e.ignore()
             return
+        if self.standby() and not self.quitting and self.tray:
+            if self.busy:
+                self.busy.halt = True
+            self.rest()
+            e.ignore()
+            return
         for j in list(self.jobs):
             j.halt = True
         if self.mail.man:
@@ -1453,7 +1587,10 @@ class Main(QMainWindow):
             self.engine.close()
         for j in list(self.jobs):
             j.wait(8000)
+        if self.nudge:
+            self.nudge.hide()
         e.accept()
+        QApplication.quit()
 
 
 def data_home():
@@ -1520,10 +1657,18 @@ def main():
     from ..db import DB
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    app.setWindowIcon(icon())
+    app.setQuitOnLastWindowClosed(False)
     tr = QTranslator(app)
     if tr.load("qtbase_zh_TW", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
         app.installTranslator(tr)          # 「是／否」按鈕用中文
     home = data_home()
+    home.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(home / "running.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(300):                       # 已經開著一個：叫它出來，不要兩個同時用同一份資料
+        (home / "knock").write_text(dt.datetime.now().isoformat(), encoding="utf-8")
+        return 0
     try:
         path, key = vault.unlock(home)
     except vault.CannotOpen as e:
@@ -1536,12 +1681,17 @@ def main():
     db = DB(path, key)
     plans.recover(db)
     base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parents[2]
-    w = Main(db, home, base)
+    asleep = "--tray" in sys.argv and db.get("standby") in ("1", "2")
+    w = Main(db, home, base, asleep=asleep)
     w.resize(1360, 860)
-    w.show()
+    if not asleep:
+        w.show()
+    if db.get("standby") == "2" and getattr(sys, "frozen", False) and sys.executable.lower() not in starts_itself().lower():
+        autostart(True)                                 # 換過資料夾：把開機啟動改到現在這一支
     tidy_here(app)
     stay.keep_clipboard(app)
     w.watch_net()
+    w.watch_reminders(home)
     if os.environ.get("BUTLER_SELFTEST"):
         return selftest(app, w, Path(os.environ["BUTLER_SELFTEST"]))
     return app.exec()
