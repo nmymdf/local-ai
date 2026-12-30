@@ -463,6 +463,21 @@ def _by_rule(text) -> str:
     return re.sub(r"(今天|明天|大後天|後天|(?:下下|下|這|本)個?(?:週|周|星期|禮拜)[一二三四五六日天])[是為（(，, ]*((?:\d{4}\s*[-年/]\s*)?\d{1,2}\s*[-月/]\s*\d{1,2}\s*[日號]?)", ok, text)
 
 
+_EXT = r"\.(?:jpe?g|png|gif|bmp|webp|tiff?|hei[cf]|mp4|mov|avi|mkv|mp3|wav|m4a|flac|pdf|docx?|xlsx?|pptx?|txt|csv|zip|rar|7z|exe|msi|eml|pst|html?)(?![A-Za-z0-9])"
+
+
+def made_up_files(answer, evidence) -> list[str]:
+    """回答裡的檔名，查到的資料裡沒有：是編的。"""
+    e, out = evidence.lower(), []
+    for m in re.finditer(rf"([A-Za-z0-9_\-]+(?:[ .()（）\-][A-Za-z0-9_\-()（）]+)*|[\u3400-\u9fff]{{2,}}[ \d()（）]*)({_EXT})", answer, re.I):
+        name, ext = m[1], m[2].lower()
+        tail = name if name[0] < "\u3000" else name[-3:]
+        edge = r"(?<![a-z0-9_])" if tail[0] < "\u3000" else ""               # 「1.jpg」不可以算在「IMG_001.jpg」裡面
+        if not any(re.search(edge + re.escape((x + ext).lower()), e) for x in (tail, tail.split(" ")[-1])):
+            out.append(m[0])
+    return list(dict.fromkeys(out))
+
+
 def no_proof(answer, evidence) -> list[str]:
     """回答裡有、但查到的資料裡沒有的日期、時間、金額、電話。"""
     answer = _by_rule(answer)
@@ -473,7 +488,7 @@ def no_proof(answer, evidence) -> list[str]:
     fine = set(ns) | {round(x + y, 4) for x in ns for y in ns} | {round(abs(x - y), 4) for x in ns for y in ns} | {round(sum(ns), 4)}
     out += [f"{x:,.10g}" for x in sorted(a["nums"] - fine) if not (1900 < x < 2100) and not any(str(int(x)) in p for p in e["phones"])]
     raw = re.sub(r"\D", "", evidence)
-    return out + sorted(p for p in a["phones"] - e["phones"] if p not in raw)
+    return made_up_files(answer, evidence) + out + sorted(p for p in a["phones"] - e["phones"] if p not in raw)
 
 
 # ---------------------------------------------------------------- 做不到的事，不准說做得到

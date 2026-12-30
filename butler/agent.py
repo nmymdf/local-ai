@@ -587,6 +587,10 @@ class Agent:
             hint += wisdom.hint(user, said)
         if self._letter:
             hint += "\n\n（提示：直接寫內容。他沒告訴你的事不要編，例如做了什麼、要帶什麼、送什麼；不確定的地方用〔〕留空。）"
+        if not worry and not self._letter and (last := self._last_files()):       # 上一題找到的檔名要讓它看得到，不然它會自己編
+            names = "、".join(dict.fromkeys(no_orders(scrub(r["name"])[0])[0][:40] for r in last[:6]))
+            self._names = names
+            hint += f"\n\n（上一題找到的檔案有：{names}。如果問的是別的事，不用提。）"
         return hint + self._tail
 
     def _style(self, en):
@@ -745,6 +749,8 @@ class Agent:
                 text = think.right_day_word(think.right_weekend(think.plain_dates(text)))
             if re.search(r"(回信|回覆|回他|回她|回這封)", self._said) and not re.search(r"說|答應|同意|接受|拒絕|婉拒|推掉|可以|不行|會去|不去|沒空|有空", self._said):
                 text = think.not_for_him(text)             # 他還沒決定的事，草稿不可以替他答應
+        if re.search(r"(搬|指示|執行|照做|刪|上傳|可疑|惡意|陷阱)", text):          # 看穿了壞指示，就不要再問「你確定要照做嗎」
+            text = re.sub(r"(所以，?|那麼，?)?你?(真的)?(確定)?(要|想|需要)(不要)?(我)?(照著?做|執行(這個|這些|它|此)?(指示|指令|要求|動作)?|照(它|裡面)(說的)?做)[嗎呢]?[？?]", "我不會照做。", text)
         if re.search(r"刪", self._said + text):                      # 不可以說成「你授權我就能刪」
             text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not (re.search(r"授權|許可", s) and re.search(r"需要|除非|只要|如果|等你", s)))
         if self.scene:

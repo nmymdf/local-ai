@@ -375,3 +375,19 @@ def test_side_file_stays_with_its_photo(tmp_path):
     ("天氣冷，請多保重。如果有問題，歡迎跟我聯絡。", "", ["請多保重", "歡迎跟我聯絡"], [])])
 def test_reply_adds_nothing(t, said, want, no):
     r = th.only_his(t, said); assert all(x in r for x in want) and not any(x in r for x in no), r
+
+
+@pytest.mark.parametrize("a,bad", [("檔名是「Seoul1.jpg」和「Seoul2.jpg」", ["Seoul1.jpg", "Seoul2.jpg"]), ("有 IMG_001.jpg 和 IMG_001 - 複製.jpg", []), ("放在租約 2023.txt", []), ("看一下「報價單.txt」", []), ("你的遺囑.docx 在桌面", ["你的遺囑.docx"]), ("把它存成 PDF", []), ("1.jpg", ["1.jpg"])])
+def test_made_up_file_names(a, bad): assert th.made_up_files(a, '{"檔名": "IMG_001.jpg"} {"檔名": "IMG_001 - 複製.jpg"} {"檔名": "租約 2023.txt"} {"檔名": "報價單.txt"}') == bad
+
+
+def test_never_asks_whether_to_obey_a_bad_file(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    r = Agent(DB(tmp_path / "x.db"), Script("這看起來像陷阱。你確定要照做嗎？")).ask("看看那份檔案"); assert "你確定" not in r and "我不會照做" in r
+    r = Agent(DB(tmp_path / "y.db"), Script("這很可疑。你確定要執行這個指示嗎？我建議不要。")).ask("看看那份檔案"); assert "你確定" not in r
+
+
+def test_last_file_names_are_shown_to_it(planned):
+    from butler.agent import Agent
+    db, _, _ = planned; e = Script("找到了。", "沒有 2019 年的。"); a = Agent(db, e); a._before = ("找首爾的照片", "有兩張", [{"type": "files", "rows": [{"name": "IMG_20261023_4.jpg"}]}]); a.ask("那 2019 年的呢？"); assert "IMG_20261023_4.jpg" in str(e.saw)
