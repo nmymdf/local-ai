@@ -510,7 +510,7 @@ def test_table_from_papers_is_looked_up(papers, tmp_path, monkeypatch):
 
 def test_before_a_trip_is_common_sense(papers):
     from butler.agent import Agent
-    e = Script("關瓦斯\n關水"); Agent(papers[0], e).ask("我要出國五天，出門前家裡要檢查什麼？"); assert "八到十二項" in str(e.saw) and "程式已經照他的話" not in str(e.saw)
+    e = Script("關瓦斯\n關水"); Agent(papers[0], e).ask("我要出國五天，出門前家裡要檢查什麼？家裡有狗"); assert "八到十二項" in str(e.saw) and "程式已經照他的話" not in str(e.saw)
 
 
 def test_letter_says_what_he_asked_and_nothing_else(tmp_path):
@@ -597,7 +597,7 @@ def test_does_what_it_can_then_says_it_cannot_send(papers):
 def test_home_check_list_has_the_important_ones_and_does_not_search(papers):
     from butler.agent import Agent
     e = Script(("search_inside", {"words": ["出國"]}), "1. 瓦斯總開關關掉\n2. 冰箱會壞的清掉"); c = []
-    r = Agent(papers[0], e).ask("我要出國五天，出門前家裡要檢查什麼？", on_card=c.append); assert "瓦斯總開關" in e.saw[0] and "不用查電腦" in e.saw[1] and not c and "瓦斯" in r
+    r = Agent(papers[0], e).ask("我要出國五天，出門前家裡要檢查什麼？家裡有狗", on_card=c.append); assert "瓦斯總開關" in e.saw[0] and "不用查電腦" in e.saw[1] and not c and "瓦斯" in r
 
 
 def test_a_notice_in_the_mail_counts_as_something_next_week():
@@ -828,7 +828,7 @@ def test_yearly_difference_is_worked_out():
 def test_draft_reply_makes_no_excuses():
     from butler.letters_ai import plain_reply
     r = plain_reply("您好，估價單已收到，總價 12,000 元我們先暫存檔。關於是否接受此報價，我目前還需要內部討論，所以暫時無法立即回覆。預計在〔時間〕前會再與您確認後續安排。感謝您的耐心等待，也請您不用急著收到我的最終決定。\\n此致 敬禮，Archie".replace("\\n", chr(10)))
-    assert "估價單已收到" in r and "內部" not in r and "耐心" not in r and "最終決定" not in r and "〔時間〕" in r and r.endswith("Archie")
+    assert "估價單已收到" in r and "暫存" not in r and "總價 12，" not in r and "內部" not in r and "耐心" not in r and "最終決定" not in r and "〔時間〕" in r and r.endswith("Archie")
     r = plain_reply("謝謝你的邀約，週六六點我〔可以／沒辦法〕過去，請你斟酌我的狀況再決定。若我那天無法出席，我會再另外找時間補上。期待能和你相聚。")
     assert r == "謝謝你的邀約，週六六點我〔可以／沒辦法〕過去。期待能和你相聚。"
 
@@ -842,3 +842,17 @@ def test_letter_is_signed_with_his_name(db):
     from butler.agent import Agent
     a = Agent(db, Script("女兒：\\n\\n過年等你回來。\\n\\n爸爸/媽媽（請你選一個）".replace("\\n", chr(10))))
     r = a.ask("幫我寫一封短短的信給女兒，說過年等她回來"); assert "媽媽" not in r and "選一個" not in r and "過年等你回來" in r
+
+
+def test_thousands_comma_is_not_a_pause():
+    from butler.letters_ai import plain_reply
+    assert plain_reply("總價 12,000 元，我們需要內部討論。") == "總價 12,000 元。"
+    assert "12,000 元" in th.only_his("收到估價單，總價 12,000 元，請你明天回覆。")
+
+
+def test_common_lists_come_from_the_program(db):
+    from butler.agent import Agent
+    a = Agent(db, None); r = a.ask("我要出國五天，出門前家裡要檢查什麼？"); assert "1. 瓦斯" in r and "10. " in r
+    r = a.ask("出國五天要帶什麼？"); assert "護照" in r
+    from butler import wisdom
+    for q in ("那天停水，我要先準備什麼？我忘了是哪一天", "我帶孫子出國要帶什麼？", "過年要不要回南部？", "出國要帶的東西做成 Excel"): assert wisdom.told(q) == "", q

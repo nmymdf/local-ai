@@ -996,14 +996,14 @@ def only_his(t, said="") -> str:
     said, out = inside.norm(said), []
     for s in re.findall(r"[^。！？\n]*[。！？\n]?", t):
         keep = []
-        for p in re.findall(r"[^，,；;]+[，,；;]?", s):
+        for p in re.findall(r"(?:[^，,；;]|(?<=\d),(?=\d))+[，,；;]?", s):
             hit = None if _POLITE.search(p) or "〔" in p else _ASK_BACK.search(p) or _PROMISE.search(p)
             if not hit or hit[3] in said:                     # 他自己交代要說的，留著
                 keep.append(p)
         body = "".join(keep)
         if not body.strip():
             out.append("\n" if s.endswith("\n") else "")
-        elif len(keep) < len(re.findall(r"[^，,；;]+[，,；;]?", s)):
+        elif len(keep) < len(re.findall(r"(?:[^，,；;]|(?<=\d),(?=\d))+[，,；;]?", s)):
             left = re.sub(r"[，,；;]\s*$", "", body.rstrip("。！？\n")).strip()
             # 只剩「如果時間有衝突」「關於這件事」這種半句，也拿掉
             out.append("" if re.match(r"(如果|若|假如|關於|因為|為了|以便|等|待)", left) or len(left) < 4 else left + "。")

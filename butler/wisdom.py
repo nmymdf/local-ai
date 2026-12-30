@@ -129,3 +129,13 @@ _L = tuple((n, re.compile(rx), pts) for n, rx, pts in LISTS)
 def listing(user) -> str:
     got = next((pts for _, rx, pts in _L if rx.search(user)), None)
     return "一定要有的：" + "、".join(got) + "。可以再加一兩項適合他的，不確定的不要加。" if got else ""
+
+
+def told(user) -> str:
+    """「我要出國五天，出門前家裡要檢查什麼？」：單純問有哪些的，直接給清單，不用等模型。有別的要求（做成表格、幾歲的人、比較）就不接。"""
+    if len(user) > 32 or not re.search(r"(什麼|哪些)(東西|事情?)?(呢|啊)?[？?。 ]*$", user) or re.search(r"為什麼|表格|excel|word|存成|比較|孫|媽|爸|太太|狗|貓|寫", user, re.I):
+        return ""
+    got = next(((n, pts) for n, rx, pts in _L if rx.search(user)), None)
+    if not got:
+        return ""
+    return "可以照這張清單，一項一項看：\n" + "\n".join(f"{i}. {p}" for i, p in enumerate(got[1], 1)) + "\n\n要存起來的話，跟我說「存成 Word」；想加什麼也可以跟我說。"

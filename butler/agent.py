@@ -334,6 +334,9 @@ class Agent:
         if not self.scene and not hidden and (msg := self._add_shown(clean)):       # 「這兩張單子加起來多少」
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not hidden and not care.risky(clean) and (msg := wisdom.told(clean)):       # 「出門前家裡要檢查什麼」
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and (msg := think.that_day(clean, self.history) or self._where(clean, on_card) or self._did(clean) or think.unseen(self.db, clean)):
             on_text(msg)
             return self._finish(clean, msg)
@@ -647,6 +650,7 @@ class Agent:
         if play:
             msgs[0]["content"] = practice.guide(self.scene, self.db)
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
+        refused = False
         self._noted, checked, asked, plan, self._papers = False, False, False, None, False
         self._proof, found, fixed, self._doubt = [], None, False, False                       # 這一輪查到的資料：回答裡的數字、日期都要對得到
         if not play and not worry and not self._plan_list and (when := think.asks_ahead(user)):    # 問接下來有什麼事：行事曆、信、文件都先由程式看過，不靠模型記得要看
@@ -684,7 +688,7 @@ class Agent:
         def show(t):
             on_text(self._live(scrub(tw(t))[0], looked))
         for step in range(self.MAX_STEPS):
-            r = self.engine.chat(msgs, specs(self.db) if step < self.MAX_STEPS - 1 and not play else None, show, stop, max_tokens=1200)
+            r = self.engine.chat(msgs, specs(self.db) if step < self.MAX_STEPS - 1 and not play and not (self._plan_list and refused) else None, show, stop, max_tokens=1200)
             if stop():
                 return tw(r["text"]) or "（已停止）"
             if not play and not r["calls"] and not nudged and not (done & {"calendar_add", "remember"}) and self._says_noted(r["text"]) and (self._advice or not self._wants_note(user)):
@@ -763,7 +767,7 @@ class Agent:
                 elif c["name"] == "remember" and not re.search(r"記(住|得|下|一下|起來|著)|別忘|不要忘|以後|之後都|remember|don't forget", user, re.I):
                     res, card = {"error": "對方沒有要你記。不要記，也不要說記好了，直接回答他。"}, None       # 沒說要記的事，不可以偷偷記
                 elif self._plan_list and c["name"] not in ("calculate", "date_math"):
-                    res, card = {"error": "這題不用查電腦，也不要提到查了什麼。直接列出清單。"}, None
+                    res, card, refused = {"error": "這題不用查電腦，也不要提到查了什麼。直接列出清單。"}, None, True       # 下一步就不給工具，免得它跟他解釋工具的事
                 elif planned and c["name"] in ("suggest_plan", "propose_move"):
                     res, card = {"error": "計畫已經列好了，一次一份就好。請直接回答，請對方看計畫。"}, None
                 else:
@@ -1106,6 +1110,7 @@ class Agent:
         if not self.scene:
             text = think.cannot(think.right_age(text, self._known()))
             text = think.just_listen(self._said, think.no_inside_names(text))
+            text = re.sub(r"[^。！？\n]*系統(提示|檢查|告訴)我[^。！？\n]*[。！？]?\s*", "", text) or text          # 程式跟它說的話，他看不到也不用知道
             text = think.yearly_more(self._said, text) or text
             text = re.sub(r"(?m)^\s*(?:看來|目前)?[^。\n]{0,8}電腦裡沒有(?:這份|這張|相關的?)清單[^。\n]*。\s*(?=\S)", "", text) if self._plan_list else text
             text = re.sub(r"(那(麼)?)?(我)?(先)?(就)?(按照?|依照?|根據)(你|您)?(給|提供)的?(我)?的?提示[，,]\s*(我)?(先)?", "我", text)       # 提示是程式給它的，不是他給的

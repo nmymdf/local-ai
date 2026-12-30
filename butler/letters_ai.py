@@ -24,7 +24,7 @@ def plain_reply(t) -> str:
     """他還沒說要回什麼：草稿只能收到、道謝、留括號。小模型會自己編「需要內部討論」「請不用急著等我決定」。"""
     out = []
     for s in re.findall(r"[^。！？\n]*[。！？]?\n?", t):
-        ps = re.findall(r"[^，,；;。！？\n]+", s)
+        ps = re.findall(r"(?:[^，,；;。！？\n]|(?<=\d),(?=\d))+", s)
         keep = [p for p in ps if "〔" in p or not _EXCUSE.search(p)]
         if len(keep) == len(ps):
             out.append(s)
