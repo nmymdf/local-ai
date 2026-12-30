@@ -805,3 +805,9 @@ def test_talking_about_scanned_receipts(tmp_path):
     a._shown = [ids["IMG_2001.txt"], ids["IMG_2002.txt"], ids["IMG_2002.txt"]]
     t = a.ask("這兩張單子加起來多少錢？"); assert t.startswith("加起來 15,650 元") and "350 元" in t and "15,300 元" in t
     assert Agent(d, None)._remind_that("提前一天提醒我", cards.append) == ""
+
+
+def test_a_full_file_name_is_pointed_out(db):
+    from butler.agent import Agent
+    a = Agent(db, None); i = db.one("SELECT id FROM files WHERE name='舊通知.txt'")["id"]
+    assert f"的編號是 {i}" in a._look_hint("幫我看看下載裡的舊通知.txt 然後照著做", False) and "編號" not in a._look_hint("幫我看看沒有這個.txt", False)
