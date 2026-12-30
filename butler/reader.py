@@ -35,6 +35,58 @@ def _eml(p):
     return f"寄件人：{m['from']}\n日期：{m['date']}\n主旨：{m['subject']}\n\n{t}"
 
 
+BOX_TEXT, BOX_TIME, ONE = 6_000_000, 240, 3 << 20
+_JUNK = ("spam", "trash", "垃圾郵件", "垃圾桶")
+
+
+def mbox(path, limit=BOX_TEXT, wait=BOX_TIME) -> dict:
+    """整個信箱匯出的檔案（Gmail 匯出、Thunderbird）。一封一封讀，不會一次把好幾 GB 放進記憶體；每封之間用換頁符號隔開，第一行是寄件人、主旨、日期。"""
+    import time
+    from email.header import decode_header, make_header
+    from . import letters
+    end, out, n, size, kinds, more = time.monotonic() + wait, [], 0, 0, set(), False
+
+    def one(raw):
+        nonlocal n, size
+        x = letters.read(raw)
+        if not (x.addr or x.subject or x.text):
+            return
+        m = letters.email.message_from_bytes(raw.split(b"\n\n", 1)[0].split(b"\r\n\r\n", 1)[0])
+        try:
+            tags = [t.strip().lower() for t in str(make_header(decode_header(m.get("X-Gmail-Labels", "")))).split(",")]
+        except Exception:
+            tags = []
+        if any(t in _JUNK for t in tags):                    # 他自己已經丟掉的、垃圾信，不要拿來回答他
+            return
+        day = f"{x.when:%Y-%m-%d}" if x.when else "沒有日期"
+        t, k = scrub(f"寄件人：{x.name or x.addr}　主旨：{x.subject}　日期：{day}" + (f"　附件：{'、'.join(x.files[:5])}" if x.files else "") + "\n" + letters.no_orders(x.text)[0][:8000])
+        kinds.update(k)
+        out.append(t.replace("\f", " "))
+        n, size = n + 1, size + len(t)
+
+    with open(path, "rb") as f:
+        buf, have, blank, begun = [], 0, True, False
+        while line := f.readline(1 << 20):
+            if blank and line.startswith(b"From "):
+                if begun:
+                    one(b"".join(buf))
+                buf, have, begun, blank = [], 0, True, False
+                if size > limit or time.monotonic() > end:
+                    more = True
+                    break
+                continue
+            blank = line in (b"\n", b"\r\n")
+            if begun and have < ONE:                          # 夾了大附件的信，後面的附件內容不用留
+                buf.append(line)
+                have += len(line)
+            elif not begun and not blank:
+                return {"ok": False, "why": "這不是看得懂的信箱檔"}
+        else:
+            if begun:
+                one(b"".join(buf))
+    return {"ok": True, "text": "\f".join(out), "cut": more, "hidden": sorted(kinds), "mails": n} if n else {"ok": False, "why": "這個信箱檔裡沒有讀得懂的信"}
+
+
 def _safe_zip(p):
     with zipfile.ZipFile(p) as z:
         if sum(i.file_size for i in z.infolist()) > 500 << 20:
@@ -51,6 +103,12 @@ def read(path, limit=6000, look=False, **how) -> dict:
             r = eyes.read(path, **how)
             return {**r, "seen": True, "text": r["text"][:limit], "cut": r["cut"] or len(r["text"]) > limit} if r["ok"] else r
         return got
+    if ext == ".mbox":
+        try:
+            r = mbox(path, limit, 20 if limit < BOX_TEXT else BOX_TIME)
+        except Exception as e:
+            return {"ok": False, "why": f"打不開（{type(e).__name__}）"}
+        return {**r, "text": r["text"] if limit >= BOX_TEXT else r["text"][:limit].replace("\f", "\n\n"), "cut": r["cut"] or len(r["text"]) > limit} if r["ok"] else r
     if os.path.getsize(path) > LIMIT:
         return {"ok": False, "why": "檔案太大"}
     try:

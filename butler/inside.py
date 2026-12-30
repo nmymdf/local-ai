@@ -14,8 +14,9 @@ from pathlib import Path
 from . import words as wordbook
 from .scan import Stopped
 
-KINDS = (".txt", ".md", ".csv", ".pdf", ".docx", ".xlsx", ".xlsm", ".doc", ".xls", ".ppt", ".pps", ".pptx", ".eml")
+KINDS = (".txt", ".md", ".csv", ".pdf", ".docx", ".xlsx", ".xlsm", ".doc", ".xls", ".ppt", ".pps", ".pptx", ".eml", ".mbox")
 BIG = 60 << 20
+HUGE = 20 << 30              # 整個信箱匯出的檔案常常好幾 GB，一封一封讀
 # 一般的照片不看（太多、太慢），只看名字或資料夾像是「紙張」的
 PAPER = "收據 發票 掃描 證件 證書 證明 名片 帳單 保單 保固 契約 合約 租約 診斷 處方 藥袋 病歷 報告 成績 執照 駕照 護照 存摺 權狀 公文 通知 說明書 菜單 scan receipt invoice".split()
 LOOK_PAGES, LOOK_TIME = 10, 15 * 60       # 每份最多看幾頁；一次最多花多久，剩下的下次掃描接著看
@@ -92,15 +93,18 @@ class Reader:
         threading.Thread(target=pump, args=(self.p.stdout, self.q), daemon=True).start()
 
     def read(self, path, limit=MOST) -> dict:
+        from . import reader
+        if path.lower().endswith(".mbox"):
+            return self.send({"path": path, "limit": reader.BOX_TEXT}, reader.BOX_TIME + 60)
         return self.send({"path": path, "limit": limit})
 
-    def send(self, d) -> dict:
+    def send(self, d, wait=None) -> dict:
         if self.p is None:
             self._start()
         try:
             self.p.stdin.write(json.dumps(d).encode() + b"\n")
             self.p.stdin.flush()
-            line = self.q.get(timeout=self.wait)
+            line = self.q.get(timeout=wait or self.wait)
         except queue.Empty:
             self.close()
             return {"ok": False, "why": "讀太久，先跳過"}
@@ -120,8 +124,15 @@ class Reader:
 
 
 # ---------------------------------------------------------------- 建立
+def _mails(text):
+    """信箱檔：每一封分開切，每一段都帶著是誰寄的、哪一天，不會把兩封信混在一起。"""
+    for one in text.split("\f"):
+        head, _, body = one.partition("\n")
+        yield from (f"{head[:160]}\n{t}" for t in cut(body) or [""])
+
+
 def _keep(con, fid, text):
-    for k, t in enumerate(cut(text)):
+    for k, t in enumerate(_mails(text) if "\f" in text or text.startswith("寄件人：") and "　主旨：" in text[:300] else cut(text)):
         x = con.execute("INSERT INTO pieces(file,seq,text) VALUES(?,?,?)", (fid, k, t)).lastrowid
         con.execute("INSERT INTO grams(rowid,g) VALUES(?,?)", (x, " ".join(grams(t))))
 
@@ -167,8 +178,9 @@ def build(db, progress=lambda i, n: None, stop=lambda: False, read=None) -> dict
     """只看新的和改過的。中途停下來也沒關係，下次接著做。"""
     con = db.con
     marks = ",".join("?" * len(KINDS))
-    ok = f"f.locked='' AND f.size BETWEEN 1 AND {BIG} AND f.ext IN ({marks})"
-    keep = f"f.locked='' AND f.size BETWEEN 1 AND {BIG} AND (f.ext IN ({marks}) OR {_paper()})"
+    size = f"f.size BETWEEN 1 AND CASE f.ext WHEN '.mbox' THEN {HUGE} ELSE {BIG} END"
+    ok = f"f.locked='' AND {size} AND f.ext IN ({marks})"
+    keep = f"f.locked='' AND {size} AND (f.ext IN ({marks}) OR {_paper()})"
     # 改過的、鎖起來的、不該看的，舊內容先拿掉
     con.execute(f"DELETE FROM docs WHERE file NOT IN (SELECT f.id FROM files f JOIN docs d ON d.file=f.id WHERE {keep} AND d.size=f.size AND ABS(d.mtime-f.mtime)<0.001)", KINDS)
     con.commit()
@@ -222,6 +234,13 @@ def _around(text, ws, size=240):
     return ("…" if s else "") + text[s:s + size].strip() + ("…" if s + size < len(text) else "")
 
 
+def _part(f, p) -> str:
+    if f["ext"] != ".mbox":
+        return _around(p["text"], p["say"])
+    head, _, body = p["text"].partition("\n")                 # 信一定要連同是誰寄的、哪一天一起給
+    return f"{head}\n{_around(body, p['say'])}"
+
+
 def find(db, ws, top=6) -> list[dict]:
     """回傳最相關的幾份文件：{file, hit（符合的字）, parts:[片段]}。符合的字越多越前面。"""
     ws = [w for w in dict.fromkeys(str(w).strip() for w in ws) if grams(w)][:6]
@@ -253,7 +272,7 @@ def find(db, ws, top=6) -> list[dict]:
             continue
         if len(out) >= top:
             break
-        seen[key] = x = {"row": f, "same": 0, "hit": [w for w in ws if w in d["hit"]], "seen": bool((db.one("SELECT seen FROM docs WHERE file=?", (d["file"],)) or {"seen": 0})["seen"]), "parts": [_around(p["text"], p["say"]) for p in d["best"][:2]]}
+        seen[key] = x = {"row": f, "same": 0, "hit": [w for w in ws if w in d["hit"]], "seen": bool((db.one("SELECT seen FROM docs WHERE file=?", (d["file"],)) or {"seen": 0})["seen"]), "parts": [_part(f, p) for p in d["best"][:4 if f["ext"] == ".mbox" else 2]]}
         out.append(x)
     return out
 
