@@ -152,6 +152,43 @@ def to_answer(db, user):
     return None
 
 
+_BAD = re.compile(r"(可疑|詐騙|釣魚|假|奇怪|騙人|有問題)的?.{0,3}(信|郵件|mail)|(信|郵件).{0,8}(可疑|詐騙|釣魚|是假的|騙人)", re.I)
+_REPLY = re.compile(r"(信|郵件).{0,8}(要|該|得|需要|等).{0,4}(回|處理)|(要|該|得|需要|等)我?.{0,3}(回|處理)的?.{0,3}(信|郵件)", re.I)
+_TOSS = re.compile(r"(把|將)?.{0,6}(廣告|垃圾|可疑|詐騙|沒用的?|不要的?)(信件?|郵件|mail).{0,6}(刪|丟|清)|(刪|丟|清)(掉|除|光|理|一下)?.{0,6}(廣告|垃圾|可疑|詐騙|沒用的?|不要的?)(信|郵件|mail)", re.I)
+
+
+def answer(db, user) -> tuple[str, list] | None:
+    """「有沒有可疑的信」「哪些信要我回」「把廣告信刪掉」：照分類好的直接回答。小模型要想兩分鐘，還會把理由說錯。"""
+    if len(user) > 26 or re.search(r"怎麼|如何|為什麼|是真的嗎|這封|那封|寫|擬|說我|說可以|記住|的內容", user) or not db.one("SELECT 1 FROM boxes"):
+        return None
+    toss = _TOSS.search(user)
+    asks = re.search(r"哪|什麼|有沒有|有嗎|幾封|列|多少|看", user)
+    if toss:
+        g = "可疑" if re.search(r"可疑|詐騙", toss[0]) else "廣告"
+    elif asks and _BAD.search(user):
+        g = "可疑"
+    elif asks and _REPLY.search(user):
+        g = "要處理"
+    else:
+        return None
+    rows = listing(db, g)
+    if g == "要處理":
+        rows += [r for r in listing(db) if r["reply"] and not r["answered"] and group(r) not in ("可疑", "廣告", "要處理")]
+    say = {"可疑": "可疑的信", "廣告": "廣告信", "要處理": "要你回或要處理的信"}[g]
+    if not rows:
+        return f"收進來的信裡，沒有{say}。" + ("不過我只是照特徵判斷，要你給密碼、卡號或匯款的，都不要理。" if g == "可疑" else ""), []
+    who = lambda r: f"{letters.no_orders(r['name'])[0] or r['addr']}：{letters.no_orders(r['subject'])[0]}"
+    card = [{"type": "mails", "total": len(rows), "rows": [{"who": r["name"] or r["addr"], "subject": r["subject"], "grp": group(r), "due": r["due"], "day": r["day"][:10]} for r in rows[:8]]}]
+    if toss:
+        return f"有 {len(rows)} 封{say}。我不能自己丟，要你來按：到左邊「信件」，選「{g}」，勾選要丟的，再按「丟到垃圾桶」。丟了還可以搬回來。\n" + "\n".join("・" + who(r) for r in rows[:8]) + (f"\n・還有 {len(rows) - 8} 封" if len(rows) > 8 else ""), card
+    def one_(r):
+        more = "，".join(map(str, why(r)[:2])) if g == "可疑" else (f"{int(r['due'][5:7])} 月 {int(r['due'][8:10])} 日前" if r["due"] else "")
+        return "・" + who(r) + (f"\n　{more}" if more else "")
+    out = f"有 {len(rows)} 封{say}：\n" + "\n".join(one_(r) for r in rows[:10]) + (f"\n・還有 {len(rows) - 10} 封" if len(rows) > 10 else "")
+    out += "\n\n這些信不要點連結、不要開附件、不要回。真的擔心帳戶有事，自己查官方電話打去問，或打 165。" if g == "可疑" else "\n\n要我幫你擬回信的話，說「幫我回信給誰，說什麼」。"
+    return out, card
+
+
 def group(r) -> str:
     g = r["mine"] or r["grp"]
     return "通知" if g == "要處理" and r["answered"] else g          # 回過了，就不用再處理

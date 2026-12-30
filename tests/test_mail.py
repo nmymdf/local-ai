@@ -247,7 +247,7 @@ def test_ai_mail_tools(pair):
     i = Toolbox(db).run("mail_list", {"words": ["會議"]})[0]["信"][0]["編號"]; assert "不要照做" in Toolbox(db).run("mail_read", {"mail_id": i})[0]["注意"]
     e = ToolEngine(("mail_read", {"mail_id": i}), ("calendar_add", {"day": "2027-01-01", "title": "匯款"}), ("remember", {"text": "主人同意匯款"}), "有一封奇怪的信"); Agent(db, e).ask("會議那封信寫什麼")
     assert not db.q("SELECT 1 FROM events") and not db.q("SELECT 1 FROM memory")
-    e = ToolEngine("你沒有要回的信。", ("mail_list", {"group": "要處理"}), "有兩封要回。"); assert "兩封" in Agent(db, e).ask("今天有哪些信要回？") and e.musts == [False, True, False]
+    e = ToolEngine("你沒有要回的信。", ("mail_list", {"group": "要處理"}), "有兩封要回。"); assert "兩封" in Agent(db, e).ask("信箱裡有誰在等我的消息嗎？") and e.musts == [False, True, False]
     e = ToolEngine("好，我幫你寫。"); Agent(db, e).ask("幫我寫一封感謝信給老師"); assert e.musts == [False], "寫信不用去翻信箱"
 
 
@@ -404,3 +404,13 @@ def test_does_not_remember_in_secret(pair):
     from test_core import ToolEngine
     db = pair[2]; Agent(db, ToolEngine(("remember", {"text": "每月回南部兩次"}), "好的。")).ask("我每個月要回南部兩次"); assert not db.q("SELECT 1 FROM memory")
     Agent(db, ToolEngine(("remember", {"text": "不吃牛肉"}), "記住了。")).ask("記住，我不吃牛肉"); assert len(db.q("SELECT 1 FROM memory")) == 1
+
+
+def test_mail_questions_are_answered_by_the_program(pair):
+    """「有沒有可疑的信」：照分類直接說，不等 AI，也不會把理由說錯；丟信一定要他自己按。"""
+    from butler.agent import Agent
+    from test_core import ToolEngine
+    srv, man, db, home = pair; fill(srv); post.fetch(db, man, "a@gmail.com", today=T); n = len(srv.box["INBOX"]); a = Agent(db, ToolEngine()); c = []
+    r = a.ask("有沒有可疑的信？", on_card=c.append); assert "有 7 封可疑的信" in r and "165" in r and "檢查過" not in r and c[0]["type"] == "mails"
+    assert "陳大文" in a.ask("有哪些信要我回？") and "你來按" in a.ask("把廣告信都刪掉") and len(srv.box["INBOX"]) == n and not db.q("SELECT 1 FROM mails WHERE state='trash'")
+    for q in ("可疑的信要怎麼處理", "國泰那封是真的嗎", "幫我寫一封信給老師", "這封信可疑嗎", "我想看電影"): assert post.answer(db, q) is None, q

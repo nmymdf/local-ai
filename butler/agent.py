@@ -327,6 +327,12 @@ class Agent:
         if not self.scene and (msg := self._change_plan(clean, on_card)):       # 「只要 2015 年的就好」
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not care.risky(clean) and (f := post.answer(self.db, clean)):       # 「有沒有可疑的信」
+            for c in f[1]:
+                on_card(c)
+            self.looked = 6
+            on_text(f[0])
+            return self._finish(clean, f[0])
         if not self.scene and not care.risky(clean) and (f := think.outlay(self.db, clean)):       # 「我一年的固定支出有哪些」
             for c in f[1]:
                 on_card(c)
