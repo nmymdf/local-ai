@@ -36,7 +36,7 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 ## 程式
 butler/：guard 路徑保護｜sensitive 遮號碼｜netguard、firewall 擋網路｜db SQLite｜classify 分類｜dates 日期｜scan 掃描與重複｜plans 計畫／同意／搬／復原／斷電修復｜
 organize 產生建議｜reader 讀文件｜tools AI 工具｜llm 連 llama-server｜agent 對話｜rules 沒有模型時的基本對話｜ui/ 畫面
-模型：Qwen3.5-4B-Q4_K_M.gguf（unsloth，Apache-2.0，2,740,937,888 bytes）。引擎：llama.cpp llama-server；GTX 1050 Ti 是 Pascal，**CUDA 13 不支援，要用 CUDA 12 或 Vulkan 版**。
+**模型（Archie 12/30 決定）：他的電腦統一用 Qwen3.5-9B-Q4_K_M.gguf（5.68 GB），和紫微斗數、影音工坊共用同一個檔，不再用 4B。** 換成 9B 後要重跑 eval_model、eval_hard，並請他在自己的電腦量速度；太慢就老實告訴他，由他決定，不要自己換回小的。原本用的是 Qwen3.5-4B-Q4_K_M.gguf（2,740,937,888 bytes）。引擎：llama.cpp llama-server；GTX 1050 Ti 是 Pascal，**CUDA 13 不支援，要用 CUDA 12 或 Vulkan 版**。
 
 ## 測試（每次改完都要跑，全部過才算完成）
 - `python -m pytest -q tests`
