@@ -302,6 +302,9 @@ class Agent:
             msg = CAN + ("" if self.db.one("SELECT 1 FROM files") else "\n\n先到左邊「我的硬碟」加入一個資料夾，我看過之後才找得到裡面的東西。")       # 會做什麼由程式說，不讓小模型自己講多或講少
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and (msg := self._where(clean, on_card) or self._did(clean)):
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and (msg := self._change_plan(clean, on_card)):       # 「只要 2015 年的就好」
             on_text(msg)
             return self._finish(clean, msg)
@@ -382,7 +385,10 @@ class Agent:
                 if len(t) > 31 and not re.search(r"\d{2,}\s*[個項樣列筆種]|[三四五六七八九]十", want):
                     t = t[:31]                               # 沒說要幾樣的，三十樣就很多了
                 text = "\n".join("｜".join(r) for r in t)     # 畫面上看到的跟存進檔案的一樣
-            text += "\n\n" + self._store(job[0], want, text, cards, on_card)
+            if job[0] == "xlsx" and len(hands.table(text)) < 2 and not any(c["type"] in ("files", "events", "mails") for c in cards) or re.match(r"(抱歉|對不起|我(無法|沒辦法|不能|找不到)|這件事我這裡沒有記錄)", text.strip()):
+                text += "\n\n（沒有做出內容，所以我沒有存檔。）"            # 寧可不存，也不要存一個沒用的檔案
+            else:
+                text += "\n\n" + self._store(job[0], want, text, cards, on_card)
             on_text(text)
         return self._finish(clean, text)
 
@@ -542,7 +548,7 @@ class Agent:
         elif not play and not worry and self._asking and not self._advice and not self._plan_list and (got := think.look_up(self.db, user)):
             on_step("翻文件和信")
             (data, more), how = got, ""
-        elif not play and not worry and self._letter and re.search(r"租約|合約|保單|文件|帳單|通知|報告|紀錄|記錄|重點|那份|這份", user) and (got := think.look_up(self.db, user)):       # 「把租約的重點寫成信」：先翻租約
+        elif not play and not worry and (self._letter or form and not self._plan_list) and re.search(r"單|表|費|金額|租約|合約|保單|文件|帳單|通知|報告|紀錄|記錄|重點|那份|這份", user) and (got := think.look_up(self.db, user)):       # 「把租約的重點寫成信」：先翻租約
             on_step("翻文件")
             (data, more), how = got, "（資料裡有的日期、金額、名字直接寫進信裡，不要留空；資料沒有的才用〔〕。）"
         else:
@@ -672,7 +678,7 @@ class Agent:
         self._tail = self._style(en)
         if not worry and not self._hint:
             hint += wisdom.hint(user, said)
-        self._plan_list = bool(re.search(r"(待辦|準備|採購|購物|打包|行李|要帶|要買|要準備|檢查)的?(東西|事情|事項)?的?(清單|表)|清單.{0,6}(過年|旅行|出國|搬家)", user)) and not re.search(r"我的待辦|有哪些", user)
+        self._plan_list = bool(re.search(r"(出國|旅行|旅遊|搬家|過年|颱風|地震|露營|出門|住院|開刀|面試|喝喜酒|喜宴|新家|寶寶).{0,18}(檢查|準備|帶|買|注意|做)(些|點)?什麼|(待辦|準備|採購|購物|打包|行李|要帶|要買|要準備|檢查)的?(東西|事情|事項)?的?(清單|表)|清單.{0,6}(過年|旅行|出國|搬家)", user)) and not re.search(r"我的待辦|有哪些", user)
         if self._plan_list and not worry:
             self._docs, self._mail = False, False
             hint = "\n\n（提示：這是請你幫他想一份清單，不是查行事曆。直接列八到十二項具體的事，一項一行，照先後順序，不要用工具。）"
@@ -698,6 +704,34 @@ class Agent:
         ws = {w[i:i + 2] for w in s.split() for i in range(len(w) - 1)} - inside._COMMON
         known = "\n".join([*(m["content"] for m in self.history if m["role"] == "user"), *(r["text"] for r in self.db.q("SELECT text FROM memory"))])
         return not any(w in known for w in ws)
+
+    def _where(self, user, on_card) -> str:
+        """「保單放在哪裡」：直接說檔名和資料夾。"""
+        m = re.fullmatch(r"(小管家)?[，, ]*(請問)?(我的?|我們的?)?(?P<w>[^，,。？?]{2,20}?)(這|那)?(個|份|些)?(檔案|文件)?(是|都)?(放|存|收|擺)在(電腦)?(的)?(哪裡|哪兒|哪邊|哪個資料夾|什麼地方|哪)[呢啊]?[，,。？?！! ]*(幫我)?(打開|開)?(給我)?(看看|看)?[。？?！! ]*", user)
+        if not m or not self.db.one("SELECT 1 FROM files") or re.search(r"眼鏡|鑰匙|錢包|遙控|存摺|印章|手機|藥", m["w"]):
+            return ""
+        t = hands.target(self.db, m["w"])
+        rows = [dict(t["row"])] if "row" in t else [dict(r) for r in t.get("many", [])]
+        if not rows:
+            return ""
+        on_card({"type": "files", "total": len(rows), "bytes": sum(r["size"] for r in rows), "rows": rows})
+        at = lambda r: "最外層" if r["folder"] == r["root"] else os.path.relpath(r["folder"], r["root"])
+        return (f"在「{at(rows[0])}」資料夾，檔名是「{scrub(rows[0]['name'])[0]}」。" if len(rows) == 1 else
+                f"符合的有 {len(rows)} 個：\n" + "\n".join(f"・「{scrub(r['name'])[0]}」在「{at(r)}」" for r in rows[:8]) + (f"\n・還有 {len(rows) - 8} 個" if len(rows) > 8 else "")) + "\n按卡片上的「打開位置」就會跳到那裡" + ("，或跟我說「打開」加檔名。" if len(rows) > 1 else "，或跟我說「打開它」。")
+
+    def _did(self, user) -> str:
+        """「昨天我請你做了什麼」：看對話紀錄，不靠印象。"""
+        m = re.fullmatch(r"(小管家)?[，, ]*(?P<d>今天|昨天|前天|剛剛|剛才|這幾天|最近|上次)?我?(?P<e>今天|昨天|前天|剛剛|剛才|這幾天|最近|上次)?(我)?(請|叫|要|找|跟|讓|問|交代)(過)?你(幫我)?(做|說|問|處理|辦|幫忙|交代)?(了|過)?(哪些|什麼|些什麼)(事情?|忙)?[呢啊]?[。？?！! ]*", user)
+        if not m:
+            return ""
+        d, t = m["d"] or m["e"] or "最近", dt.date.today()
+        a, b = {"今天": (t, t), "剛剛": (t, t), "剛才": (t, t), "昨天": (t - dt.timedelta(days=1),) * 2, "前天": (t - dt.timedelta(days=2),) * 2}.get(d, (t - dt.timedelta(days=7), t))
+        rows = self.db.q("SELECT text,created FROM chat WHERE role='user' AND substr(created,1,10) BETWEEN ? AND ? ORDER BY id", (a.isoformat(), b.isoformat()))
+        rows = [r for r in rows if r["text"].strip() != user.strip()]
+        if not rows:
+            return f"{d}沒有你跟我說話的紀錄。"
+        one = lambda r: "・" + (r["created"][11:16] if a == b else f"{int(r['created'][5:7])}/{int(r['created'][8:10])} {r['created'][11:16]}") + "　" + re.sub(r"\s+", " ", r["text"])[:40] + ("…" if len(r["text"]) > 40 else "")
+        return f"{d}你跟我說過 {len(rows)} 件：\n" + "\n".join(one(r) for r in rows[-15:]) + (f"\n（只列最後 15 件。）" if len(rows) > 15 else "")
 
     def _change_plan(self, user, on_card) -> str:
         card = next((c for c in self._before[2] if c["type"] == "plan"), None)

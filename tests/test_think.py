@@ -470,3 +470,42 @@ def test_what_can_you_do_is_said_by_the_program(papers):
     from butler.agent import Agent
     for q in ("你能幫我做哪些事？", "你會做什麼", "你可以幫我做什麼", "你有什麼功能"): e = Script(); r = Agent(papers[0], e).ask(q); assert "提醒" in r and "不能寄信" in r and not e.saw, q
     e = Script("好。"); Agent(papers[0], e).ask("你覺得我做什麼運動好"); assert e.saw
+
+
+def test_what_he_told_me_comes_first(papers):
+    from butler.agent import Agent
+    db, _ = papers; e = Script("王師傅的電話是 0912-345-678。"); a = Agent(db, e); a.ask("幫我記下來：水電工王師傅電話 0912-345-678，修過廚房水管"); r = a.ask("上次修水管的師傅電話幾號？"); assert "0912-345-678" in r and "親口叫你記的" in str(e.saw)
+    assert not th.remembered(db, "今天天氣怎麼樣") and not th.remembered(db, "電話是誰發明的")
+
+
+def test_where_is_it(papers):
+    from butler.agent import Agent
+    c = []; e = Script(); r = Agent(papers[0], e).ask("租約放在哪裡？", on_card=c.append); assert "陳小姐租約.txt" in r and c[0]["type"] == "files" and not e.saw
+    e = Script("我不知道你的眼鏡放哪。"); Agent(papers[0], e).ask("我的眼鏡放在哪裡"); assert e.saw
+
+
+def test_what_did_i_ask_you(papers):
+    from butler.agent import Agent
+    db, _ = papers; y = (dt.date.today() - dt.timedelta(days=1)).isoformat(); db.run("INSERT INTO chat(role,text,created,conv) VALUES('user','幫我找租約',?,1)", (y + " 10:20:00",)); e = Script(); r = Agent(db, e).ask("昨天我請你做了什麼？"); assert "10:20　幫我找租約" in r and not e.saw
+
+
+def test_anything_forgotten(papers):
+    from butler.agent import Agent
+    e = Script(); r = Agent(papers[0], e).ask("幫我看看有沒有什麼忘記處理的"); assert "我都看過了" in r and not e.saw
+
+
+def test_useless_answer_is_not_saved(papers, tmp_path, monkeypatch):
+    from butler import hands
+    from butler.agent import Agent
+    monkeypatch.setattr(hands, "folder", lambda: tmp_path / "出"); r = Agent(papers[0], Script("我無法直接製作表格，請先告訴我檔名。")).ask("把兩份水電單的金額做成表格存成 Excel"); assert "沒有存檔" in r and not (tmp_path / "出").exists()
+
+
+def test_table_from_papers_is_looked_up(papers, tmp_path, monkeypatch):
+    from butler import hands
+    from butler.agent import Agent
+    monkeypatch.setattr(hands, "folder", lambda: tmp_path / "出"); e = Script("項目｜金額\n租金｜18,000\n停車費｜1,800"); r = Agent(papers[0], e).ask("把租約的租金和會議記錄的停車費做成表格存成 Excel"); assert "存好了" in r and "18,000 元" in str(e.saw)
+
+
+def test_before_a_trip_is_common_sense(papers):
+    from butler.agent import Agent
+    e = Script("關瓦斯\n關水"); Agent(papers[0], e).ask("我要出國五天，出門前家裡要檢查什麼？"); assert "八到十二項" in str(e.saw) and "程式已經照他的話" not in str(e.saw)

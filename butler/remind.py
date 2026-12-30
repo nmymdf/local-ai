@@ -315,6 +315,18 @@ _OFF = re.compile(r"(取消|關掉|刪掉|刪除|拿掉|停掉)(?P<a>.{0,20}?)(�
 _FIX = re.compile(r"^(不對|不是|錯了|等一下)?[，, ]*(改成|改到|改為|換成|換到|應該是)")
 
 
+# 行程本身：「把洗牙改到大後天早上」「洗牙取消」「明天下午去銀行，後天早上洗牙，都記下來」
+_MOVE = re.compile(r"^(?:小管家)?[，, ]*(?:請|麻煩)?(?:幫我)?(?:把|將)?(?P<w>[^，,。]{1,24}?)(?:的時間|的行程|那天)?\s*(?:改到|改成|改為|延到|延後到|延期到|提前到|提早到|移到|挪到|換到)\s*(?P<t>[^，,。]{2,20})[。！! ]*$")
+_DROP = re.compile(r"^(?:小管家)?[，, ]*(?:請|麻煩)?(?:幫我)?(?:取消|刪掉|刪除|拿掉)(?P<a>[^，,。？?]{1,24}?)(?:的)?(?:行程|約|安排)?[。！! ]*$|^(?P<b>[^，,。？?]{1,20}?)(?:的行程|那件事?)?(?:取消了?|不去了|不用去了|不約了)[。！! ]*$")
+_NOTE = re.compile(r"[，,。 ]*(請|麻煩)?(都|全部|通通)?(幫我)?(都|全部)?(記下來|記一下|記起來|記到行事曆|加到行事曆|排進行事曆|寫進行事曆|記行事曆|記著|幫我記)(喔|哦|吧|，?謝謝)?[。！! ]*$|^(請|麻煩)?幫我(把)?(記|記下|記一下|加到行事曆|排)[，,：: ]*")
+_YES = re.compile(r"^(對|是|好|嗯|可以|沒錯|確定|拿掉|取消|刪掉)(的|啊|了|吧)?[，,。！! ]*(拿掉|取消|刪掉)?(吧|了)?[。！! ]*$")
+_PART = re.compile(r"凌晨|清晨|一早|早上|上午|中午|下午|傍晚|晚上|今晚|明晚|明早|今早")
+
+
+def _day_words(t) -> str:
+    return re.sub(rf"大後天|後天|明天|今天|今晚|明晚|明早|今早|(下下|下|這|本)?個?(週|周|星期|禮拜)[一二三四五六日天]|(\d{{4}}\s*年)?\s*{_NUM}\s*月\s*{_NUM}\s*[號日]?|\d{{1,2}}/\d{{1,2}}", "", t)
+
+
 def _strip(s) -> str:
     return re.sub(r"[，,。！!？?\s]|了$|的$|這個|那個|我", "", s or "")
 
@@ -323,11 +335,16 @@ class Talk:
     """聊天裡說的提醒。last：剛設好的那一筆，馬上說「改成九點」就改它；half：剛才問他時間，等他補。"""
 
     def __init__(self, db):
-        self.db, self.last, self.half = db, None, ""
+        self.db, self.last, self.half, self.drop = db, None, "", []
 
     def hear(self, user, now=None) -> tuple[str, list]:
         """（要回他的話, 給畫面的卡片）；跟提醒無關就回 ("", [])。"""
         half, self.half = self.half, ""
+        drop, self.drop = self.drop, []
+        if drop and _YES.match(user):
+            for i in drop:
+                self.db.run("DELETE FROM events WHERE id=?", (i,))
+            return "好，從行事曆拿掉了。", []
         if half and len(user) <= 16 and not re.search(r"你|嗎|呢|[？?]", user) and (clock(user) or span(user, (now or dt.datetime.now()).date()) or re.search(r"\d+\s*[月號日/]|[分時]鐘?後", user)) and not ASK.search(user):
             user = user.strip("。！! ") + half                         # 「提醒我繳錢」→「什麼時候？」→「明天早上八點」
         if self.last and (m := _FIX.match(user)) and len(user) <= 24 and (clock(user) or span(user)):
@@ -339,6 +356,10 @@ class Talk:
             return f"有 {len(rows)} 個提醒：\n" + "\n".join("・" + line(r) for r in rows[:15]), []
         if (m := _OFF.search(user)) and not re.search(r"[嗎？?]|怎麼", user):
             return self._off(_strip(m["a"] or m["b"] or m["c"]), now), []
+        if self.db is not None and not ASK.search(user):
+            for f in (self._move, self._cancel, self._many):
+                if got := f(user, now or dt.datetime.now()):
+                    return got
         r = parse(user, now)
         if not r:
             self.last = None                                    # 已經聊到別的，之後的「改成」就不是在講這個
@@ -352,6 +373,101 @@ class Talk:
         if r["guess"]:
             text += f"\n{r['guess']}{_say(r['at'].time())}，要改就說「改成幾點」。"
         return text, [{"type": "events", "rows": [{**e, "day": shown(e)}], "added": True}]
+
+    def _which(self, what, now) -> list[dict]:
+        """行事曆上接下來、名字對得上的那幾件。"""
+        w = _strip(_day_words(what))
+        w = re.sub(r"^(去|要|跟|和)|的?(行程|約|安排|事)$", "", w)
+        if len(w) < 2 and not w:
+            return []
+        rows = {}
+        for e in between(self.db, now.date(), now.date() + dt.timedelta(days=400)):
+            t = _strip(e["title"])
+            if w in t or len(t) > 1 and t in w:
+                rows.setdefault(e["id"], e)
+        s = span(what, now.date())
+        return [e for e in rows.values() if not s or s[0].isoformat() <= e["day"] <= s[1].isoformat()] or list(rows.values())
+
+    def _move(self, user, now):
+        m = _MOVE.match(user)
+        if not m or not (clock(m["t"]) or span(m["t"], now.date()) or re.search(r"月|/", m["t"])):
+            return None
+        hit = self._which(m["w"], now)
+        if not hit:
+            return None
+        if len(hit) > 1:
+            return f"行事曆上有 {len(hit)} 件像「{_strip(m['w'])}」的，要改哪一件？\n" + "\n".join("・" + self._row(e) for e in hit[:8]), []
+        e, t = hit[0], m["t"]
+        r = parse(t + "提醒我" + e["title"], now)
+        c, dayed = clock(t), _day_words(t) != t
+        if not r or "ask" in r and not dayed and not c:
+            return (r or {}).get("ask") or None, []
+        day = (r["at"].date().isoformat() if "at" in r else (span(t, now.date()) or (dt.date.fromisoformat(e["day"]),))[0].isoformat()) if dayed else e["day"]
+        if day < now.date().isoformat():
+            return "那一天已經過了，要改到什麼時候？", []
+        time = f"{c[0]:02d}:{c[1]:02d}" if c else "" if _PART.search(t) else e["time"]
+        note = " ".join(x for x in (_PART.search(t)[0] if _PART.search(t) and not c else "", _PART.sub("", e["note"]).strip()) if x)
+        self.db.run("UPDATE events SET day=?,time=?,note=? WHERE id=?", (day, time, note, e["id"]))
+        fresh(self.db, e["id"])
+        new = dict(self.db.one("SELECT * FROM events WHERE id=?", (e["id"],)))
+        return f"改好了，「{e['title']}」從{self._row(e, False)}改到{self._row(new, False)}。" + self._clash(new), [{"type": "events", "rows": [new], "added": True}]
+
+    def _cancel(self, user, now):
+        m = _DROP.match(user)
+        if not m or not (hit := self._which(m["a"] or m["b"], now)):
+            return None
+        if len(hit) > 1:
+            return f"行事曆上有 {len(hit)} 件，要拿掉哪一件？\n" + "\n".join("・" + self._row(e) for e in hit[:8]), []
+        self.drop = [hit[0]["id"]]
+        return f"要把 {self._row(hit[0])} 從行事曆拿掉嗎？" + ("（會重複的，會整個拿掉。）" if hit[0]["every"] else "") + "說「對」我就拿掉。", []
+
+    def _many(self, user, now):
+        """一句話好幾件：每一段都要看得出哪一天，才由程式記；有一段看不懂就全部交回去問。"""
+        if not _NOTE.search(user) or re.search(r"[？?]|每天|每週|每個?月|每年", user):
+            return None
+        body, new = _NOTE.sub("", _NOTE.sub("", user)), []
+        for p in [x.strip() for x in re.split(r"[，,；;。\n]|(?<=.)(?:然後|還有)(?=.)", body) if x.strip()]:
+            c, rest = clock(p), _day_words(p)
+            if rest == p:
+                if new and not c:                          # 「明天去銀行，要帶印章」：後面那句是備註
+                    new[-1][3] = (new[-1][3] + " " + p).strip()
+                    continue
+                return None
+            r = parse(p + "提醒我", now)
+            s = span(p, now.date())
+            if s and s[0] != s[1] or not (r and "at" in r or s):
+                return None
+            day = s[0] if s else r["at"].date()
+            part = _PART.search(p)
+            title = _PART.sub("", rest.replace(c[2], "") if c and c[2] in rest else re.sub(r"\d{1,2}[:：]\d{2}|[一二兩三四五六七八九十\d]+點(半|鐘|\d+分)?", "", rest))
+            title = scrub(re.sub(r"^(我)?(要|得|會|去(?=去)|的)*|[，,。！! 的]+$", "", title.strip()))[0]
+            if len(title) < 2 or day < now.date():
+                return None
+            new.append([day.isoformat(), f"{c[0]:02d}:{c[1]:02d}" if c else "", title[:60], part[0].replace("今", "").replace("明", "") + "上" * (part[0] in ("今晚", "明晚", "明早", "今早")) if part and not c else ""])
+        if not new:
+            return None
+        rows, say = [], []
+        for d, t, title, note in new:
+            old = self.db.one("SELECT * FROM events WHERE day=? AND time=? AND title=?", (d, t, title))
+            i = old["id"] if old else self.db.run("INSERT INTO events(day,time,title,note,made) VALUES(?,?,?,?,?)", (d, t, title, note, now.strftime(F))).lastrowid
+            e = dict(self.db.one("SELECT * FROM events WHERE id=?", (i,)))
+            rows.append(e)
+            say.append("・" + self._row(e) + ("（之前就記過了）" if old else "") + self._clash(e))
+        return ("記好了：\n" if len(rows) > 1 else "記好了，") + "\n".join(say).lstrip("・" if len(rows) == 1 else "") + ("。" if len(rows) == 1 else ""), [{"type": "events", "rows": rows, "added": True}]
+
+    def _clash(self, e) -> str:
+        if not e["time"]:
+            return ""
+        m = lambda s: int(s[:2]) * 60 + int(s[3:])
+        d = dt.date.fromisoformat(e["day"])
+        near = [x for x in between(self.db, d, d) if x["id"] != e["id"] and x["time"] and abs(m(x["time"]) - m(e["time"])) < 60]
+        return f"（注意：{'、'.join(_say(dt.time.fromisoformat(x['time'])) + '有「' + x['title'] + '」' for x in near)}，時間很近）" if near else ""
+
+    @staticmethod
+    def _row(e, title=True) -> str:
+        part = _PART.search(e["note"] or "")
+        when = _say(dt.time.fromisoformat(e["time"])) if e["time"] else part[0] if part else ""
+        return nice(dt.date.fromisoformat(e["day"])) + when + (f"「{e['title']}」" if title else "")
 
     def _change(self, text, now):
         e = self.db.one("SELECT * FROM events WHERE id=?", (self.last,))

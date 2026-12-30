@@ -677,9 +677,9 @@ def test_says_noted_but_did_not(env):
     from butler.agent import Agent
     db, _ = env
     e = ToolEngine("好的，已經記下了：明天十點剪頭髮。", ("calendar_add", {"day": "2027-01-05", "time": "10:00", "title": "剪頭髮"}), "記好了，明天十點剪頭髮。")
-    out = Agent(db, e).ask("明天十點剪頭髮，幫我記"); assert e.musts == [False, True, False]
+    out = Agent(db, e).ask("明天十點剪頭髮，別忘了"); assert e.musts == [False, True, False]
     assert db.one("SELECT title FROM events")["title"] == "剪頭髮" and "記好了" in out
-    out = Agent(db, ToolEngine("沒問題，幫你記到行事曆了。", "真的記好了")).ask("後天看牙醫，記一下")
+    out = Agent(db, ToolEngine("沒問題，幫你記到行事曆了。", "真的記好了")).ask("後天看牙醫，別忘了")
     assert "還沒有記成功" in out and db.one("SELECT COUNT(*) c FROM events")["c"] == 1
 
 

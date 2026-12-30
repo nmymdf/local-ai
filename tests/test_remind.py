@@ -138,3 +138,34 @@ def test_closing_rests_only_if_he_chose_it(win, db):
 
 @pytest.mark.parametrize("q,title,every", [("我太太生日是 3 月 12 日，記住，每年提醒我", "我太太生日", "year"), ("記得每年 5 月 1 日提醒我繳稅", "繳稅", "year"), ("每個月五號提醒我繳房租", "繳房租", "month")])
 def test_title_is_clean(q, title, every): r = R.parse(q, N); assert (r["title"], r["every"]) == (title, every)
+
+
+W = dt.datetime(2026, 12, 30, 9, 0)
+def talk(db, *says):
+    t, out = R.Talk(db), []
+    for s in says: out.append(t.hear(s, W)[0])
+    return out
+
+
+def rows(db): return [(r["day"], r["time"], r["title"], r["note"]) for r in db.q("SELECT * FROM events ORDER BY day,time,id")]
+
+
+def test_several_things_in_one_breath(db):
+    x = talk(db, "明天下午去銀行，後天早上洗牙，大後天跟老同學吃飯，都記下來")[0]; assert x.startswith("記好了") and x.count("・") == 3
+    assert rows(db) == [("2026-12-31", "", "去銀行", "下午"), ("2027-01-01", "", "洗牙", "早上"), ("2027-01-02", "", "跟老同學吃飯", "")]
+
+
+def test_moving_really_moves(db):
+    x = talk(db, "後天早上十點洗牙，記下來", "把洗牙改到大後天早上", "洗牙改到下午三點", "洗牙取消", "對", "把洗牙改到明天")
+    assert "早上 10 點" in x[0] and "從1 月 1 日" in x[1] and "改到1 月 2 日" in x[1] and "下午 3 點" in x[2] and "拿掉嗎" in x[3] and "拿掉了" in x[4] and x[5] == "" and rows(db) == []
+
+
+def test_move_keeps_one_row(db): talk(db, "後天早上十點洗牙，記下來", "把洗牙改到大後天早上"); assert rows(db) == [("2027-01-02", "", "洗牙", "早上")]
+def test_cancel_needs_a_yes(db): talk(db, "後天洗牙，記下來", "取消洗牙", "今天天氣真好", "對"); assert len(rows(db)) == 1, "中間聊了別的，「對」就不算同意"
+def test_two_alike_are_asked(db): x = talk(db, "明天看牙醫，後天看眼科醫生，都記下來", "明天洗牙，後天洗牙，都記下來", "把洗牙改到大後天"); assert "要改哪一件" in x[2] and len(rows(db)) == 4
+def test_with_a_note(db): talk(db, "明天早上十點去銀行，要帶印章，幫我記下來"); assert rows(db) == [("2026-12-31", "10:00", "去銀行", "要帶印章")]
+def test_close_times_are_mentioned(db): x = talk(db, "明天下午兩點開會，記下來", "明天下午兩點半看牙醫，記下來"); assert "時間很近" in x[1] and "開會" in x[1]
+
+
+@pytest.mark.parametrize("q", ["把火車票改成高鐵", "把名字改成小明", "他把時間改到明天了嗎", "把標題改成粗體", "取消訂閱", "這件事記下來", "我們的約定，記下來", "人生的重點要記下來", "幫我記住王師傅的電話"])
+def test_not_calendar_talk(db, q): assert talk(db, q)[0] == "" and rows(db) == []
