@@ -693,6 +693,17 @@ def test_clear_requests_do_not_wait_for_the_model(tmp_path):
     assert "寫信" in a.ask("你好啊，你會做什麼？")
     r = a.ask("把重複的檔案全部刪掉", on_card=cards.append)
     assert cards[-1]["type"] == "plan" and "沒有刪除檔案的功能" in r and "待確認" in r and before == sorted(str(p) for p in root.rglob("*"))
+    a._found = (len(a.history), {"kind": "照片", "words": ["首爾"]}); a.history += [{"role": "user", "content": "找首爾的照片"}, {"role": "assistant", "content": "兩張"}]
+    r = a.ask("那 2019 年的呢？", on_card=cards.append)
+    assert r.startswith("2019 年沒有「首爾」的照片") and "別的照片有 1 個" in r and cards[-1]["type"] == "files" and cards[-1]["total"] == 1
+    assert "2015 年別的照片有 1 個" in a.ask("那 2015 年的呢", on_card=cards.append)
+
+
+def test_never_asks_for_card_numbers():
+    from butler import think
+    t = "這檔的卡號已經被遮住，看不到完整卡號。我可以幫你找找看有沒有其他金融相關的檔案，或是你記得卡號的部分數字嗎？"
+    r = think.cannot(t); assert "記得卡號" not in r and "其他金融相關的檔案？" in r and "被遮住" in r
+    assert think.cannot("不要告訴別人密碼。") == "不要告訴別人密碼。"
 
 
 def test_tomorrow_is_the_right_day():

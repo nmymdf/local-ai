@@ -537,7 +537,7 @@ class Main(QMainWindow):
             if c and c.exe and c.better:
                 self._add(self.install_card(c.better))
             elif c and c.exe:
-                self._add(lab("這台電腦的記憶體不夠跑 AI 模型，不過找檔案、整理、行事曆這些基本功能都可以用。", wrap=True))
+                self._add(lab(hardware.too_small(c), wrap=True))
             return
         self.engine_exe = c.exe
         self.state.setText("AI 正在醒過來…")

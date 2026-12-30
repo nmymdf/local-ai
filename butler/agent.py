@@ -723,6 +723,8 @@ class Agent:
                     if c["name"] == "calendar_add" and isinstance(c["args"], dict):
                         c["args"]["day"], bad = right_day(user, c["args"].get("day"))
                     res, card = ({"error": bad}, None) if bad else self.tools.run(c["name"], c["args"], tainted)
+                    if c["name"] == "search_files" and isinstance(c["args"], dict) and not bad:
+                        self._found = (len(self.history), c["args"])
                     if c["name"] == "search_files" and card and isinstance(c["args"], dict):
                         hint = learn.from_search(self.db, tools_words(c["args"].get("words")), card["total"])
                         if hint:
@@ -833,6 +835,31 @@ class Agent:
             msg += "\n" + self._told_plan(new, "")
         return msg
 
+    def _other_year(self, user, on_card, on_step) -> str:
+        """剛找完檔案，接著問「那 2019 年的呢？」：一定要真的再找一次。模型會看著上次的結果就說「沒有」。"""
+        m = re.fullmatch(r"(那麼?)?[，, ]*(如果是)?\s*((?:19|20)\d\d)\s*年?(拍)?的?(照片|影片|檔案|文件)?(呢|有嗎|有沒有|有哪些)?[？?。 ]*", user)
+        at, old = getattr(self, "_found", None) or (None, None)
+        if not m or at != len(self.history) - 2:
+            return ""
+        year, a = int(m[3]), {k: v for k, v in old.items() if k in ("words", "kind", "important")}
+        on_step("找檔案")
+        a["year"] = year
+        self._found = (len(self.history), a)
+        ws = "、".join(tools_words(a.get("words")))
+        kind = a.get("kind") or "檔案"
+        def look(q):
+            sql, v, by = tools_query(self.db, q)
+            return self.db.q(f"SELECT * {sql} ORDER BY {by},id LIMIT 200", v), self.db.one(f"SELECT COUNT(*) n,SUM(size) b {sql}", v)
+        rows, t = look(a)
+        head = f"有，{year} 年「{ws}」的{kind}有 {t['n']:,} 個，都列在上面。" if ws else f"有，{year} 年的{kind}有 {t['n']:,} 個，都列在上面。"
+        if not rows and ws:
+            rows, t = look({**a, "words": []})
+            head = f"{year} 年沒有「{ws}」的{kind}。" + (f"不過 {year} 年別的{kind}有 {t['n']:,} 個，列在上面給你看。" if rows else f"那一年也沒有別的{kind}。")
+        if not rows:
+            return head if ws else f"{year} 年的{kind}，一個都沒有找到。"
+        on_card({"type": "files", "total": t["n"], "bytes": t["b"] or 0, "rows": [dict(r) for r in rows]})
+        return head + ("" if not any("推測" in (r["date_source"] or "") for r in rows) else "\n（裡面有日期是推測的，不一定準。）")
+
     def _move_or_same(self, user, on_card, on_step) -> str:
         """說得很清楚的搬移和找重複，由程式直接做。小模型會反問「這樣安排好不好」，或只說「我幫你檢查一下」就沒了。"""
         if think.asks_same(user):
@@ -850,6 +877,8 @@ class Agent:
                 return "".join(str(res.get(k, "")) for k in ("message", "error"))
             on_card(card)
             return self._told_plan(card, user)
+        if msg := self._other_year(user, on_card, on_step):
+            return msg
         if not (a := think.move_to(user)):
             return ""
         sql, v, _ = tools_query(self.db, a)

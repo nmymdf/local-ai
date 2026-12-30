@@ -375,6 +375,13 @@ def test_hardware_choice(tmp_path, who, vram, free, ram, have, want, mode, bette
     assert c.exe == ("a" if g else "b") and bool(c.args) == bool(g)
 
 
+def test_old_computer_is_told_honestly():
+    from butler import hardware
+    c = hardware.choose([("cpu", "x", [])], 4000, [])
+    t = hardware.too_small(c)
+    assert not c.model and not c.better and "4 GB" in t and "7 GB" in t and "提醒" in t
+
+
 def test_hardware_engine_order():
     from butler import hardware as h
     nv12, vk = h.GPU("CUDA0", "GTX 1050 Ti", 4096, 3500), h.GPU("Vulkan0", "GTX 1050 Ti", 4096, 3500)

@@ -160,6 +160,13 @@ def choose(gpus_by_engine, ram, models: list[Path], prefer="") -> Choice:
     return c
 
 
+def too_small(c: Choice) -> str:
+    """記憶體不夠時老實說：差多少、還能做什麼。"""
+    least = min(m.mib for m in CATALOG) + 4 * GB
+    return (f"這台電腦的記憶體是 {c.ram / GB:.0f} GB，跑 AI 模型至少要 {-(-least // GB)} GB，所以不能跟我聊天、請我寫東西。"
+            "找檔案、找重複、整理照片、行事曆、提醒這些不用 AI 的，都照樣可以用。")
+
+
 def detect(base: Path, prefer="", home: Path | None = None, shared=()) -> Choice:
     """shared：放在別的地方、和其他程式共用的模型檔（models.shared 找到並核對過的）。"""
     models = [p for d in (base / "models", *([Path(home) / "models"] if home else [])) if d.is_dir()

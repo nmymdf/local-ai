@@ -783,6 +783,13 @@ def just_listen(said, t) -> str:
 
 def cannot(text) -> str:
     """「我幫你寄出」「勾選就能寄出」：做不到的事，整句拿掉，換成老實話。"""
+    # 卡號、密碼只遮不問：不可以叫他「說說看卡號的部分數字」
+    for s in re.findall(r"[^。！？\n]+[。！？\n]?", text):
+        for q in re.findall(r"[^，,。！？\n]+", s):
+            if re.search(r"(記得|知道|告訴我|提供|給我|輸入|說一下).{0,12}(卡號|密碼|身分證(字)?號|驗證碼|護照號碼|帳號)", q) and not re.search(r"不要|不用|別|不能|不可以|不會|絕對|千萬|忘記", q):
+                left = re.sub(r"[，,]\s*(?=[。！？\n]|$)", "", s.replace(q, ""))
+                text = text.replace(s, left if len(re.sub(r"\W", "", left)) > 6 else "")
+                break
     web = [s for s in re.findall(r"[^。！？\n]+[。！？\n]?", text) if _WEB.search(s) and not re.search(r"不能|沒辦法|無法|不會|沒有|不可以", s)]
     for s in web:
         text = text.replace(s, "\n" if s.endswith("\n") else "")
