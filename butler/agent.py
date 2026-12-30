@@ -1046,6 +1046,8 @@ class Agent:
         if not self.scene:
             text = think.cannot(think.right_age(text, self._known()))
             text = think.just_listen(self._said, think.no_inside_names(text))
+            if not re.search(r"歌|詩|歌詞|寫", self._said):
+                text = think.no_repeat(text)
             if not self._proof and re.search(r"痛|酸|緊|麻|腫|暈|不舒服|沒力|睡不|咳|癢|膝蓋|腰|背|頭|胃", self._said):
                 text = think.no_diagnosis(text)
             if self._letter and self.name:                      # 祝福、信是他要送出去的，署名不是小管家

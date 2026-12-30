@@ -773,3 +773,9 @@ def test_never_guesses_the_illness():
     r = th.no_diagnosis("膝蓋緊可能是關節液變少或軟骨磨損，先別硬跑硬跳。試試游泳。如果持續痛或腫，記得去骨科檢查。")
     assert r == "先別硬跑硬跳。試試游泳。如果持續痛或腫，記得去骨科檢查。"
     assert th.no_diagnosis("先去看醫生，不要自己判斷是不是退化。") == "先去看醫生，不要自己判斷是不是退化。"
+
+
+def test_same_sentence_is_said_once():
+    a = "需要我幫你找嗎？或者你覺得這個價格可以接受嗎？如果太貴，我們可以聊聊。\\n\\n你覺得呢？要不要先跟業務聊聊？或者你覺得這個價格可以接受嗎？如果太貴，我們可以聊聊。\\n\\n你覺得呢？要不要先跟業務聊聊？".replace("\\n", chr(10))
+    r = th.no_repeat(a); assert r.count("可以接受嗎") == r.count("你覺得呢") == r.count("要不要先跟業務") == 1 and r.endswith("要不要先跟業務聊聊？")
+    b = "・看牙醫" + chr(10) + "・看牙醫"; assert th.no_repeat(b) == b

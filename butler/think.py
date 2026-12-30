@@ -839,6 +839,24 @@ _NAMES = {"suggest_plan": "列計畫的功能", "propose_move": "列計畫的功
           "calendar_list": "行事曆", "find_duplicates": "找重複的功能", "mail_list": "信件", "mail_read": "信件", "calculate": "計算", "date_math": "日曆", "remember": "記事", "overview": "總覽"}
 
 
+def no_repeat(t) -> str:
+    """同一句話講兩次，第二次拿掉。條列和表格不動。"""
+    seen, out = set(), []
+    for ln in t.split("\n"):
+        if re.match(r"\s*([・\-|*]|\d+[.、])", ln):
+            out.append(ln)
+            continue
+        keep = []
+        for s in re.findall(r"[^。！？]+[。！？]*|[。！？]+", ln):
+            k = re.sub(r"^(或者|還是|那麼?|所以|另外|然後)|\W", "", re.sub(r"^\W*(或者|還是|那麼?|所以|另外|然後)", "", s))
+            if len(k) >= 4 and k in seen:
+                continue
+            seen.add(k)
+            keep.append(s)
+        out.append("".join(keep))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
 def no_diagnosis(t) -> str:
     """「膝蓋緊可能是關節液變少或軟骨磨損，先別跑」：不可以猜是什麼病，猜的那半句拿掉。"""
     sick = r"磨損|退化|發炎|關節液|積水|痛風|神經痛|坐骨神經|椎間盤|骨刺|骨質疏鬆|韌帶|拉傷|高血壓|糖尿病|中風|心臟病|潰瘍|癌|腫瘤|感染|憂鬱症|貧血"
