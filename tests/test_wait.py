@@ -91,3 +91,10 @@ def test_i_already_have_it_button(tmp_path, monkeypatch):
     press(f); assert db.get("model_at") == str(f) and started == [1] and "以後就用這一個" in says() and b["我已經有了"].isHidden()
     assert models.shared(db, (m,)) == [f] and sorted(x.name for x in tmp_path.rglob("*.gguf")) == before, "不可以複製或搬動"
     w.quitting = True; w.close()
+
+
+def test_a_sentence_never_starts_in_the_middle(tmp_path):
+    class E:
+        def chat(s, m, *a, **k): return {"text": s.t, "calls": [], "cut": False}
+    for t, want in (("我重新查看了租約和保險單的內容。兩份都沒有房東的電話。", "我查看了租約"), ("我再看一次，兩份都沒有房東的電話。", "兩份都沒有"), ("我再仔細看了一下：兩份都沒有房東的電話。", "兩份都沒有")):
+        e = E(); e.t = t; a = Agent(DB(tmp_path / f"{len(t)}.db"), e); assert a.ask("房東的事").startswith(want), t
