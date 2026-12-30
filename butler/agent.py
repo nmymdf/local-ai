@@ -1149,6 +1149,7 @@ class Agent:
             text = think.cannot(think.right_age(text, self._known()))
             text = think.just_listen(self._said, think.no_inside_names(text))
             text = re.sub(r"[^。！？\n]*系統(提示|檢查|告訴)我[^。！？\n]*[。！？]?\s*", "", text) or text          # 程式跟它說的話，他看不到也不用知道
+            text = re.sub(r"(?m)(先生|小姐)\s*[/／]\s*(女士|小姐|先生)(?=[，,、：:\s]|您|你|$)", "", text)          # 寫給店家的，「甲先生/女士」像沒填完的表格
             text = care.passport(self._said, care.right_tax(self._said, text))
             text = think.yearly_more(self._said, text) or text
             text = re.sub(r"(?m)^\s*(?:看來|目前)?[^。\n]{0,8}電腦裡沒有(?:這份|這張|相關的?)清單[^。\n]*。\s*(?=\S)", "", text) if self._plan_list else text

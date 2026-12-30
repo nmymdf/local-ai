@@ -704,6 +704,9 @@ def no_proof(answer, evidence) -> list[str]:
     out += [f"{h or 12} 點{f' {n} 分' if n else ''}" for h, n in sorted(a["times"] - e["times"])]
     ns = sorted(e["nums"])[:60]
     fine = set(ns) | {round(x + y, 4) for x in ns for y in ns} | {round(abs(x - y), 4) for x in ns for y in ns} | {round(sum(ns), 4)}
+    for m in re.finditer(r"([一二兩三四五六七八九1-9])\s*成(?!為|了|人|立|功|年|員|本|長|交)|(\d{1,2}(?:\.\d+)?)\s*[%％]", evidence):       # 「訂金三成」乘總價，是算出來的
+        rate = _cn(m[1]) / 10 if m[1] else float(m[2]) / 100
+        fine |= {round(x * r, 4) for x in ns for r in (rate, 1 - rate)}
     from itertools import combinations
     said = sorted(a["nums"] & e["nums"])[:9]                         # 它自己把資料裡的幾筆列出來再加總：真的加得起來就是對的
     fine |= {round(sum(c), 4) for k in range(3, len(said) + 1) for c in combinations(said, k)}

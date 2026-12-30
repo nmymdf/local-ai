@@ -116,3 +116,12 @@ def test_japan_passport_says_one_thing_and_japanese_is_kept():
     t = care.passport("我跟太太的護照去大阪能用嗎", "太太的到 2027 年 4 月 19 日。\n很多國家要求剩六個月以上，可能會被日本拒關。建議你盡快幫太太換新護照，不然可能白跑一趟。")
     assert "拒關" not in t and "換新" not in t and "4 月 19 日" in t and "日本沒有規定" in t
     assert tw("午後八時頃に到着いたします。") == "午後八時頃に到着いたします。" and tw("着急") == "著急"
+
+
+def test_choosing_a_contractor_and_a_deposit():
+    from butler import think, wisdom
+    b = ("兩張防水的估價單差在哪裡？",)
+    for q in ("你覺得選哪一家好？", "可是乙比較便宜啊"):
+        h = wisdom.hint(q, b); assert "做完才付清" in h and "尾款" in h, q
+    assert wisdom.about("兩張防水的估價單差在哪裡？") is None and wisdom.about("幫我寫訊息給甲，問能不能算便宜一點", b) is None
+    k = "甲 合計 68,000 元 付款：訂金三成，完工付清"; assert think.no_proof("訂金是 20,400 元，尾款 47,600 元。", k) == [] and think.no_proof("訂金是 21,400 元。", k)
