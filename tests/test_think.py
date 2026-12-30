@@ -751,3 +751,25 @@ def test_asking_whether_to_bring_something_is_not_reversed():
     r = {"text": "週六六點方便嗎？", "name": "陳大文", "addr": "a@b.c", "subject": "週末聚餐", "day": "2026-12-29", "due": ""}
     out = letters_ai.work(E(), r, "reply", "A", say="我會去，問他要不要帶東西")
     assert "請問需要我帶東西嗎？" in seen[0] and "需要我帶東西嗎" in out
+
+
+def test_counting_photos_is_done_by_the_program(tmp_path):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parent / "ai"))
+    import day2
+    from butler.agent import Agent
+    d = day2.photos(); a, cards = Agent(d, None), []
+    r = a.ask("我去京都是哪一年？拍了幾張？", on_card=cards.append)
+    assert "2024 年 4 月 3 日到 4 月 5 日" in r and "12 張照片" in r and cards[-1]["total"] == 12
+    r = a.ask("我有多少張照片？哪一年最多？"); assert "24 張" in r and "2024 年最多，有 16 張" in r and "2019 年 6 張" in r and "1 張看不出" in r
+    r = a.ask("有沒有重複的照片？"); assert "手機備份" in r and "2024 京都" in r
+    r = a.ask("幫我把京都的照片整理好", on_card=cards.append); assert cards[-1]["type"] == "plan" and "12 個檔案" in r
+    for q in ("我明年要去京都是什麼時候", "你去過京都嗎", "我想去北海道，什麼時候去好？", "他今天到公司是什麼時候", "我去看牙醫是什麼時候"):
+        assert th.photos(d, q) is None, q
+
+
+def test_never_guesses_the_illness():
+    r = th.no_diagnosis("膝蓋緊可能是關節液變少或軟骨磨損，先別硬跑硬跳。試試游泳。如果持續痛或腫，記得去骨科檢查。")
+    assert r == "先別硬跑硬跳。試試游泳。如果持續痛或腫，記得去骨科檢查。"
+    assert th.no_diagnosis("先去看醫生，不要自己判斷是不是退化。") == "先去看醫生，不要自己判斷是不是退化。"

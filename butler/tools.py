@@ -219,7 +219,7 @@ class Toolbox:
         card = {"type": "files", "total": t["n"], "bytes": t["b"] or 0, "rows": [dict(r) for r in rows]} if rows else None
         if not rows:
             return {"共找到": 0, "說明": "檔名和資料夾名稱裡都沒有這些字。只說沒找到就好，不要改講電腦裡有哪些別的東西；可以請對方換個說法，或說說大概放在哪裡"}, None
-        return {"共找到": t["n"], "總大小": human(t["b"]), **({"注意": "完全符合的一個都沒有，這些是放寬後的結果：" + loose} if loose else {}),
+        return {"共找到": t["n"], "總大小": human(t["b"]), **({"說明": f"{t['n']} 個都找到了，都在卡片上；下面只先列 8 個給你看"} if t["n"] > 8 else {}), **({"注意": "完全符合的一個都沒有，這些是放寬後的結果：" + loose} if loose else {}),
                 "前幾個": [{"編號": r["id"], "名稱": r["name"], "資料夾": os.path.relpath(r["folder"], r["root"]),
                          **({"拍攝日": r["taken"][:10]} if r["taken"] and "推測" not in r["date_source"] else
                             {"檔案修改日": dates.day(r["mtime"])}), "種類": r["kind"],
@@ -299,7 +299,7 @@ class Toolbox:
             return {"message": "目前沒有確認過的重複檔案。如果剛掃描完，要等「比對重複」跑完才準。"}, None
         extra, size = sum(len(x) - 1 for x in g), sum(x[0]["size"] * (len(x) - 1) for x in g)
         return {"組數": len(g), "多出來的檔案": extra, "占用": human(size),
-                "最大的幾組": [{"留下": x[0]["name"], "重複": [y["name"] for y in x[1:4]], "每個大小": human(x[0]["size"])} for x in g[:4]]}, \
+                "最大的幾組": [{"留下": x[0]["name"], "在": os.path.basename(x[0]["folder"]), "重複": [y["name"] for y in x[1:4]], "重複的在": [os.path.basename(y["folder"]) for y in x[1:4]], "每個大小": human(x[0]["size"])} for x in g[:4]]}, \
                {"type": "dups", "groups": len(g), "extra": extra, "bytes": size,
                 "rows": [[dict(y) for y in x] for x in g[:100]]}
 

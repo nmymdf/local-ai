@@ -870,7 +870,7 @@ class Agent:
             if not card:
                 return res.get("message", "")
             on_card(card)
-            big = "\n".join(f"・「{g['留下']}」和「{'」「'.join(g['重複'])}」一樣，每個 {g['每個大小']}" for g in res["最大的幾組"])
+            big = "\n".join(f"・「{g['在']}」裡的 {g['留下']}，和" + "、".join(f"「{w}」裡的 {n}" for w, n in zip(g["重複的在"], g["重複"])) + f"一樣，每個{'' if g['每個大小'].startswith('不到') else ' '}{g['每個大小']}" for g in res["最大的幾組"])
             return f"有，{res['組數']:,} 組檔案內容一模一樣，多出來 {res['多出來的檔案']:,} 個，占 {res['占用']}。" + ("" if res["組數"] <= 4 else "最大的幾組：") + f"\n{big}\n要收的話跟我說「整理重複檔案」，我先列計畫給你看，把多出來的集中到「待確認」。"
         if re.fullmatch(r"(小管家)?[，, ]*(請|麻煩)?(你)?(幫我)?(把|將)?(電腦裡|硬碟裡)?(的)?(所有|全部)?(的)?重複的?(檔案|照片|東西)?(都|全部|通通|統統)?(刪(掉|除|了|光)?|清(掉|除|理|一清)|整理|收)(掉|起來|好|一下)?(吧)?[。！! ]*", user):
             on_step("列整理計畫")                     # 說「刪掉」也一樣：只列計畫，集中到「待確認」
@@ -885,6 +885,21 @@ class Agent:
             if card:
                 on_card(card)
                 return self._told_plan(card, user)
+        if (m := re.fullmatch(r"(?:小管家)?[，, ]*(?:請|麻煩)?(?:你)?(?:幫我)?(?:(?:把|將)(?P<a>[^，,。的把]{2,12})的?(?:照片|相片)(?:都|全部)?(?:整理|歸類|分類|收)(?:好|一下|整齊)?|(?:整理|歸類)(?:一下)?(?P<b>[^，,。的把一]{2,12})的?(?:照片|相片))(?:吧)?[。！! ]*", user)) and self._wants_plan(user):
+            a = {"what": "照片影片", "words": [m["a"] or m["b"]]}               # 「把京都的照片整理好」
+            y = re.fullmatch(r"((?:19|20)\d\d)\s*年?", a["words"][0])
+            a = {"what": "照片影片", "year": int(y[1])} if y else a
+            sql, v, _ = tools_query(self.db, {**a, "kind": "照片"})
+            if self.db.one(f"SELECT COUNT(*) n {sql}", v)["n"]:
+                on_step("列整理計畫")
+                res, card = self.tools.run("suggest_plan", a, False)
+                if card:
+                    on_card(card)
+                    return self._told_plan(card, user)
+        if got := think.photos(self.db, user):
+            on_step("看照片的拍攝日期")
+            on_card(got[1])
+            return got[0]
         if msg := self._other_year(user, on_card, on_step):
             return msg
         if not (a := think.move_to(user)):
@@ -1031,6 +1046,8 @@ class Agent:
         if not self.scene:
             text = think.cannot(think.right_age(text, self._known()))
             text = think.just_listen(self._said, think.no_inside_names(text))
+            if not self._proof and re.search(r"痛|酸|緊|麻|腫|暈|不舒服|沒力|睡不|咳|癢|膝蓋|腰|背|頭|胃", self._said):
+                text = think.no_diagnosis(text)
             if self._letter and self.name:                      # 祝福、信是他要送出去的，署名不是小管家
                 text = re.sub(r"(?m)^([ 　]*(?:你的(?:老)?朋友)?[ 　]*)小管家(?=[ 　]*(?:敬上|上|筆|祝賀|敬賀)?[ 　]*$)", lambda m: m[1] + self.name, text)
             if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆", self._said):

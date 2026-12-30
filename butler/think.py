@@ -713,6 +713,47 @@ def asks_same(t) -> bool:
     return bool(re.fullmatch(r"(小管家)?[，, ]*(請|麻煩)?(你)?(幫我)?(看看?|看一下|找找?|找一下|找出|查一下|檢查一下?)?(我?(的)?(電腦|硬碟)(裡面?|上)?)?(有沒有|有|哪些|是不是有)?(哪些|什麼)?(檔案|照片|東西|文件)?(是)?(重複|一模一樣|重覆)(了)?(的)?(檔案|照片|東西|文件)?(有哪些|嗎|呢|出來)?[。？?！! ]*", t))
 
 
+def photos(db, t):
+    """「我去京都是哪一年？拍了幾張？」「我有多少張照片？哪一年最多？」：數照片和看日期都由程式做。"""
+    from .tools import query, human
+    if len(t) > 30 or re.search(r"整理|搬|刪|記得|建議|怎麼|為什麼|如果|想去|要去|打算|計畫|明年|下(個|次)|後年", t):
+        return None
+    many = re.search(r"(拍了?|有|總共|一共)?(幾|多少)張", t)
+    when = re.search(r"哪一?年|什麼時候|何時|哪(個|一)月|幾年", t)
+    m = re.search(r"(?:我們?|我們全家|全家)?(?:上次|以前|那次)?(?:是)?(?:去|到)(?:過)?(?P<w>[\u4e00-\u9fffA-Za-z]{2,8}?)(?:玩|旅行|旅遊|出國)?(?:那次|的時候|那時|的照片|的相片)?(?:是|在|，|,|？|\?|哪|什麼|拍|有|總共|一共|共)", t)
+    if m and (when or many and re.search(r"拍|照片|相片", t)):
+        w = m["w"]
+        sql, v, _ = query(db, {"words": [w]}, related=True)
+        rows = db.q(f"SELECT * {sql} AND kind IN('照片','影片') ORDER BY taken,id LIMIT 5000", v)
+        if not rows:
+            return None                                   # 照片裡沒有，也許寫在文件或行事曆，交給模型去翻
+        sure = [r for r in rows if r["taken"] and "推測" not in (r["date_source"] or "")]
+        if when and not sure:
+            return None
+        days = {}
+        for r in sure:
+            days.setdefault(r["taken"][:4], []).append(r["taken"][:10])
+        say = lambda d: f"{int(d[5:7])} 月 {int(d[8:10])} 日"
+        span_ = lambda ds: say(min(ds)) + (f"到 {say(max(ds))}" if min(ds) != max(ds) else "")
+        where = "、".join(f"「{x}」" for x in list(dict.fromkeys(os.path.basename(r["folder"]) for r in rows))[:3])
+        n = f"{sum(r['kind'] == '照片' for r in rows):,} 張照片" + (f"、{k:,} 段影片" if (k := sum(r["kind"] == "影片" for r in rows)) else "")
+        head = (f"{w}的照片是 " + "；".join(f"{y} 年 {span_(ds)}" for y, ds in sorted(days.items())) + f"拍的，總共 {n}。") if days else f"{w}的照片總共 {n}。"
+        return head + f"\n放在{where}。這是看照片裡記的拍攝日期和資料夾名稱，沒有寫地名的照片我認不出來。", {"type": "files", "total": len(rows), "bytes": sum(r["size"] for r in rows), "rows": [dict(r) for r in rows[:200]]}
+    if re.search(r"照片|相片", t) and many and re.fullmatch(r"[，,？?。 ]*((我|我們|電腦裡?|硬碟裡?|這台電腦)?(的)?(裡面|總共|一共|到底)?有?(幾|多少)張(照片|相片)|(照片|相片)(總共|一共)?有?(幾|多少)張)[，,？?。 ]*((是)?哪一?年(的|拍的?)?(照片)?(最多|拍最多)(的)?(呢|張)?)?[？?。 ]*", t):
+        rows = db.q("SELECT * FROM files WHERE kind='照片' ORDER BY taken DESC,id")
+        if not rows:
+            return None
+        years = {}
+        for r in rows:
+            if r["taken"] and "推測" not in (r["date_source"] or ""):
+                years[r["taken"][:4]] = years.get(r["taken"][:4], 0) + 1
+        top = sorted(years.items(), key=lambda x: -x[1])[:3]
+        left = len(rows) - sum(years.values())
+        return (f"總共 {len(rows):,} 張照片，{human(sum(r['size'] for r in rows))}。" + (f"{top[0][0]} 年最多，有 {top[0][1]:,} 張" + ("；接著是 " + "、".join(f"{y} 年 {n:,} 張" for y, n in top[1:]) if len(top) > 1 else "") + "。" if top else "")
+                + (f"\n另外有 {left:,} 張看不出是哪一年拍的。" if left else "") + "\n一模一樣的重複照片也算在裡面。"), {"type": "files", "total": len(rows), "bytes": sum(r["size"] for r in rows), "rows": [dict(r) for r in rows[:200]]}
+    return None
+
+
 def move_to(t):
     """「把首爾的照片搬到 旅遊/韓國」→ 要找什麼、搬去哪裡。說不清楚的回 None。"""
     if re.search(r"怎麼|為什麼|可以嗎|好嗎|好不好|要不要|會不會|[？?]|不要|不用|先別|回收|刪|雲端|OneDrive|信箱|行事曆|提醒", t, re.I):
@@ -796,6 +837,14 @@ _NEG = re.compile(r"不能|沒辦法|無法|不會|沒有|不可以|自己|你�
 
 _NAMES = {"suggest_plan": "列計畫的功能", "propose_move": "列計畫的功能", "search_files": "找檔案的功能", "search_inside": "搜內容的功能", "read_document": "讀文件的功能", "calendar_add": "行事曆",
           "calendar_list": "行事曆", "find_duplicates": "找重複的功能", "mail_list": "信件", "mail_read": "信件", "calculate": "計算", "date_math": "日曆", "remember": "記事", "overview": "總覽"}
+
+
+def no_diagnosis(t) -> str:
+    """「膝蓋緊可能是關節液變少或軟骨磨損，先別跑」：不可以猜是什麼病，猜的那半句拿掉。"""
+    sick = r"磨損|退化|發炎|關節液|積水|痛風|神經痛|坐骨神經|椎間盤|骨刺|骨質疏鬆|韌帶|拉傷|高血壓|糖尿病|中風|心臟病|潰瘍|癌|腫瘤|感染|憂鬱症|貧血"
+    out = re.sub(rf"[^。！？\n，,；]*(可能|應該|大概|也許|或許|多半|通常)(就)?(是|因為|代表|表示)[^。！？\n，,；]{{0,24}}({sick})[^。！？\n，,；]*[，,；]?", "", t)
+    out = re.sub(r"(?m)^[。，,；\s]+|(?<=[。！？])[。，,；]+", "", out).strip()
+    return out if len(re.sub(r"\W", "", out)) >= 10 else t
 
 
 def no_inside_names(t) -> str:
