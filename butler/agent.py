@@ -589,7 +589,7 @@ class Agent:
         if self._letter:
             hint += "\n\n（提示：直接寫內容。他沒告訴你的事不要編，例如做了什麼、要帶什麼、送什麼；不確定的地方用〔〕留空。）"
         if not worry and not self._letter and (last := self._last_files()):       # 上一題找到的檔名要讓它看得到，不然它會自己編
-            names = "、".join(dict.fromkeys(no_orders(scrub(r["name"])[0])[0][:40] for r in last[:6]))
+            names = "、".join(dict.fromkeys(no_orders(scrub(r["name"])[0])[0][:40] + (f"（{r['taken'][:4]} 年）" if r.get("taken") else "") for r in last[:6]))
             self._names = names
             hint += f"\n\n（上一題找到的檔案有：{names}。如果問的是別的事，不用提。）"
         return hint + self._tail

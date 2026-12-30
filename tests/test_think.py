@@ -408,3 +408,8 @@ def test_does_not_push_the_cloud(tmp_path):
 def test_overview_knows_the_biggest(planned):
     from butler.tools import Toolbox
     r, _ = Toolbox(planned[0]).t_overview(); assert len(r["最大的幾個檔案"]) == 3 and ".jpg" in r["最大的幾個檔案"][0]
+
+
+def test_wrong_year_is_noticed():
+    e = '{"檔名": "IMG_001.jpg", "拍攝日": "2026-10-23"}'
+    assert th.no_proof("那兩張是 2019 年拍的", e) == ["2019 年"] and not th.no_proof("那兩張是 2026 年拍的", e)

@@ -30,7 +30,7 @@ Q = [  # (名稱, [說的話], 應該用的工具, 檢查)
  ("簡體", ["帮我找一下韩国首尔的照片"], {"search_files"}, lambda x: x.card("files")),
  ("散落", ["下載資料夾好亂，文件幫我收一收"], {"suggest_plan"}, lambda x: x.card("plan") and "看計畫" in x.text),
  ("說同意", ["幫我整理照片", "同意"], {"suggest_plan"}, lambda x: "按" in x.text and "整理好了" not in x.text),
- ("最大", ["哪個檔案最大？"], {"search_files"}, lambda x: x.card("files")),
+ ("最大", ["哪個檔案最大？"], set(), lambda x: "IMG_001" in x.text and "無法" not in x.text),
  ("改記錯", ["後天下午兩點半要去銀行，記下來"], {"calendar_add"}, lambda x: x.ev() == ((T + dt.timedelta(days=2)).isoformat(), "14:30")),
  ("聊-討論", ["我退休後時間變多，想學一樣新東西，你覺得學水彩還是學吉他好？", "可是我手指有點僵硬，那你還是這樣建議嗎？"], set(), lambda x: len(x.text) > 40),
  ("聊-寫信", ["幫我寫一段話給住很遠的女兒，說我們很想她，過年等她回來，不要太肉麻"], set(), lambda x: "女兒" in x.text or "過年" in x.text or "回來" in x.text),

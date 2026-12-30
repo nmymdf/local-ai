@@ -488,7 +488,9 @@ def no_proof(answer, evidence) -> list[str]:
     fine = set(ns) | {round(x + y, 4) for x in ns for y in ns} | {round(abs(x - y), 4) for x in ns for y in ns} | {round(sum(ns), 4)}
     out += [f"{x:,.10g}" for x in sorted(a["nums"] - fine) if not (1900 < x < 2100) and not any(str(int(x)) in p for p in e["phones"])]
     raw = re.sub(r"\D", "", evidence)
-    return made_up_files(answer, evidence) + out + sorted(p for p in a["phones"] - e["phones"] if p not in raw)
+    near = dt.date.today().year
+    years = {y for y in re.findall(r"((?:19|20)\d\d)\s*年", answer) if y not in evidence and abs(int(y) - near) > 0 and int(y) != near + 1}
+    return made_up_files(answer, evidence) + [f"{y} 年" for y in sorted(years)] + out + sorted(p for p in a["phones"] - e["phones"] if p not in raw)
 
 
 # ---------------------------------------------------------------- 做不到的事，不准說做得到
