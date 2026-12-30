@@ -185,6 +185,7 @@ class Toolbox:
                 "important": [(i["i"], i["n"]) for i in imp]}
         return {"檔案總數": t["n"], "總大小": human(t["b"]), "各種類": {k["kind"]: f"{k['n']} 個，{human(k['b'])}" for k in kinds},
                 "照片影片各年數量": {y["y"]: y["n"] for y in years if y["y"]}, "重要文件": {i["i"]: i["n"] for i in imp},
+                "最大的幾個檔案": [f"{r['name']}（{human(r['size'])}）" for r in db.q("SELECT name,size FROM files ORDER BY size DESC LIMIT 3")],
                 "已確認重複": f"{dup['count']} 個，占 {human(dup['bytes'])}", "日期不確定的照片影片": unsure}, card
 
     def t_search_files(self, a):

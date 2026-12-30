@@ -740,6 +740,8 @@ class Agent:
             if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆", self._said):
                 text = text.replace("您", "你")          # 跟他講話用「你」；幫他寫給別人的才用「您」
             text = re.sub(r"(所以|看來|那)?[^。！？\n，,]{0,12}(應該)?是你自己(弄|搞|用)(丟|壞|錯|不見)[^。！？\n，,]{0,6}[，,。]", "", text)       # 不要怪他
+            if "雲" not in self._said:                          # 他不想把東西放雲端，不要主動建議
+                text = re.sub(r"(用|存到|放到|備份到|上傳到)?(雲端|iCloud|Google ?(Drive|雲端硬碟)|OneDrive)(硬碟|空間|服務)?(或者?|、|和)(是)?(?=.{0,8}(硬碟|隨身碟|電腦))", lambda m: m[1] if m[1] and m[1] != "上傳到" else "", text)
             text = re.sub(r"你(的)?年紀(也|都|已經|有點)*(大|老|不小)了[，,]?\s*", "", text)       # 不要說他老
             text = think.right_year(text, "\n".join(self._proof))
             if self._letter and not re.search(r"附件|附上|檢附", self._said):

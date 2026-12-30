@@ -397,3 +397,14 @@ def test_does_not_blame_him(tmp_path):
     from butler.agent import Agent
     from butler.db import DB
     r = Agent(DB(tmp_path / "x.db"), Script("所以護照原件應該是你自己弄丟的，電腦裡只有影本。要趕快去補發。")).ask("我護照不見了"); assert "自己弄丟" not in r and "補發" in r and "影本" in r
+
+
+def test_does_not_push_the_cloud(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    r = Agent(DB(tmp_path / "x.db"), Script("要留兩份，另一份用雲端或另一顆硬碟備份。")).ask("照片只存一份就好對吧"); assert "雲端" not in r and "另一份用另一顆硬碟備份" in r
+
+
+def test_overview_knows_the_biggest(planned):
+    from butler.tools import Toolbox
+    r, _ = Toolbox(planned[0]).t_overview(); assert len(r["最大的幾個檔案"]) == 3 and ".jpg" in r["最大的幾個檔案"][0]
