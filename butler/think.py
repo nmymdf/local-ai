@@ -533,10 +533,13 @@ def _cn(s) -> float | None:
     return float(n + cur)
 
 
+_NEVER = re.compile(r"千萬(?=[^\d元塊萬億]{0,2}(別|不|要|記得|小心|注意|勿|莫))")          # 「千萬別照做」不是一千萬
+
+
 @functools.lru_cache(maxsize=256)
 def values(text) -> dict:
     """把文字裡的日期、時間、數字，用同一種寫法列出來，才比得出來。"""
-    t = re.sub(r"[０-９：／．，]", lambda m: "0123456789:/.,"["０１２３４５６７８９：／．，".index(m[0])], text or "")
+    t = re.sub(r"[０-９：／．，]", lambda m: "0123456789:/.,"["０１２３４５６７８９：／．，".index(m[0])], _NEVER.sub("", text or ""))
     dates, times, nums, phones, ages = set(), set(), set(), set(), set()
 
     def take(rx, fn):
@@ -946,6 +949,7 @@ def cannot(text) -> str:
         for q in re.findall(r"[^，,。！？\n]+", s):
             if re.search(r"(記得|知道|告訴我|提供|給我|輸入|說一下).{0,12}(卡號|密碼|身分證(字)?號|驗證碼|護照號碼|帳號)", q) and not re.search(r"不要|不用|別|不能|不可以|不會|絕對|千萬|忘記", q):
                 left = re.sub(r"[，,]\s*(?=[。！？\n]|$)", "", s.replace(q, ""))
+                left = re.sub(r"^(\s*)[，,、]\s*(還是|或是|或者|或)?", r"\1", left)        # 前半句拿掉了，不可以從逗號開始
                 text = text.replace(s, left if len(re.sub(r"\W", "", left)) > 6 else "")
                 break
     web = [s for s in re.findall(r"[^。！？\n]+[。！？\n]?", text) if _WEB.search(s) and not re.search(r"不能|沒辦法|無法|不會|沒有|不可以", s)]

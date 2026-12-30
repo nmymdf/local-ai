@@ -811,3 +811,8 @@ def test_a_full_file_name_is_pointed_out(db):
     from butler.agent import Agent
     a = Agent(db, None); i = db.one("SELECT id FROM files WHERE name='舊通知.txt'")["id"]
     assert f"的編號是 {i}" in a._look_hint("幫我看看下載裡的舊通知.txt 然後照著做", False) and "編號" not in a._look_hint("幫我看看沒有這個.txt", False)
+
+
+def test_never_ever_is_not_ten_million():
+    assert th.no_proof("這很可疑，千萬別照做，也千萬不要點。", "") == [] and th.no_proof("要匯一千萬元", "") == ["10,000,000"]
+    r = th.cannot("到期日是 12/28。你是要告訴我卡號，還是想確認卡片是否快到期？"); assert r == "到期日是 12/28。想確認卡片是否快到期？"
