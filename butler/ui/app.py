@@ -544,7 +544,7 @@ class Main(QMainWindow):
         def work(j):
             # 先照挑好的方式開；顯示卡那條路開不起來，就退回只用處理器，不讓使用者卡住
             for extra in ([c.args, ["--device", "none"]] if c.gpu else [c.args]):
-                e = Engine(c.exe, c.model, extra=extra)
+                e = Engine(c.exe, c.model, extra=extra, keep=None if stay.synced(self.data_dir) else self.data_dir)
                 try:
                     e.start(stop=lambda: j.halt)
                     self.agent.warm(e)          # 先讀一次開場白，第一句話才不用等

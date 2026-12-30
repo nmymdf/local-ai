@@ -1,5 +1,6 @@
 """跟本機 AI 引擎（llama.cpp 的 llama-server）說話。只連 127.0.0.1，每次開啟都換一把新的鑰匙。"""
 from __future__ import annotations
+import hashlib
 import http.client
 import json
 import os
@@ -47,12 +48,14 @@ class Gone(LLMError):
 
 
 class Engine:
-    def __init__(self, exe=None, model=None, port=None, key=None, ctx=8192, extra=()):
+    def __init__(self, exe=None, model=None, port=None, key=None, ctx=8192, extra=(), keep=None):
         self.exe, self.model, self.port, self.ctx, self.extra = exe, model, port, ctx, list(extra)
         self.key = key or secrets.token_hex(24)
         self.proc = None
         self.log: list[str] = []
         self.again = 0.0                    # 上次自動重開的時間
+        self.keep = str(keep) if keep else None            # 「固定說明已經讀過」存在哪個資料夾
+        self.early, self.turn, self.busy = None, 0, threading.Lock()     # 趁空檔先讀的那一次
 
     def start(self, wait=180, stop=lambda: False):
         if self.exe:
@@ -62,8 +65,10 @@ class Engine:
             env = {k: v for k, v in os.environ.items() if not k.upper().endswith("_PROXY") and not k.startswith(("HF_", "LLAMA_ARG"))}
             env["LLAMA_API_KEY"] = self.key       # 鑰匙不放在命令列，免得別的程式看到
             cmd = [self.exe, "-m", self.model, "--host", "127.0.0.1", "--port", str(self.port), "-c", str(self.ctx),
-                   "--parallel", "1", "--jinja", "--offline", "--no-webui", *self.extra]
-            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                   "--parallel", "1", "--jinja", "--offline", "--no-webui", "--cache-ram", "1536", *self.extra]          # 換去做別的事再回來聊，留著的不要吃掉太多記憶體
+            if self.keep:                          # 用相對位置：資料夾名稱有中文時，引擎不一定認得
+                cmd += ["--slot-save-path", "./"]
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=self.keep,
                                          creationflags=0x08000000 if os.name == "nt" else 0)
             threading.Thread(target=self._drain, daemon=True).start()
         end = time.time() + wait
@@ -99,8 +104,81 @@ class Engine:
                 self.proc.kill()
         self.proc = None
 
+    # ---------------------------------------------------------------- 少等一點
+    def _post(self, path, body, conn=None):
+        c = conn or http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
+        try:
+            c.request("POST", path, json.dumps(body, ensure_ascii=False).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + self.key})
+            r = c.getresponse()
+            data = r.read()
+            if r.status != 200:
+                raise LLMError(f"AI 引擎回報錯誤 {r.status}")
+            return json.loads(data)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise LLMError("AI 引擎沒有回應") from e
+        finally:
+            c.close()
+
+    def opening(self, fixed, tools, old="") -> str:
+        """固定的說明（每次都一樣、沒有個人資料）只讀一次，讀完的結果存在本機，下次打開直接拿來用。
+        old：上次存的是哪一份。回傳這次的，存不成就回傳空字串。做不到也沒關係，只是第一句要等久一點。"""
+        if not self.keep:
+            return ""
+        file, mark = "opening.bin", "@@這裡以後每天不一樣@@"
+        at = os.path.join(self.keep, file)
+        try:
+            p = self._post("/apply-template", {"messages": [{"role": "system", "content": fixed + mark}, {"role": "user", "content": "你好"}],
+                                               "tools": tools, "chat_template_kwargs": {"enable_thinking": False}})["prompt"]
+            if p.count(mark) != 1:
+                return ""
+            p = p[:p.index(mark)]
+            me = lambda x: "{0.st_size}|{0.st_mtime_ns}".format(os.stat(x))       # 換了模型或引擎就要重讀
+            sig = hashlib.sha256("\n".join([p, str(self.model), me(self.model), me(self.exe), str(self.ctx)]).encode()).hexdigest()
+            if old.startswith(sig + "|") and os.path.isfile(at) and old == f"{sig}|{me(at)}":
+                try:
+                    self._post("/slots/0?action=restore", {"filename": file})
+                    return old
+                except LLMError:
+                    pass
+            self._post("/completion", {"prompt": p, "n_predict": 0, "cache_prompt": True})
+            self._post("/slots/0?action=save", {"filename": file})
+            return f"{sig}|{me(at)}"
+        except (LLMError, OSError, KeyError, TypeError):
+            return ""
+
+    def ahead(self, messages, tools, turn=None):
+        """他還在看回答的時候，先把這次聊過的讀好，下一句就只要讀他新打的字。他一開口就停下來讓路。"""
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
+        with self.busy:
+            if turn not in (None, self.turn):                # 還沒開始讀，他就又說話了
+                return
+            try:
+                c.connect()
+            except OSError:
+                return
+            self.early = c
+        try:
+            self._post("/v1/chat/completions", {"model": "local", "messages": messages, "tools": tools, "max_tokens": 1,
+                                                "chat_template_kwargs": {"enable_thinking": False}}, c)
+        except (LLMError, AttributeError):
+            pass
+        finally:
+            with self.busy:
+                if self.early is c:
+                    self.early = None
+
+    def hush(self):
+        with self.busy:
+            c, self.early, self.turn = self.early, None, self.turn + 1
+        if c and (s := c.sock):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
     def chat(self, messages, tools=None, on_text=lambda t: None, stop=lambda: False, max_tokens=700, must=False, temperature=0.3):
         """引擎斷了就自己重開一次再問；短時間內又斷，就不再重開，老實說原因。"""
+        self.hush()
         ask = lambda: self._chat(messages, tools, on_text, stop, max_tokens, must, temperature)
         try:
             return ask()

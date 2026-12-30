@@ -1,0 +1,72 @@
+"""少等一點：固定說明存起來、空檔先讀、聊久了不要每句重讀；模型放在別的硬碟，說一次就記住。"""
+import http.server, json, os, sys, threading, time
+from pathlib import Path
+import pytest
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from butler import agent as A, hardware, models
+from butler.agent import Agent
+from butler.db import DB
+from butler.llm import Engine
+
+
+@pytest.fixture
+def server(tmp_path):
+    seen, slow = [], threading.Event()
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(s, *a): pass
+        def do_POST(s):
+            b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); seen.append((s.path, b)); d = {}
+            if s.path == "/apply-template": d = {"prompt": "<系統>" + b["messages"][0]["content"] + "<尾>"}
+            if s.path.endswith("save"): (tmp_path / b["filename"]).write_bytes(b"x" * 9)
+            if b.get("messages", [{}])[-1].get("content") == "嗯": slow.wait(5)
+            t = json.dumps(d).encode()
+            if b.get("stream"): t = ("data: " + json.dumps({"choices": [{"delta": {"content": "好"}}]}) + "\n\ndata: [DONE]\n\n").encode()
+            try: s.send_response(200); s.end_headers(); s.wfile.write(t)
+            except OSError: pass
+    h = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=h.serve_forever, daemon=True).start()
+    for n in ("m", "x"): (tmp_path / n).write_bytes(b"1")
+    e = Engine(str(tmp_path / "x"), str(tmp_path / "m"), port=h.server_address[1], keep=tmp_path); yield e, seen, slow, tmp_path; slow.set(); h.shutdown()
+
+
+def paths(seen): return [p.split("=")[-1].strip("/") for p, _ in seen]
+
+
+def test_fixed_part_is_read_once_and_again_only_when_something_changed(server):
+    e, seen, _, d = server
+    k = e.opening("固定", [], ""); assert k and paths(seen) == ["apply-template", "completion", "save"] and seen[1][1]["prompt"] == "<系統>固定"
+    seen.clear(); assert e.opening("固定", [], k) == k and paths(seen) == ["apply-template", "restore"]
+    seen.clear(); assert e.opening("改過", [], k) != k and paths(seen)[-1] == "save"
+    k = e.opening("固定", [], ""); (d / "m").write_bytes(b"22"); seen.clear(); e.opening("固定", [], k); assert "restore" not in paths(seen), "換了模型，舊的不能用"
+    (d / "opening.bin").write_bytes(b"bad"); k = e.opening("固定", [], ""); (d / "opening.bin").write_bytes(b"x"); seen.clear(); e.opening("固定", [], k); assert "restore" not in paths(seen)
+    assert Engine("x", "m").opening("固定", []) == ""
+
+
+def test_nothing_personal_is_stored(tmp_path):
+    db = DB(tmp_path / "x.db"); db.set("name", "阿公"); a = Agent(db, None); fixed = A.SYSTEM.partition("{split}")[0]
+    assert "{" not in fixed and a.system().startswith(fixed) and "阿公" not in fixed and "阿公" in a.system()[len(fixed):]
+
+
+def test_reading_ahead_steps_aside(server):
+    e, seen, slow, _ = server; m = [{"role": "user", "content": "嗯"}]
+    t = threading.Thread(target=e.ahead, args=(m, [], e.turn)); t.start()
+    while not seen: time.sleep(0.01)
+    t0 = time.time(); assert e.chat([{"role": "user", "content": "嗨"}])["text"] == "好" and time.time() - t0 < 2; t.join(2); assert not t.is_alive()
+    seen.clear(); e.ahead(m, [], e.turn - 1); assert not seen, "他已經又說話了，就不要再搶"
+
+
+def test_long_talk_forgets_in_steps(tmp_path):
+    a = Agent(DB(tmp_path / "x.db"), None); cuts, was = 0, 0
+    for i in range(40):
+        a.history += [{"role": "user", "content": f"第{i}句"}, {"role": "assistant", "content": "好"}]; first = a.history[0]; a._trim(); cuts += a.history[0] is not first
+        assert a.history[0]["role"] == "user" and a.history[-2]["content"] == f"第{i}句" and (i < 8 or len(a.history) >= 16)
+    assert cuts <= 7
+    a.history = [{"role": r, "content": "長" * 1000} for r in ("user", "assistant") * 5]; a._trim(); assert sum(len(m["content"]) for m in a.history) <= 4000 and len(a.history) >= 4
+
+
+def test_model_on_another_drive(tmp_path, monkeypatch):
+    db = DB(tmp_path / "x.db"); cat = hardware.CATALOG; f = next(m for m in cat if "9B" in m.file)
+    for q in ("AI 模型放在 E 槽", "9B 的模型我放在E槽", "AI 模型在 E: 那顆硬碟"): t = models.told(db, q, cat); assert "複製路徑" in t and "E 槽" in t, q
+    for q in ("照片放在 E 槽", "模型飛機的照片放在 E 槽", "E 槽還有多少空間", "模型放在哪裡？", r"E:\影片\旅行.mp4"): assert models.told(db, q, cat) == "", q
+    p = tmp_path / f.file
+    with open(p, "wb") as g: g.truncate(f.mib << 20)
+    assert "記住了" in models.told(db, f'"{p}"', cat) and db.get("model_at") == str(p), "從檔案總管複製路徑，直接貼上就好"
