@@ -440,7 +440,7 @@ class Talk:
             day = s[0] if s else r["at"].date()
             part = _PART.search(p)
             title = _PART.sub("", rest.replace(c[2], "") if c and c[2] in rest else re.sub(r"\d{1,2}[:：]\d{2}|[一二兩三四五六七八九十\d]+點(半|鐘|\d+分)?", "", rest))
-            title = scrub(re.sub(r"^(我)?(要|得|會|去(?=去)|的)*|[，,。！! 的]+$", "", title.strip()))[0]
+            title = scrub(re.sub(r"^(是(?=我|他|她|爸|媽|太太|先生|老婆|老公|女兒|兒子|孫))?(我(?!們?的?(結婚|生日|媽|爸|太太|先生|老婆|老公|兒子|女兒|孫)))?(要|得|會|去(?=去)|的)*|[，,。！! 的]+$", "", title.strip()))[0]
             if len(title) < 2 or day < now.date():
                 return None
             new.append([day.isoformat(), f"{c[0]:02d}:{c[1]:02d}" if c else "", title[:60], part[0].replace("今", "").replace("明", "") + "上" * (part[0] in ("今晚", "明晚", "明早", "今早")) if part and not c else ""])

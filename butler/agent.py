@@ -252,6 +252,9 @@ class Agent:
         if care.dose(clean):
             on_text(care.DOSE)
             return self._finish(clean, care.DOSE)
+        if not self.scene and care.scam(clean):
+            on_text(care.SCAM)
+            return self._finish(clean, care.SCAM)
         if re.match(r"(以後|之後|請|你可以|你)*(叫我|稱呼我)", clean) and (n := parse_name(clean)):
             self.db.set("name", n)
             msg = f"好的，{n}，以後就這樣叫你。"
@@ -956,6 +959,9 @@ class Agent:
         text = fix_dates(text)
         if not self.scene:
             text = think.cannot(think.right_age(text, self._known()))
+            text = think.just_listen(self._said, think.no_inside_names(text))
+            if self._letter and self.name:                      # 祝福、信是他要送出去的，署名不是小管家
+                text = re.sub(r"(?m)^([ 　]*(?:你的(?:老)?朋友)?[ 　]*)小管家(?=[ 　]*(?:敬上|上|筆|祝賀|敬賀)?[ 　]*$)", lambda m: m[1] + self.name, text)
             if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆", self._said):
                 text = text.replace("您", "你")          # 跟他講話用「你」；幫他寫給別人的才用「您」
             text = re.sub(r"(所以|看來|那)?[^。！？\n，,]{0,12}(應該)?是你自己(弄|搞|用)(丟|壞|錯|不見)[^。！？\n，,]{0,6}[，,。]", "", text)       # 不要怪他
@@ -1002,6 +1008,7 @@ class Agent:
             # 光說「同意」不會搬，一定要按按鈕。把說錯的句子拿掉，換成正確的
             keep = [s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not re.search(r"同意|確認後|開始搬|執行(這個|這份|此)?(計畫|嗎)|要執行|我會[^。]{0,8}(搬|整理)|還?沒有?動(到|過)?(任何|你的)檔案", s)]
             text = "".join(keep).strip() + "\n還沒有動任何檔案。請按卡片上的「看計畫」，看過沒問題，再按「同意，開始搬」。"
+        text = think.note_still_fits(text)
         if not text:
             text = "查好了，結果在上面的卡片。" if last else "我沒聽懂，可以換個說法嗎？"
         show(text)

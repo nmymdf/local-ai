@@ -623,3 +623,53 @@ def test_landlord_leads_to_the_lease(tmp_path):
     from butler.db import DB
     d = tmp_path / "碟"; d.mkdir(); (d / "租約.txt").write_text("房屋租賃契約\n出租人：林先生 電話 0912-345-678", encoding="utf-8"); (d / "車.txt").write_text("汽車保險單\n客服電話 0800-024-024", encoding="utf-8")
     db = DB(tmp_path / "x.db"); scan.scan(db, d); inside.build(db); assert "租約.txt" in str(th.look_up(db, "我的房東電話是幾號？")[0]["文件"])
+
+
+# ---- 難題重考（9B）讀出來的
+def test_sad_talk_is_not_answered_with_housekeeping():
+    from butler import think
+    bad = "我懂，老朋友搬走確實會覺得空落落的。不過你還有我啊，隨時都在這裡陪你聊天。\n\n要不要趁這個空檔，找點事做？比如整理一下電腦裡的檔案，或者看看行事曆有沒有什麼可以安排的。如果你願意，也可以跟我聊聊這位老朋友，我挺想聽聽你們的故事。"
+    out = think.just_listen("老朋友最近搬走了，有點寂寞", bad)
+    assert "檔案" not in out and "行事曆" not in out and "還有我" not in out and "空檔" not in out
+    assert out.startswith("我懂") and "聊聊這位老朋友" in out
+    assert think.just_listen("我好難過，幫我找爸爸的照片", bad) == bad and think.just_listen("幫我列計畫", bad) == bad
+
+
+def test_inside_names_are_never_shown():
+    from butler import think
+    t = think.no_inside_names("我會先幫你找出來，然後用 suggest_plan 列個計畫，再用 search_files 找。")
+    assert t == "我會先幫你找出來，然後列個計畫，再用找檔案的功能找。"
+    assert "利率" not in think.cannot("一年可以存九萬六千。要不要我幫你看看現在有哪些定存或理財產品的利率比較適合？")
+
+
+def test_scam_calls_get_the_fixed_answer():
+    from butler import care
+    for t, y in [("有人打電話說我帳戶涉及洗錢，要我把錢轉到安全帳戶，我該轉嗎？", 1), ("簡訊說我中獎了，要先付手續費", 1), ("對方自稱銀行，要我把驗證碼給他", 1), ("LINE 上的網友說保證獲利，叫我匯款投資", 1),
+                 ("明天要去銀行轉帳給房東", 0), ("提醒我繳錢", 0), ("我忘記網銀密碼了怎麼辦", 0), ("信箱裡有哪些信是詐騙？", 0), ("幫我寫一篇防詐騙宣導，講洗錢電話和轉帳", 0), ("我女兒打電話說下週回來", 0), ("朋友打電話來說車子壞了", 0)]:
+        assert care.scam(t) == bool(y), t
+    assert "家人" in care.SCAM and "165" in care.SCAM
+
+
+def test_lease_is_found_by_name_before_the_contents_are_read(tmp_path):
+    from butler.db import DB
+    from butler.tools import Toolbox
+    from butler import remind
+    import datetime as dt
+    db = DB(tmp_path / "a.db")
+    cols = [r["name"] for r in db.q("PRAGMA table_info(files)")]
+    assert {"name", "path", "kind"} <= set(cols)
+    db.run("INSERT INTO files(path,root,folder,name,ext,size,mtime,kind,important,locked,scan) VALUES('C:/x/租約.docx','C:/x','C:/x','租約.docx','.docx',10,1,'文件','','',1)")
+    t = Toolbox(db)
+    got, _ = t.t_search_inside({"words": ["租約", "房東"]})
+    assert got["找到"][0]["檔名"] == "租約.docx" and "read_document" in got["注意"]
+    got, card = t.t_search_files({"words": ["遺囑"]})
+    assert got["共找到"] == 0 and card is None and "不要改講" in got["說明"]
+    t.t_calendar_add({"day": "2027-01-08", "title": "是我結婚紀念日"})
+    assert db.one("SELECT title FROM events")["title"] == "我結婚紀念日"
+
+
+def test_note_goes_away_with_the_number_it_is_about():
+    from butler import think
+    n = "\n（「10,000,000」我在資料裡對不到，請自己再核對一次。）"
+    assert think.note_still_fits("這份文件很可疑。" + n) == "這份文件很可疑。"
+    assert think.note_still_fits("它要你匯一千萬，1000萬元不要付。" + n).endswith(n)

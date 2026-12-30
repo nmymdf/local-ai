@@ -104,6 +104,11 @@ def human(n) -> str:
         n /= 1024
 
 
+def _words(a):
+    w = a.get("words")
+    return [str(x) for x in (re.split(r"[\s,，、]+", w) if isinstance(w, str) else w or [])]
+
+
 def _clean_words(w):
     if isinstance(w, str):
         w = re.split(r"[\s,，、]+", w)
@@ -212,23 +217,32 @@ class Toolbox:
             seen = " ".join(r["path"].lower() for r in rows)
             loose += "".join(f"。「{h[0]}」就在{w}，這些就是他要找的，不要懷疑" for w in ws if w.replace("臺", "台") in wordbook.PLACES and (h := [x for x in wordbook.related(w) if x in seen]))
         card = {"type": "files", "total": t["n"], "bytes": t["b"] or 0, "rows": [dict(r) for r in rows]} if rows else None
+        if not rows:
+            return {"共找到": 0, "說明": "檔名和資料夾名稱裡都沒有這些字。只說沒找到就好，不要改講電腦裡有哪些別的東西；可以請對方換個說法，或說說大概放在哪裡"}, None
         return {"共找到": t["n"], "總大小": human(t["b"]), **({"注意": "完全符合的一個都沒有，這些是放寬後的結果：" + loose} if loose else {}),
                 "前幾個": [{"編號": r["id"], "名稱": r["name"], "資料夾": os.path.relpath(r["folder"], r["root"]),
                          **({"拍攝日": r["taken"][:10]} if r["taken"] and "推測" not in r["date_source"] else
                             {"檔案修改日": dates.day(r["mtime"])}), "種類": r["kind"],
                          **({"重要": r["important"]} if r["important"] else {})} for r in rows[:8]]}, card
 
+    def _by_name(self, a):
+        w = _words(a)
+        return [r for r in self.db.q("SELECT * FROM files WHERE locked='' AND kind IN('文件','其他','信件','照片','截圖') ORDER BY mtime DESC LIMIT 200000") if any(len(x) > 1 and x.lower() in os.path.splitext(r["name"])[0].lower() for x in w)][:8] if w else []
+
     def t_search_inside(self, a):
         if self._empty():
             return self.t_overview()
         if not inside.ready(self.db):
-            return {"message": "還沒看過文件的內容。請使用者到「我的硬碟」重新掃描一次，掃完就能搜內容。"}, None
-        w = a.get("words")
-        w = [str(x) for x in (re.split(r"[\s,，、]+", w) if isinstance(w, str) else w or [])]
+            named = self._by_name(a)
+            if named:                        # 內容還沒看過，但檔名就對得上：直接讀那一份，不要叫他重新掃描
+                return {"注意": "還沒看過全部文件的內容，但有這幾個檔案的名稱對得上。請用 read_document 讀過再回答，不要叫對方重新掃描。", "找到": [{"編號": r["id"], "檔名": r["name"], "種類": r["kind"]} for r in named]}, \
+                       {"type": "files", "total": len(named), "bytes": sum(r["size"] for r in named), "rows": [dict(r) for r in named]}
+            return {"message": "還沒看過文件的內容，檔名裡也沒有對得上的。請使用者到「我的硬碟」重新掃描一次，掃完就能搜內容。"}, None
+        w = _words(a)
         got = inside.find(self.db, w)
         if not got:
             # 內容沒寫到，但檔名就是他說的那幾個字：不可以說「沒有這份」
-            named = [r for r in self.db.q("SELECT * FROM files WHERE locked='' AND kind IN('文件','其他','信件','照片','截圖') ORDER BY mtime DESC LIMIT 200000") if any(len(x) > 1 and x.lower() in os.path.splitext(r["name"])[0].lower() for x in w)][:8] if w else []
+            named = self._by_name(a)
             if named:
                 return {"注意": "內容沒有寫到這些字，但有這幾個檔案的名稱是。要看內容請用 read_document。", "找到": [{"編號": r["id"], "檔名": r["name"], "種類": r["kind"]} for r in named]}, \
                        {"type": "files", "total": len(named), "bytes": sum(r["size"] for r in named), "rows": [dict(r) for r in named]}
@@ -388,7 +402,7 @@ class Toolbox:
             return {"error": "日期要是 YYYY-MM-DD"}, None
         if time and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time):
             return {"error": "時間要是 HH:MM"}, None
-        title = scrub(str(a.get("title", "")).strip())[0][:200]
+        title = scrub(re.sub(r"^是(?=(我們?|他|她|爸|媽|太太|先生|老婆|老公|女兒|兒子|孫))", "", str(a.get("title", "")).strip()))[0][:200]
         if not title:
             return {"error": "沒有寫是什麼事"}, None
         same = self.db.one("SELECT 1 FROM events WHERE day=? AND time=? AND title=?", (day, time, title))
