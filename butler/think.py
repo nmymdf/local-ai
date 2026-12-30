@@ -471,7 +471,7 @@ def made_up_files(answer, evidence) -> list[str]:
     e, out = evidence.lower(), []
     for m in re.finditer(rf"([A-Za-z0-9_\-]+(?:[ .()（）\-][A-Za-z0-9_\-()（）]+)*|[\u3400-\u9fff]{{2,}}[ \d()（）]*)({_EXT})", answer, re.I):
         name, ext = m[1], m[2].lower()
-        tail = name if name[0] < "\u3000" else name[-3:]
+        tail = name if name[0] < "\u3000" else re.search(r"[\u3400-\u9fff]{1,2}[^\u3400-\u9fff]*$", name)[0]        # 「放在租約 2023.txt」只看「租約 2023」
         edge = r"(?<![a-z0-9_])" if tail[0] < "\u3000" else ""               # 「1.jpg」不可以算在「IMG_001.jpg」裡面
         if not any(re.search(edge + re.escape((x + ext).lower()), e) for x in (tail, tail.split(" ")[-1])):
             out.append(m[0])

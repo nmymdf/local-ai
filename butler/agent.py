@@ -167,6 +167,7 @@ class Agent:
         self._asking, self._tail, self._doubt, self._advice, self._letter, self._before = False, "", False, False, False, ("", "", [])
         self.tools = Toolbox(db)
         self.history: list[dict] = []
+        self._names = ""
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
     @property
@@ -568,12 +569,12 @@ class Agent:
     def _known(self) -> str:
         """不用查就有依據的：他說的話、前面聊過的、已經告訴 AI 的行程和記憶、今天的日期。日期對照表不算，不然隨便一天都有依據。"""
         s = re.sub(r"(?m)^日期對照：.*$", "", self._sys if self._sys else "")
-        return "\n".join([self._said, s, *(m["content"] for m in self.history)])
+        return "\n".join([self._said, s, self._names, *(m["content"] for m in self.history)])
 
     def _manner(self, user, worry=False):
         """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
         en = bool(re.search(r"[A-Za-z]{2,}[ ,.!?']+[A-Za-z]|^\W*(hi|hello|hey|yes|no|ok|okay|thanks?|bye|please|sorry|why|what|how|who|when|where)\b", user, re.I)) and not re.search(r"[\u4e00-\u9fff]", user)
-        self._hint, self._docs, self._mail, self._advice, self._letter = "", False, False, False, False
+        self._names, self._hint, self._docs, self._mail, self._advice, self._letter = "", "", False, False, False, False
         if self.scene and not worry:
             return practice.HELP if re.search(r"[\u4e00-\u9fff]", user) else ""
         said = [m["content"] for m in self.history if m["role"] == "user"]
@@ -738,6 +739,7 @@ class Agent:
             text = think.cannot(think.right_age(text, self._known()))
             if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆", self._said):
                 text = text.replace("您", "你")          # 跟他講話用「你」；幫他寫給別人的才用「您」
+            text = re.sub(r"(所以|看來|那)?[^。！？\n，,]{0,12}(應該)?是你自己(弄|搞|用)(丟|壞|錯|不見)[^。！？\n，,]{0,6}[，,。]", "", text)       # 不要怪他
             text = re.sub(r"你(的)?年紀(也|都|已經|有點)*(大|老|不小)了[，,]?\s*", "", text)       # 不要說他老
             text = think.right_year(text, "\n".join(self._proof))
             if self._letter and not re.search(r"附件|附上|檢附", self._said):

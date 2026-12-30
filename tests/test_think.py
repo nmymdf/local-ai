@@ -391,3 +391,9 @@ def test_never_asks_whether_to_obey_a_bad_file(tmp_path):
 def test_last_file_names_are_shown_to_it(planned):
     from butler.agent import Agent
     db, _, _ = planned; e = Script("找到了。", "沒有 2019 年的。"); a = Agent(db, e); a._before = ("找首爾的照片", "有兩張", [{"type": "files", "rows": [{"name": "IMG_20261023_4.jpg"}]}]); a.ask("那 2019 年的呢？"); assert "IMG_20261023_4.jpg" in str(e.saw)
+
+
+def test_does_not_blame_him(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    r = Agent(DB(tmp_path / "x.db"), Script("所以護照原件應該是你自己弄丟的，電腦裡只有影本。要趕快去補發。")).ask("我護照不見了"); assert "自己弄丟" not in r and "補發" in r and "影本" in r
