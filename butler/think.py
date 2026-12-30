@@ -105,6 +105,25 @@ def _doc_days(db, a, b, today, skip=()):
     return out[:8]
 
 
+def _mail_days(ms, a, b, today):
+    """通知信裡寫的日子（「1 月 6 日上午九點到下午五點停水」）：不是期限，但那天會受影響。"""
+    since, out = (today - dt.timedelta(days=60)).isoformat(), []
+    for r in ms:
+        if post.group(r) not in ("通知", "要處理") or r["day"][:10] < since or r["due"]:
+            continue
+        t = no_orders(r["text"] or "")[0]
+        for p, d in dates_in(t, today):
+            if not a <= d <= b:
+                continue
+            e = min([x for x in (t.find("\n", p), t.find("。", p)) if x >= 0] or [len(t)])
+            s = re.sub(r"\s+", " ", t[max(t.rfind("\n", 0, p), t.rfind("。", 0, p)) + 1:e]).strip()
+            if re.search(r"生日|出生|購買|製造|開立|列印|寄出|發信|發票|訂購|下單|成立|優惠|折扣|活動(期間|到)|更新日", s) or len(s) < 6:
+                continue
+            out.append((d.isoformat(), f"{no_orders(r['subject'])[0][:20]}：{s if len(s) <= 50 else s[:50] + '…'}", r))
+            break                                             # 一封只說一次
+    return out[:6]
+
+
 # 問他自己以前的事：沒有紀錄就不可以編
 PAST = re.compile(r"(上一?次|上回|之前|那次|那天|當時|去年|前年|上個?月|上個?(週|禮拜|星期)|昨天|前天|會議|決議|開會).{0,14}(什麼|多少|誰|哪|幾|怎麼說|內容|結果|決定)|(決定|討論|說|寫|花|付|買)了(什麼|多少|哪些)")
 
@@ -150,7 +169,7 @@ def report(found, label, user="") -> str:
     say = lambda f: re.sub(r"^信裡的期限　", "", f["事情"])
     out = f"{when}有 {len(facts)} 件事。" if len(facts) > 1 else f"{when}只有一件事："
     if len(facts) == 1:
-        return f"{out}{top['日期']}{say(top)}" + ("，" + top["出處"] + "寫的。" if top["出處"].startswith("文件") else "，這是信裡的期限。" if top["出處"] == "信件" else "。") + tail
+        return f"{out}{top['日期']}{say(top)}" + ("，" + top["出處"] + "寫的。" if top["出處"].startswith("文件") or top["出處"].endswith("的信") else "，這是信裡的期限。" if top["出處"] == "信件" else "。") + tail
     out += f"最要緊的是 {top['日期']}的「{say(top)[:36]}」" + ("，過了期限會比較麻煩，先辦這件。" if dues else "。")
     days = {}
     for f in facts:
@@ -257,7 +276,7 @@ def mixed_up(sentence, found) -> bool:
 def listed(found) -> str:
     """查到的事由程式照日期列出來，一件都不會少，日期也不會寫錯。"""
     facts, wait = found["要顧的事"], found.get("等你回的信", [])
-    out = [f"・{f['日期']}　{f['事情']}" + (f"　{f['出處']}" if f["出處"].startswith("文件") else "") for f in facts] if isinstance(facts, list) else []
+    out = [f"・{f['日期']}　{f['事情']}" + (f"　{f['出處']}" if f["出處"].startswith("文件") or f["出處"].endswith("的信") else "") for f in facts] if isinstance(facts, list) else []
     return "\n".join(out[:15] + ([f"・還有 {len(out) - 15} 件，請看行事曆和信件"] if len(out) > 15 else []) + ["・要再看一下的帳單　" + x for x in found.get("要再看一下的帳單", [])] + ["・等你回的信　" + w for w in wait[:4]])
 
 
@@ -284,6 +303,10 @@ def look_around(db, a, b, today=None) -> tuple[dict, list]:
         wait = [r for r in ms if post.group(r) == "要處理" and r not in due][:6] if a <= today else []
         who = lambda r: f"{no_orders(r['name'])[0] or r['addr']}：{no_orders(r['subject'])[0]}"
         facts += [{"日期": day(r["due"]), "事情": "信裡的期限　" + who(r), "出處": "信件", "期限": True} for r in due]
+        told = _mail_days([r for r in post.listing(db, text=True) if post.group(r) != "可疑"], a, b, today)
+        wait = [r for r in wait if r["subject"] not in {x["subject"] for _, _, x in told}]
+        facts += [{"日期": day(d), "事情": s, "出處": f"{no_orders(r['name'])[0] or r['addr']}的信", "期限": False} for d, s, r in told]
+        due = due + [r for _, _, r in told]
         if due or wait:
             cards.append({"type": "mails", "total": len(due + wait), "rows": [{"who": r["name"] or r["addr"], "subject": r["subject"], "grp": post.group(r), "due": r["due"], "day": r["day"][:10]} for r in (due + wait)[:8]]})
         wait = [who(r) for r in wait]
@@ -369,6 +392,18 @@ def look_up(db, user):
     if rows:
         cards.append({"type": "mails", "total": len(rows), "rows": [{"who": r["name"] or r["addr"], "subject": r["subject"], "grp": post.group(r), "due": r["due"], "day": r["day"][:10]} for r, _ in rows]})
     return res, cards
+
+
+def translate_to(user) -> str:
+    """「翻成英文：…」→ 英文。只是在聊翻譯這件事就不算。"""
+    m = re.search(r"(?:翻譯?|譯)(?:成|為|作)\s*(英文|英語|日文|日語|韓文|韓語|法文|德文|西班牙文)", user) or re.search(r"(英文|英語|日文|日語|韓文|韓語)(?:怎麼|要怎麼|該怎麼)?(?:說|講|寫|翻)", user)
+    return m[1].replace("語", "文") if m and not re.search(r"檔案|文件|\.(docx?|pdf|txt)", user) else ""
+
+
+def is_in(text, lang) -> bool:
+    t = re.sub(r"\W|\d", "", text)
+    n = {"日文": len(re.findall(r"[\u3040-\u30ff]", t)), "韓文": len(re.findall(r"[\uac00-\ud7af]", t))}.get(lang, len(re.findall(r"[A-Za-z\u00c0-\u024f]", t)))
+    return not t or n >= max(2, len(t) * (0.15 if lang == "日文" else 0.4))
 
 
 _UNSEEN = re.compile(r"(哪些|什麼|有沒有|有).{0,8}(檔案|文件|東西|資料夾|地方|照片)?.{0,6}(讀不到|看不到|打不開|讀不了|沒(有)?(掃描?|讀|看)到|讀取失敗)|(掃描|讀)(時|的時候)?.{0,6}(讀不到|看不到|失敗|沒(有)?(掃|讀|看)到).{0,8}(哪些|什麼|檔案|列)")

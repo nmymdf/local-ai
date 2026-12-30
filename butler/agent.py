@@ -178,6 +178,7 @@ class Agent:
         self.db, self.engine, self.conv, self.scene, self.aloud = db, engine, None, "", False
         self._hint, self._docs, self._mail, self._proof, self._said, self._sys = "", False, False, [], "", ""
         self._asking, self._tail, self._doubt, self._advice, self._letter, self._before = False, "", False, False, False, ("", "", [])
+        self._into = ""            # 要翻成哪一種語言
         self._papers = False       # 這一輪看的是文件的內容
         self._facts, self._note = [], ""           # 請我寫信時，他交代要說的事
         self.tools = Toolbox(db)
@@ -306,6 +307,14 @@ class Agent:
                 on_text(msg)
                 return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and (msg := think.outward(clean)):       # 「同步到雲端」「你會傳出去嗎」
+            if (m := re.match(r"(.{4,}?)[，,、。]?\s*(然後|再|並且?|接著|直接)*(幫我)?(寄|傳|發|上傳|分享|轉寄).{0,24}$", clean)) and (d := desk.wants(m[1])):        # 「把會議記錄整理成重點，寄給管委會」：做得到的先做
+                try:
+                    did = desk.do(self.db, self.engine, d, self._last_files(), on_card, on_step, stop)
+                except (LLMError, OSError):
+                    did = ""
+                if did:
+                    msg = scrub(tw(did))[0] + "\n\n寄出去這一步要你自己來，我不能把東西傳到外面。要的話，跟我說「存成 Word」，我先存成一份檔案。"
+                    self.looked = 6
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and re.fullmatch(r"(小管家)?[，, ]*(請問)?你(能|可以|會)?(幫我)?(做|幫)?(哪些|什麼|些什麼|啥)(事情?|忙|功能|東西)?(呢|啊|呀)?|你(有|的)(哪些|什麼)?(功能|本領|能力)(有哪些|是什麼)?|(怎麼用|如何使用)(你|小管家)?|你會什麼", clean.strip("。？?！! ")):
@@ -648,6 +657,10 @@ class Agent:
                     continue
                 if bad:
                     text += f"\n（「{'」「'.join(bad[:4])}」我在資料裡對不到，請自己再核對一次。）"
+                if self._into and not fixed and step < self.MAX_STEPS - 2 and not think.is_in(text, self._into):
+                    fixed = True                 # 叫它翻成英文，它卻把中文抄一次
+                    msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": f"（系統檢查：這還不是{self._into}。請翻譯成{self._into}，只給翻好的句子。）"}]
+                    continue
                 if self._facts:
                     src = "\n".join([known, *self._proof])
                     gone, odd = think.unsaid(self._facts, text), think.twisted(text, src)
@@ -682,6 +695,8 @@ class Agent:
                     res, card = {"error": "這個剛剛查過了，請直接回答"}, None
                 elif c["name"] == "remember" and not re.search(r"記(住|得|下|一下|起來|著)|別忘|不要忘|以後|之後都|remember|don't forget", user, re.I):
                     res, card = {"error": "對方沒有要你記。不要記，也不要說記好了，直接回答他。"}, None       # 沒說要記的事，不可以偷偷記
+                elif self._plan_list and c["name"] not in ("calculate", "date_math"):
+                    res, card = {"error": "這題不用查電腦，也不要提到查了什麼。直接列出清單。"}, None
                 elif planned and c["name"] in ("suggest_plan", "propose_move"):
                     res, card = {"error": "計畫已經列好了，一次一份就好。請直接回答，請對方看計畫。"}, None
                 else:
@@ -736,9 +751,13 @@ class Agent:
         if not worry and not self._hint:
             hint += wisdom.hint(user, said)
         self._plan_list = bool(re.search(r"(出國|旅行|旅遊|搬家|過年|颱風|地震|露營|出門|住院|開刀|面試|喝喜酒|喜宴|新家|寶寶).{0,18}(檢查|準備|帶|買|注意|做)(些|點)?什麼|(待辦|準備|採購|購物|打包|行李|要帶|要買|要準備|檢查)的?(東西|事情|事項)?的?(清單|表)|清單.{0,6}(過年|旅行|出國|搬家)", user)) and not re.search(r"我的待辦|有哪些", user)
+        self._into = think.translate_to(user)
+        if self._into and not worry:
+            self._hint, self._docs, self._mail = "", False, False
+            hint = f"\n\n（請翻譯成{self._into}，只給翻好的句子，不要重複原文，不要解釋。）"
         if self._plan_list and not worry:
             self._docs, self._mail = False, False
-            hint = "\n\n（提示：這是請你幫他想一份清單，不是查行事曆。直接列八到十二項具體的事，一項一行，照先後順序，不要用工具。）"
+            hint = "\n\n（提示：這是請你幫他想一份清單，不是查行事曆。直接列八到十二項具體的事，一項一行，照先後順序，不要用工具。" + wisdom.listing(user) + "）"
         if self._letter:
             self._facts = think.to_say(user)
             if self._facts:

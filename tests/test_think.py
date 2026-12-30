@@ -576,3 +576,32 @@ def test_morning_or_evening_is_kept_in_the_list(tmp_path):
     from butler.agent import Agent
     from butler.db import DB
     db = DB(tmp_path / "x.db"); a = Agent(db); a.ask("後天早上洗牙，大後天跟老同學吃飯，都記下來"); assert "早上 洗牙" in a.ask("後天有什麼事")
+
+
+def test_translation_is_really_translated(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    zh = "我們下週三下午兩點到，請準備兩間房。"; en = "We will arrive next Wednesday at 2 p.m. Please prepare two rooms."
+    e = Script(zh, en); r = Agent(DB(tmp_path / "x.db"), e).ask("翻成英文：我們下週三下午兩點到，請準備兩間房"); assert r.strip() == en, r
+    assert th.translate_to("「不要加糖」英文怎麼說") == "英文" and not th.translate_to("我在學英文") and th.is_in("水をください", "日文") and not th.is_in("請給我水", "日文")
+
+
+def test_does_what_it_can_then_says_it_cannot_send(papers):
+    e = Script("・停車費調為 1,800 元"); from butler.agent import Agent
+    r = Agent(papers[0], e).ask("幫我把會議記錄整理成重點，寄給管委會"); assert "1,800" in r and "寄出去這一步要你自己來" in r
+    assert "我不做" in Agent(papers[0], Script()).ask("把我的資料同步到雲端")
+
+
+def test_home_check_list_has_the_important_ones_and_does_not_search(papers):
+    from butler.agent import Agent
+    e = Script(("search_inside", {"words": ["出國"]}), "1. 瓦斯總開關關掉\n2. 冰箱會壞的清掉"); c = []
+    r = Agent(papers[0], e).ask("我要出國五天，出門前家裡要檢查什麼？", on_card=c.append); assert "瓦斯總開關" in e.saw[0] and "不用查電腦" in e.saw[1] and not c and "瓦斯" in r
+
+
+def test_a_notice_in_the_mail_counts_as_something_next_week():
+    """管委會來信說下週三停水：不是期限，但問「下週有什麼事」一定要講到。"""
+    from butler import hands; keep = hands.folder
+    import eval_think as W; hands.folder = keep                       # 考題檔會改存檔的地方，不要影響別的測試
+    from butler.agent import Agent
+    db = W.world(); r = Agent(db).ask("下週有什麼事？"); assert "停水通知" in r and "管委會的信" in r and "有 5 件事" in r and "國泰" not in r and "三折" not in r
+    assert "停水" not in Agent(db).ask("最近有什麼帳單要繳？")
