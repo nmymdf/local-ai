@@ -379,6 +379,7 @@ class Agent:
             text = rules.answer(self.tools, clean, on_card, on_text)
             text = f"（AI 引擎剛剛出了問題，我先用基本功能回答。{e}）\n" + text
             on_text(text)
+            job = None                                   # 沒有真的寫出來，就不要存檔
         if job and not stop():
             text = hands.body(text) or text
             if job[0] == "xlsx" and len(t := hands.table(text)) > 2 and len(t[0]) > 1:

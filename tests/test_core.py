@@ -916,3 +916,60 @@ def test_noted_check_does_not_replace_a_good_answer(env):
 def test_lie_removes_only_that_sentence(env):
     from butler.agent import Agent
     out = Agent(env[0], ToolEngine(("search_files", {"words": ["首爾"]}), "找到兩張首爾的照片，是十月拍的。都已經整理好了。")).ask("首爾的照片還在嗎"); assert "找到兩張" in out and "整理好了" not in out and "沒有動過" in out
+
+
+@pytest.fixture
+def fake_engine(tmp_path):
+    """會當掉的假引擎：第一次問就死，重開之後正常。"""
+    f = tmp_path / "engine.py"; f.write_text("""
+import http.server, json, os, sys
+a = sys.argv; port = int(a[a.index("--port") + 1]); mark = os.environ["BUTLER_FAKE"]; bad = int(os.environ["BUTLER_BAD"])
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(s, *a): pass
+    def do_GET(s): s.send_response(200); s.end_headers()
+    def do_POST(s):
+        n = len(open(mark).read()) if os.path.exists(mark) else 0
+        if n < bad: open(mark, "a").write("x"); os._exit(9)
+        s.rfile.read(int(s.headers["Content-Length"])); s.send_response(200); s.end_headers(); s.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"content": "活過來了"}}]}) + "\\n\\ndata: [DONE]\\n\\n").encode())
+http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+""", encoding="utf-8")
+    from butler import llm
+    class E(llm.Engine):
+        def start(self, wait=20, stop=lambda: False):
+            real = subprocess.Popen
+            llm.subprocess.Popen = lambda cmd, **k: real([sys.executable, str(f), *cmd[1:]], **k)
+            try: super().start(wait, stop)
+            finally: llm.subprocess.Popen = real
+    yield E("x", "m"), tmp_path / "mark"
+
+
+def test_engine_comes_back_by_itself(fake_engine, monkeypatch):
+    e, mark = fake_engine; monkeypatch.setenv("BUTLER_FAKE", str(mark)); monkeypatch.setenv("BUTLER_BAD", "1"); e.start()
+    try: assert e.chat([{"role": "user", "content": "嗨"}])["text"] == "活過來了"
+    finally: e.close()
+
+
+def test_engine_that_keeps_dying_is_told_honestly(fake_engine, monkeypatch):
+    from butler.llm import LLMError
+    e, mark = fake_engine; monkeypatch.setenv("BUTLER_FAKE", str(mark)); monkeypatch.setenv("BUTLER_BAD", "9"); e.start()
+    try:
+        with pytest.raises(LLMError, match="記憶體不夠"): e.chat([{"role": "user", "content": "嗨"}])
+        assert len(mark.read_text()) == 2, "只重開一次，不可以一直重開把電腦拖垮"
+    finally: e.close()
+
+
+def test_closed_engine_stays_closed(fake_engine, monkeypatch):
+    from butler.llm import LLMError
+    e, mark = fake_engine; monkeypatch.setenv("BUTLER_FAKE", str(mark)); monkeypatch.setenv("BUTLER_BAD", "0"); e.start(); e.close()
+    with pytest.raises(LLMError): e.chat([{"role": "user", "content": "嗨"}])
+    assert e.proc is None, "為了安全停掉的，不可以自己活過來"
+
+
+def test_nothing_is_saved_when_the_engine_died(env, tmp_path, monkeypatch):
+    from butler import hands
+    from butler.agent import Agent
+    from butler.llm import LLMError
+    monkeypatch.setattr(hands, "folder", lambda: tmp_path / "出")
+    class Dead:
+        def chat(self, *a, **k): raise LLMError("AI 引擎停掉了")
+    r = Agent(env[0], Dead()).ask("幫我列一張過年前的待辦清單，存成 Excel"); assert "存好了" not in r and not (tmp_path / "出").exists()

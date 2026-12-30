@@ -42,12 +42,17 @@ def going_round(text) -> int:
     return max(0, len(text) - 500) + m.start() + len(m[1]) if m and re.search(r"\w", m[1]) else -1
 
 
+class Gone(LLMError):
+    """引擎整個斷掉了（多半是記憶體不夠，被系統關掉）。"""
+
+
 class Engine:
     def __init__(self, exe=None, model=None, port=None, key=None, ctx=8192, extra=()):
         self.exe, self.model, self.port, self.ctx, self.extra = exe, model, port, ctx, list(extra)
         self.key = key or secrets.token_hex(24)
         self.proc = None
         self.log: list[str] = []
+        self.again = 0.0                    # 上次自動重開的時間
 
     def start(self, wait=180, stop=lambda: False):
         if self.exe:
@@ -95,6 +100,22 @@ class Engine:
         self.proc = None
 
     def chat(self, messages, tools=None, on_text=lambda t: None, stop=lambda: False, max_tokens=700, must=False, temperature=0.3):
+        """引擎斷了就自己重開一次再問；短時間內又斷，就不再重開，老實說原因。"""
+        ask = lambda: self._chat(messages, tools, on_text, stop, max_tokens, must, temperature)
+        try:
+            return ask()
+        except Gone:
+            for _ in range(20):                          # 斷線比「程式已結束」早一點點知道
+                if self.proc is None or self.proc.poll() is not None:
+                    break
+                time.sleep(0.1)
+            if not self.exe or self.proc is None or self.proc.poll() is None or stop() or time.time() - self.again < 120:
+                raise
+            self.again = time.time()
+            self.start(stop=stop)
+            return ask()
+
+    def _chat(self, messages, tools=None, on_text=lambda t: None, stop=lambda: False, max_tokens=700, must=False, temperature=0.3):
         """回傳 {"text":..., "calls":[{"id","name","args"}]}。on_text 會一直收到目前為止的整段文字。"""
         body = {"model": "local", "messages": messages, "stream": True, "temperature": temperature, "top_p": 0.9,
                 "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}}
@@ -138,7 +159,7 @@ class Engine:
                     x["name"] += f.get("name") or ""
                     x["args"] += f.get("arguments") or ""
         except (OSError, http.client.HTTPException) as e:
-            raise LLMError(f"跟 AI 引擎斷線了（{type(e).__name__}）") from e
+            raise Gone("AI 引擎停掉了，可能是電腦記憶體不夠。關掉一些程式再試，或重開小管家") from e
         finally:
             c.close()
         out = []
