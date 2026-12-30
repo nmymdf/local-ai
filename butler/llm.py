@@ -66,6 +66,8 @@ class Engine:
             env["LLAMA_API_KEY"] = self.key       # 鑰匙不放在命令列，免得別的程式看到
             cmd = [self.exe, "-m", self.model, "--host", "127.0.0.1", "--port", str(self.port), "-c", str(self.ctx),
                    "--parallel", "1", "--jinja", "--offline", "--no-webui", "--cache-ram", "1536", *self.extra]          # 換去做別的事再回來聊，留著的不要吃掉太多記憶體
+            if self.keep:                          # 引擎會換到這個資料夾裡工作，程式和模型的位置要先寫完整才找得到
+                cmd[0], cmd[2] = (os.path.abspath(p) if os.path.exists(p) else p for p in (self.exe, self.model))
             if self.keep:                          # 用相對位置：資料夾名稱有中文時，引擎不一定認得
                 cmd += ["--slot-save-path", "./"]
             self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=self.keep,

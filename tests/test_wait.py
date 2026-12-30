@@ -98,3 +98,18 @@ def test_a_sentence_never_starts_in_the_middle(tmp_path):
         def chat(s, m, *a, **k): return {"text": s.t, "calls": [], "cut": False}
     for t, want in (("我重新查看了租約和保險單的內容。兩份都沒有房東的電話。", "我查看了租約"), ("我再看一次，兩份都沒有房東的電話。", "兩份都沒有"), ("我再仔細看了一下：兩份都沒有房東的電話。", "兩份都沒有")):
         e = E(); e.t = t; a = Agent(DB(tmp_path / f"{len(t)}.db"), e); assert a.ask("房東的事").startswith(want), t
+
+
+def test_engine_finds_the_model_after_changing_folder(tmp_path, monkeypatch):
+    """引擎在別的資料夾裡工作，給它的程式和模型位置就不能是「從這裡算起」的寫法。"""
+    from butler import llm
+    (tmp_path / "engine").mkdir(); (tmp_path / "models").mkdir(); (tmp_path / "data").mkdir()
+    exe, model = os.path.join("engine", "s"), os.path.join("models", "m.gguf")
+    for p in (exe, model): (tmp_path / p).write_bytes(b"x")
+    got = {}
+    def popen(cmd, **k): got.update(cmd=cmd, cwd=k["cwd"]); raise OSError("只看指令")
+    monkeypatch.chdir(tmp_path); monkeypatch.setattr(llm.subprocess, "Popen", popen)
+    try: Engine(exe, model, keep="data").start()
+    except OSError: pass
+    monkeypatch.chdir(got["cwd"])
+    assert os.path.isfile(got["cmd"][0]) and os.path.isfile(got["cmd"][2])
