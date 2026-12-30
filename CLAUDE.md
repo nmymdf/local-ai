@@ -5,8 +5,8 @@
 細節和每一輪的經過在 `docs/開發紀錄.md`（很長，要查某件事的來龍去脈時再看）。畫面現在長怎樣看 `docs/畫面/`。
 iPhone 版：不需要。只做 Windows。**這個 repo 是公開的，不要寫進任何人的個人資料。**
 
-## 現況（2026-12-30，第 9 輪後）
-- 版本 0.7.0，**還沒完整，不打包、不交版本**。現在在 Claude 專案裡做，第 9 輪的修改 12/30 經 Archie 同意已併進 main。之後的新修改先放工作分支，要併再問他。`exe` 分支只放自動測試的截圖，只有 main 會去更新它。
+## 現況（2026-12-30，第 10 輪）
+- 版本 0.7.0，**還沒完整，不打包、不交版本**。現在在 Claude 專案裡做，第 9 輪的修改 12/30 經 Archie 同意已併進 main。之後的新修改（第 10 輪）在 `claude/project-thread-kx4502` 分支，要併再問他。`exe` 分支只放自動測試的截圖，只有 main 會去更新它。
 - Archie 手上可能還有 12/29 給過的舊版（最後一份是 0.6.0）。那是「不再交半成品」之前的，不要叫他用那份試新功能。
 - 用 9B 重考完了，成績和讀出來的毛病在 `docs/開發紀錄.md` 第 9 輪。考的是 ollama 官方的同款 9B，不是他指定的 unsloth 檔（雲端連不到 huggingface.co）。
 - 自動接著寫的排程（「小管家：接著寫」「小管家：接力保險」）已**暫停**，沒有刪；要不要恢復由 Archie 決定。
@@ -85,11 +85,11 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 ## 程式在哪裡
 **安全**：guard 路徑保護｜sensitive 遮號碼｜netguard、firewall 擋網路｜stay 不讓別人代傳、隨時核對連線｜vault 資料庫加密（SQLCipher＋DPAPI）
 **檔案**：scan 掃描、重複、核對備份｜classify 分類｜dates 日期｜organize 產生建議｜plans 計畫／同意／搬／復原／斷電修復｜inside 文件內容搜尋｜reader 讀文件（另一個行程）｜oldoffice 舊 Office｜eyes 認照片和掃描件的字（另一個行程）｜hands 打開、產生 Word/Excel/PDF/文字檔｜desk 合併拆開 PDF、縮圖轉檔、複製、改名、比較、抓重點、一句話好幾步
-**助理**：agent 對話總流程（`ask()` 由上往下，先給程式判斷，最後才問模型）｜think 先看全再答、核對答案｜wisdom 常見決定的方向｜remind 提醒與行程（和行事曆同一份）｜expiry 到期清單｜ics 匯入行事曆檔｜revise 改稿｜care 安全與關懷｜learn 學習慣｜practice 練英文｜words 相關字｜tools 給 AI 的工具｜rules 沒有模型時的基本對話
+**助理**：agent 對話總流程（`ask()` 由上往下，先給程式判斷，最後才問模型）｜think 先看全再答、核對答案｜wisdom 常見決定的方向｜remind 提醒與行程（和行事曆同一份）｜expiry 到期清單｜ics 匯入行事曆檔｜trip 出國行程、幾點出門｜revise 改稿｜care 安全與關懷（詐騙、報稅、護照、藥吃到哪天）｜learn 學習慣｜practice 練英文｜words 相關字｜tools 給 AI 的工具｜rules 沒有模型時的基本對話
 **信件**：letters 分類與可疑判斷｜letters_ai 看重點、草擬回信｜post 和收信員交換
 **模型與聲音**：llm 連 llama-server（斷掉會自己重開一次）｜hardware、models 偵測顯卡、挑模型、安裝｜voice、speak 聽和說
 **畫面**：ui/app 主視窗｜ui/table 表格｜ui/mail 信件｜ui/talk 語音對話｜ui/nudge 右下角提醒、待命、開機啟動｜ui/theme 顏色
-**db**：SQLite，行事曆在 events（remind、every、said、later、made 是提醒用的）
+**db**：SQLite，行事曆在 events（remind、every、until、said、later、made 是提醒用的）
 
 ## 模型與引擎
 - 他的電腦：i7-8700、32GB 記憶體、GTX 1050 Ti 4GB（電源 290W，換卡要一起考慮電源；12/29 決定先不買）。
@@ -110,7 +110,7 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 - 只改文件：commit 訊息加 `[skip ci]`。
 - 畫面：`python tests/shots.py 資料夾 dark|light 1360x860`、`tests/shots_mail.py`（同樣參數）、`tests/shots_remind.py 資料夾`；真的操作一遍並截圖，**每張都要自己看過**。`tools/sheet.py` 可以拼成一張看。
 - 真模型考試：`python tests/eval_model.py llama-server 模型.gguf [關鍵字]`；同樣用法的還有 eval_hard（32 題）、eval_think（20）、eval_mail（11）、eval_inside（12）、eval_practice。
-- 盤點（沒有自動判對錯，要讀）：`tests/ai/day.py`、`tests/ai/day2.py`、`tests/ai/papers.py`。
+- 盤點（沒有自動判對錯，要讀）：`tests/ai/day.py`、`day2.py`、`day3.py`、`papers.py`。
 - 監看有沒有對外連線：`tests/ai/watch_net.py`（檔案開頭有用法）。
 - 大量檔案：`tests/big.py 300000`。
 
@@ -121,4 +121,4 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 - 記憶體 8GB：跑 9B 時不要同時跑測試，會被系統關掉。4B 一題 30 秒到 3 分鐘，9B 更久。
 - 用 `pgrep -f` 等程式結束時會抓到自己，字串要寫成 `[x]xx`。
 
-*作者：ArchieKUO*　說明檔版本：v2.1（2026-12-30）
+*作者：ArchieKUO*　說明檔版本：v2.2（2026-12-30）

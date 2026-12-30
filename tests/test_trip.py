@@ -82,3 +82,9 @@ def test_ordinary_reminders_have_no_end(db, q):
 
 def test_hospital_cost_question_is_not_a_packing_list(db):
     e = Script("合計 26,150 元"); a = Agent(db, e); a.ask("住院花了多少？保險可以賠嗎？要準備什麼文件？"); assert "八到十二項" not in str(e.saw) and "26,150" in str(e.saw)
+
+
+def test_medicine_last_day_is_counted_from_the_paper(db):
+    from butler import care
+    a = Agent(db, None); r = a.ask("媽媽的藥怎麼吃？吃到哪一天？"); assert zh(5) in r and zh(6) not in r and "抗生素 早晚" in r and "藥師" in r
+    assert care.medicine(db, "爸爸的藥吃到哪一天？") is None and care.medicine(db, "媽媽什麼時候回診") is None and care.medicine(db, "吃藥好累") is None

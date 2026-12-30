@@ -193,7 +193,7 @@ def occurs(e, a, b) -> list[dt.date]:
     d0 = dt.date.fromisoformat(e["day"])
     if not e["every"]:
         return [d0] if a <= d0 <= b else []
-    if "until" in e.keys() and e["until"]:                  # 「換藥換到回診那天」：過了那天就不再提醒
+    if "until" in e.keys() and e["until"] >= e["day"]:                  # 「換藥換到回診那天」：過了那天就不再提醒
         b = min(b, dt.date.fromisoformat(e["until"]))
     out, d = [], max(a, d0)
     if e["every"] in ("day", "work"):

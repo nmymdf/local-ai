@@ -75,6 +75,48 @@ def right_tax(said, t) -> str:
     return (keep + "\n\n" if keep else "") + TAX
 
 
+_TILL = re.compile(r"藥.{0,12}(吃|擦|用)到(哪一?天|什麼時候|幾號|何時|幾月)|藥.{0,8}(吃|擦|用)(幾天|多久)|(還要|要)(吃|擦|用)(幾天|多久).{0,4}的?藥")
+
+
+def medicine(db, user):
+    """「藥吃到哪一天」：照單子上寫的天數和日期算。模型會從今天算起，多吃或少吃一天都不好。"""
+    import datetime as dt
+    import os
+    from . import inside
+    from .letters import no_orders
+    if len(user) > 40 or not _TILL.search(user) or not inside.ready(db):
+        return None
+    ask = re.sub(r"藥.*", "", user)
+    hits = []
+    for f in db.q("SELECT DISTINCT p.file FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 200", (f'{inside._phrase("藥")} OR {inside._phrase("三餐")} OR {inside._phrase("飯後")}',)):
+        row = db.one("SELECT * FROM files WHERE id=? AND locked=''", (f["file"],))
+        t = no_orders("\n".join(r["text"] for r in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 6", (f["file"],))))[0]
+        line = next((x.strip() for x in t.splitlines() if re.search(r"藥|顆|錠|膠囊|飯後|包", x) and re.search(r"(?<!\d)\d{1,2}\s*(天|日)份?(?!前|內)", x) and not re.search(r"\d\s*月", x)), "")
+        if row and line:
+            hits.append((row, t, line))
+    who = [w for w in ("媽媽", "爸爸", "母親", "父親", "太太", "先生", "阿公", "阿嬤", "爺爺", "奶奶", "外公", "外婆") if w in ask]
+    if who:
+        hits = [h for h in hits if any(w in h[0]["path"] + h[1] for w in who)]
+    if len(hits) != 1:                                       # 沒有，或有好幾份：不猜是哪一份
+        return None
+    row, t, line = hits[0]
+    days = {int(x) for x in re.findall(r"(?<!\d)(\d{1,2})\s*(?:天|日)份?(?!前|內)", line)}
+    start = re.search(r"(出院日?期?|領藥日?期?|調劑日?期?|就診日?期?|看診日?期?|開立日?期?)\s*[:：]?\s*(20\d\d)\s*[年/.\-]\s*(\d{1,2})\s*[月/.\-]\s*(\d{1,2})", t)
+    say = f"單子上寫的是：「{line}」。"
+    if len(days) == 1 and start and 0 < (n := days.pop()) < 100:
+        try:
+            a = dt.date(int(start[2]), int(start[3]), int(start[4]))
+        except ValueError:
+            return None
+        z = a + dt.timedelta(days=n - 1)
+        name = re.sub(r"(日期|日|期)$", "", start[1]) + "那天"
+        say += f"\n從{name}（{a.month} 月 {a.day} 日）開始算 {n} 天，最後一天是 {z.month} 月 {z.day} 日。如果是隔天才開始吃，就多一天。"
+    else:
+        say += "\n單子上沒有寫清楚從哪一天開始算，我不猜。"
+    say += f"\n這是從「{os.path.basename(row['name'])}」看到的。藥袋上寫的如果不一樣，照藥袋；抗生素通常要吃完，要提早停或漏吃了，先問醫生或藥師。"
+    return say, [{"type": "files", "total": 1, "bytes": row["size"], "rows": [dict(row)]}]
+
+
 def passport(said, t) -> str:
     if "護照" not in t or not re.search(r"(六|6)\s*個月|半年", t):
         return t

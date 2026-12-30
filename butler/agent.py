@@ -253,6 +253,11 @@ class Agent:
         if care.dose(clean):
             on_text(care.DOSE)
             return self._finish(clean, care.DOSE)
+        if not self.scene and (got := care.medicine(self.db, clean)):
+            for c in got[1]:
+                on_card(c)
+            on_text(got[0])
+            return self._finish(clean, got[0])
         if not self.scene and care.tax_when(clean):
             msg = care.TAX_DAY
             if re.search(r"提醒|記", clean):
