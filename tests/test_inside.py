@@ -109,3 +109,12 @@ def test_must_look_before_saying_no(box):
     Agent(db, e).ask("濾網多久洗一次？"); assert "每兩週" in saw[0], "文件有寫的，要先翻好放在 AI 面前，不可以讓它憑印象"
     e = ToolEngine("要多休息，少喝咖啡。"); assert "休息" in Agent(db, e).ask("最近好累怎麼辦？") and e.musts == [False]
     e = ToolEngine("你的電腦裡沒有這份文件。", "還是沒有。"); Agent(db, e).ask("我有寫過小說嗎"); assert len(e.musts) == 2, "只提醒一次，不可以一直繞"
+
+
+def test_file_name_counts_when_the_text_does_not_say_it(tmp_path):
+    from butler import inside, scan
+    from butler.db import DB
+    from butler.tools import Toolbox
+    d = tmp_path / "碟"; d.mkdir(); (d / "帶壞話.txt").write_text("會議記錄，下次開會 1 月 5 日", encoding="utf-8"); db = DB(tmp_path / "x.db"); scan.scan(db, d); inside.build(db); t = Toolbox(db)
+    r, c = t.t_search_inside({"words": ["帶壞話"]}); assert r["找到"][0]["檔名"] == "帶壞話.txt" and c["total"] == 1 and "read_document" in r["注意"]
+    r, c = t.t_search_inside({"words": ["遺囑"]}); assert r["共找到"] == 0 and c is None and "還看不到" not in r["說明"]

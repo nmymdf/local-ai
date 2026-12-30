@@ -1,6 +1,6 @@
 # 小管家（Archie 的本機 AI 助理）— 給 Claude 的專案說明
 
-稱呼使用者「Archie」。一律台灣繁體中文、白話。字要大。先讀 https://github.com/nmymdf/READFIRST。
+稱呼使用者「Archie」。一律台灣繁體中文、白話。字要大。先讀 https://github.com/nmymdf/READFIRST。**紫微斗數那邊獨立作業，不用再去看、也不用等它（Archie 12/30）。**
 iPhone 版：不需要。只做 Windows。主要測試機：i7-8700、32GB、GTX 1050 Ti 4GB。**這個 repo 是公開的，不要寫進任何人的個人資料。**
 
 ## 他要什麼
@@ -19,6 +19,7 @@ iPhone 版：不需要。只做 Windows。主要測試機：i7-8700、32GB、GTX
 1. 整個程式沒有刪除檔案的功能；不覆蓋檔案；只在同一顆硬碟內搬。
 2. AI 只能提議計畫。搬檔案必須有畫面按鈕產生的 `plans.Approval`；agent/tools/rules/llm/organize 不得出現 approve/execute。
 3. 只連 127.0.0.1（netguard）＋ Windows 防火牆（firewall）。下載模型由使用者用瀏覽器做，程式本身不下載。
+   **Archie 12/30：「不管連上網的時候，也不能把之前交代的事物往雲端任何地方散播或傳。」** 不只小管家自己不連，也不可以讓別人代傳（stay.py）：不存到會同步的資料夾、不進雲端剪貼簿、不送當機回報和使用統計、每 10 秒問 Windows 有沒有對外連線。以後加任何元件，先查它會不會自己連網、送統計；加任何會產生檔案的功能，都要經過 stay.local。tests/test_stay.py 不准放寬。
 4. 卡號、身分證號、護照號碼、帳號、密碼先遮再存、再給 AI（sensitive）。
 5. 讀過文件內容的那一輪，不准呼叫會改變東西的工具（tools.CHANGING）；文件內容不留在對話歷史。
 6. 系統檔、程式資料夾、D:\claude 鎖住（guard）。人取的資料夾名稱保留（classify.meaningful_folder）。
