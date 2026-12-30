@@ -1,0 +1,70 @@
+name: speedtest        # 9B 測速：單獨交的小程式（Archie 12/30 同意），和小管家的打包無關
+on:
+  push:
+    branches: ['claude/project-thread-4p51mx']
+    paths: ['speedtest/**', 'speed_main.py', 'SpeedTest.spec', 'tests/*speed*', '.github/workflows/speedtest.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
+  QT_QPA_PLATFORM: windows
+  MODEL_URL: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf
+  MODEL_SHA: 03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pyside6 pytest
+      - shell: bash
+        run: mkdir -p shots && SPEED_SHOTS=shots python -m pytest -q tests/test_speed.py tests/test_speed_ui.py
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: python tools/get_engine.py base/engine
+      - name: Real 9B
+        shell: bash
+        run: |
+          mkdir -p m && curl -sSfL -o m/Qwen3.5-9B-Q4_K_M.gguf "$MODEL_URL" && echo "$MODEL_SHA  m/Qwen3.5-9B-Q4_K_M.gguf" | sha256sum -c
+          python tests/real_speed.py base m/Qwen3.5-9B-Q4_K_M.gguf
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pyside6 pyinstaller
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: python tools/get_engine.py base/engine
+      - name: Package
+        shell: bash
+        run: |
+          pyinstaller --noconfirm SpeedTest.spec
+          D=dist/9B測速; cp -r base/engine $D/engine; cp speedtest/先看這裡.txt $D/
+          for f in msvcp140 vcruntime140 vcruntime140_1; do [ -f $D/engine/vulkan/$f.dll ] || cp /c/Windows/System32/$f.dll $D/engine/vulkan/; done
+          rm -rf $D/_internal/PySide6/{Qt6Quick*.dll,Qt6Qml*.dll,Qt6Pdf*.dll,Qt6VirtualKeyboard*.dll,Qt6Network.dll,opengl32sw.dll,qml,translations}
+          du -sh $D $D/engine
+      - name: Packaged exe finds the model on the disk, measures and closes
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "C:\資料\AI 模型\共用", shots | Out-Null
+          curl.exe -sSfL -o "C:\資料\AI 模型\共用\Qwen3.5-9B-Q4_K_M.gguf" $env:MODEL_URL
+          $env:SPEED_SELFTEST = "$pwd\shots"
+          $p = Start-Process "dist\9B測速\9B測速.exe" -PassThru
+          if (-not $p.WaitForExit(1800000)) { $p.Kill(); throw "exe 沒有自己結束" }
+          Get-Content shots\report.txt -Encoding utf8
+          if ($p.ExitCode -ne 0) { throw "exe 自我測試失敗" }
+          Start-Sleep 2
+          if (Get-Process llama-server -ErrorAction SilentlyContinue) { throw "AI 引擎沒有關掉" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: exe-shots, path: shots }
+      - uses: actions/upload-artifact@v4
+        with: { name: 9B-speedtest, path: dist, compression-level: 9 }
