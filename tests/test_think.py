@@ -723,3 +723,8 @@ def test_letters_do_not_invent_a_name():
     assert think.right_dear("「阿華，好久沒見，家裡人都挺想你的。」", said).startswith("「女兒，")
     assert think.right_dear("阿華，好久沒見。", said + "，她叫阿華").startswith("阿華，")
     assert think.right_dear("過年，等你回來。", said) == "過年，等你回來。"
+
+
+def test_sleep_advice_does_not_search_the_files():
+    from butler import wisdom
+    assert wisdom.about("最近睡不好，有什麼建議？")[0] == "身體和看病" and "兩個禮拜" in wisdom.hint("最近睡不好，有什麼建議？")
