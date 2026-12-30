@@ -125,7 +125,7 @@ def tw(text):
             pass
         return _cc.convert(ch)
     text = re.sub(r"(?s)<(tool_call|function|think)\b.*?(</\1>|$)", "", text)      # 內部指令不給人看
-    text = "".join(map(one, text))
+    text = "".join(ln if len(re.findall(r"[\u3041-\u30f6]", ln)) > 2 else "".join(map(one, ln)) for ln in text.splitlines(True))      # 日文的字不要改成中文的寫法（到着）
     text = re.sub(r"(?<![皇太王母])后(?=[天來面悔續者果方退半])", "後", text)
     text = re.sub(r"(?<=[怎什那這多要])么", "麼", text)
     text = re.sub(r"(?<=[腦家夾案這那哪手心件信碼房袋櫃料頁片箱屋城街園店車書話夢眼天夜])里(?!程|長|民|鄰|昂|斯|約|亞|歐)|里(?=面|頭|邊)", "裡", text)
@@ -354,7 +354,7 @@ class Agent:
         if not self.scene and not hidden and not care.risky(clean) and (msg := wisdom.told(clean)):       # 「出門前家裡要檢查什麼」
             on_text(msg)
             return self._finish(clean, msg)
-        if not self.scene and not hidden and (got := trip.when(self.db, clean) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
+        if not self.scene and not hidden and (got := trip.when(self.db, clean) or trip.cost(self.db, clean) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
             for c in got[1]:
                 on_card(c)
             self.looked = 6
@@ -603,7 +603,8 @@ class Agent:
         text = hands.body(text)
         if not rows and not text:
             return "還沒有可以存的內容。先跟我說要寫什麼。"
-        title = asked if asked.endswith("_改過") else re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|請", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())[:24] or "小管家"
+        title = asked if asked.endswith("_改過") else re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|請", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())
+        title = re.sub(r"^(把|將)(?=.{2,})|(?<=.{2})(排|做|整理|列|弄)(成|出).{0,6}$", "", title)[:24] or "小管家"
         try:
             p = hands.save(kind, title, text, rows)
         except (OSError, ValueError) as e:

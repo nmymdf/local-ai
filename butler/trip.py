@@ -44,6 +44,8 @@ def rows(db, place, today=None) -> tuple[list, list]:
                 if not day or not (m or h) or day < today:
                     continue
                 what = re.sub(r"\s+", " ", _TIME.sub(" ", _DAY.sub(" ", s), count=1)).strip(" ：:、")
+                if m and h and (x := re.fullmatch(r"(入住|退房|check-?in|check-?out|報到|登機) (以前|以後|之前|之後|前|後)", what, re.I)):
+                    what = f"{x[2]}{x[1]}"                   # 「15:00 以後入住」，不是「15:00 入住 以後」
                 if len(what) < 2:
                     continue
                 out.append((day, f"{int(h[1]):02d}:{h[2]}" if h else "", scrub(what)[0][:40], f["name"]))
@@ -82,6 +84,45 @@ def sheet(db, user, today=None):
     if len(got) < 2:
         return None
     return "日期｜時間｜事情｜寫在哪份文件\n" + "\n".join(f"{d.year}/{d.month}/{d.day}（{'一二三四五六日'[d.weekday()]}）｜{t}｜{w}｜{n}" for d, t, w, n in got), [_card(files)]
+
+
+_MONEY = r"(?:NT\$|NTD|新台幣|\$)?\s*(\d{1,3}(?:,\d{3})+|\d{3,7})\s*元"
+
+
+def cost(db, user, today=None):
+    """「這趟機票加飯店總共多少？還要付飯店多少？」：各一份、各有一個總價時由程式加。有好幾份就不猜是哪一趟。"""
+    today = today or dt.date.today()
+    if len(user) > 40 or not re.search(r"(機票|車票).{0,3}(加|跟|和|與|、).{0,3}(飯店|旅館|民宿|住宿)|(飯店|旅館|民宿|住宿).{0,3}(加|跟|和|與|、).{0,3}(機票|車票)", user) or not re.search(r"(總共|一共|加起來|合計).{0,6}(多少|幾)", user) or not inside.ready(db):
+        return None
+    kinds = {"票": (r"機票|車票", []), "住": (r"訂房|飯店|旅館|民宿", [])}
+    for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件'"):
+        t = no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 12", (f["id"],))))[0]
+        days = []
+        for y, m, d in _DAY.findall(t):
+            try:
+                days.append(dt.date(int(y), int(m), int(d)))
+            except ValueError:
+                pass
+        if not days or max(days) < today:
+            continue
+        for k, (pat, hits) in kinds.items():
+            if re.search(pat, f["name"]) or re.search(pat, t[:60]):
+                hits.append((dict(f), t))
+                break
+    a, b = kinds["票"][1], kinds["住"][1]
+    if len(a) != 1 or len(b) != 1:
+        return None
+    num = lambda x: int(x.replace(",", ""))
+    whole = lambda t: {num(x) for x in re.findall(r"(?:票價合計|總價|總金額|總計|合計|房價合計)[^\d\n，,]{0,6}" + _MONEY, t)}
+    ta, tb = whole(a[0][1]), whole(b[0][1])
+    if len(ta) != 1 or len(tb) != 1:
+        return None
+    x, y = ta.pop(), tb.pop()
+    paid = [num(v) for v in re.findall(r"(?:已付|已繳|已刷)[^\d\n，,]{0,6}" + _MONEY, b[0][1])]
+    say = f"機票 {x:,} 元，加住宿 {y:,} 元，總共 {x + y:,} 元。"
+    if len(paid) == 1 and paid[0] <= y:
+        say += f"\n住宿已經付了 {paid[0]:,} 元，還要付 {y - paid[0]:,} 元。" if paid[0] < y else "\n住宿已經付清了。"
+    return say + f"\n是從「{a[0][0]['name']}」和「{b[0][0]['name']}」看到的，刷卡手續費和當地的稅沒有算在裡面。", [_card([a[0][0], b[0][0]])]
 
 
 def _clock(s):

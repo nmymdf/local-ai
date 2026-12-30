@@ -21,7 +21,7 @@ def db(tmp_path, monkeypatch):
 
 def test_trip_days_come_from_the_tickets(db):
     r = Agent(db, None).ask("我們去大阪是哪幾天？飛機幾點？")
-    assert zh(20) in r and zh(25) in r and "總共 6 天" in r and "08:30 去程 桃園第二航廈 起飛" in r and "13:20 回程" in r and "15:00 入住" in r
+    assert zh(20) in r and zh(25) in r and "總共 6 天" in r and "08:30 去程 桃園第二航廈 起飛" in r and "13:20 回程" in r and "15:00 以後入住" in r
     assert trip.when(db, "我想去大阪，什麼時候去比較好？") is None and trip.when(db, "去巴黎是哪幾天？") is None and trip.when(db, "去銀行是哪一天？") is None
 
 
@@ -101,3 +101,18 @@ def test_a_correct_sum_of_three_is_not_doubted():
     assert think.no_proof("捐款 6,000 元，醫療 26,150 元和 41,300 元，總共 73,450 元。", know) == []
     assert think.no_proof("捐款 6,000 元，醫療 26,150 元和 41,300 元，總共 73,540 元。", know) and think.no_proof("總共 73,450 元。", know)
     t = care.right_tax("可以抵稅嗎", "加起來 73,450 元。\n捐款通常要捐給慈善機構，醫療費則要超過一定門檻才能列報。\n可以抵稅。"); assert "門檻" not in t and "73,450" in t
+
+
+def test_ticket_plus_hotel(db, tmp_path):
+    from butler import trip
+    t = trip.cost(db, "這趟機票加飯店總共多少錢？還要付飯店多少？")[0]; assert "57,100" in t and "27,500" in t
+    assert "15:00 以後入住" in trip.when(db, "我們去大阪是哪幾天？")[0] and trip.cost(db, "飯店多少錢") is None
+    a = Agent(db, None); r = a.ask("幫我把大阪行程排成一張表，存成 Excel"); assert "「大阪行程.xlsx」" in r
+
+
+def test_japan_passport_says_one_thing_and_japanese_is_kept():
+    from butler import care
+    from butler.agent import tw
+    t = care.passport("我跟太太的護照去大阪能用嗎", "太太的到 2027 年 4 月 19 日。\n很多國家要求剩六個月以上，可能會被日本拒關。建議你盡快幫太太換新護照，不然可能白跑一趟。")
+    assert "拒關" not in t and "換新" not in t and "4 月 19 日" in t and "日本沒有規定" in t
+    assert tw("午後八時頃に到着いたします。") == "午後八時頃に到着いたします。" and tw("着急") == "著急"
