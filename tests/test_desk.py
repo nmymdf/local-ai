@@ -147,8 +147,9 @@ SMALL_TALK = """這家店幾點打開|你明天有空嗎|打開電腦就當機|W
 |謝謝你提醒我|有什麼事情比健康重要|有什麼事嗎|今天要穿什麼|週末去哪裡玩好|過年要準備什麼|待辦清單要怎麼寫才有效|早知道就不去了|早餐吃什麼好|早點睡對身體好嗎|收據要留幾年|這兩個字怎麼唸|兩個公司合併會怎樣|開始吧|開冷氣|幫我開燈|開個玩笑|好的""".replace("\n", "").split("|")
 def test_small_talk_is_never_taken_as_work():
     from butler import remind, think
+    from butler import revise
     from butler.agent import Agent
-    for s in SMALL_TALK: assert not (hands.wants_open(s) or K.steps(s) or K.wants(s) or hands.wants_file(s) or think.asks_ahead(s) or Agent._to_remember(s) or remind.parse(s) or remind.Talk(None).hear(s)[0] and "提醒" not in s), s
+    for s in SMALL_TALK: assert not (revise.wants(s) and "段話" not in s and "語氣" not in s or hands.wants_open(s) or K.steps(s) or K.wants(s) or hands.wants_file(s) or think.asks_ahead(s) or Agent._to_remember(s) or remind.parse(s) or remind.Talk(None).hear(s)[0] and "提醒" not in s), s
 
 
 def test_travel_photos_do_not_hijack_talk(desk):

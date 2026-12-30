@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import os
 import re
-from . import care, desk, hands, learn, practice, remind, rules
+from . import care, desk, expiry, hands, learn, practice, remind, revise, rules
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -168,7 +168,7 @@ class Agent:
         self.tools = Toolbox(db)
         self.history: list[dict] = []
         self._names = ""
-        self.reminds = remind.Talk(db)
+        self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
     @property
@@ -179,7 +179,7 @@ class Agent:
     def open(self, conv):
         """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
         self.conv, self.history, self.looked, self.scene, self._before = conv, [], 0, "", ("", "", [])
-        self.reminds = remind.Talk(self.db)
+        self.reminds, self.dues, self._draft = remind.Talk(self.db), expiry.Dues(self.db), None
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
             self.scene = r["practice"] if r else ""
@@ -264,6 +264,15 @@ class Agent:
                 on_card(c)
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not care.risky(clean) and not hidden and (got := self.dues.hear(clean)):       # 「我的保單什麼時候到期，幫我設提醒」
+            on_step("翻文件找到期日")
+            for c in got[1]:
+                on_card(c)
+            if "設了" in got[0] and self.db.get("standby") == "":
+                on_card({"type": "standby"})
+            self.looked = 6
+            on_text(got[0])
+            return self._finish(clean, got[0])
         if not self.scene and not care.risky(clean) and not hidden:       # 「每天早上八點提醒我吃藥」：時間由程式算，不靠 AI
             msg, more = self.reminds.hear(clean)
             if msg:
@@ -288,6 +297,9 @@ class Agent:
             msg = self._many(steps, on_card, on_step, stop)
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and self.engine and not care.risky(clean) and (w := revise.wants(clean, bool(self._draft or self._wrote()))) and (msg := self._revise(w, clean, on_card, on_step, stop)):
+            on_text(msg)
+            return msg
         if not self.scene:
             if (w := hands.wants_open(clean)) and (msg := self._open_it(w, on_card)):
                 on_text(msg)
@@ -357,6 +369,43 @@ class Agent:
             on_text(text)
         return self._finish(clean, text)
 
+    # ---------- 改稿（見 revise.py）
+    def _wrote(self):
+        """上一句是不是請它寫了東西（信、祝福、翻譯）；是的話那就是要改的稿子。"""
+        q, text, _ = self._before
+        return ("稿子", hands.body(text)) if text and re.search(r"寫|擬|翻|改|稿", q) and not text.startswith(("好，", "計畫")) else None
+
+    def _revise(self, w, user, on_card, on_step, stop):
+        try:
+            got = revise.source(self.db, w, self._draft or self._wrote())
+        except desk.Unsure as e:
+            if not e.rows:
+                return ""                                # 不是在講電腦裡的稿子，照一般聊天
+            on_card(desk._files(e.rows))
+            msg = str(e)
+            return self._finish(user, msg)
+        except (OSError, ValueError) as e:
+            return self._finish(user, f"沒有做成：{e}。")
+        if not got:
+            return ""
+        name, text, f = got
+        on_step("改稿子")
+        try:
+            new, note = revise.work(self.engine, text, w["how"], name, stop)
+        except LLMError as e:
+            return self._finish(user, f"改到一半 AI 引擎出了問題，請再說一次。{e}")
+        new = scrub(tw(new))[0]
+        if not new:
+            return self._finish(user, "這份我沒有改成功，可以再說一次要改成什麼樣子嗎？")
+        if f:
+            on_card(desk._files([f]))
+        self.looked = 6
+        msg = "改好了：\n\n" + new + ("\n\n（" + note.replace("\n", "") + "）" if note else "") + ("\n\n原本的檔案沒有動。要的話，跟我說「存成 Word」。" if f else "")
+        self._finish(user, msg)
+        self._draft = (name, new)
+        self._before = (name + "_改過", new, [])          # 「存成 Word」存的是改好的稿子，檔名也用原本的
+        return msg
+
     # ---------- 動手做：都由程式做，AI 碰不到（見 hands.py）
     def _last_files(self):
         return next((c["rows"] for c in reversed(self._before[2]) if c["type"] == "files"), [])
@@ -423,7 +472,7 @@ class Agent:
         text = hands.body(text)
         if not rows and not text:
             return "還沒有可以存的內容。先跟我說要寫什麼。"
-        title = re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|請", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())[:24] or "小管家"
+        title = asked if asked.endswith("_改過") else re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|請", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())[:24] or "小管家"
         try:
             p = hands.save(kind, title, text, rows)
         except (OSError, ValueError) as e:
@@ -434,6 +483,8 @@ class Agent:
     def _finish(self, user, text):
         last = {c["type"]: c for c in self._cards}
         keep = [{**c, "rows": c["rows"][:8]} if "rows" in c else c for c in last.values() if c["type"] not in ("learn", "open")]       # 「打開」只做一次，回來看對話時不會再開
+        if not text.startswith(("改好了", "存好了")):
+            self._draft = None                              # 聊到別的，剛才那份稿子就放下
         if text and not text.startswith("存好了"):
             self._before = (user, text, [c for c in self._cards if c.get("title") != "存好了"])      # 「把剛才的存成 Word」要存的東西
         self._save("assistant", text, json.dumps(keep, ensure_ascii=False) if keep else None)

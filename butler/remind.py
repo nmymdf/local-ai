@@ -9,7 +9,7 @@ from .think import WEEK, _cn, nice, span
 
 F = "%Y-%m-%d %H:%M"
 EVERY = {"day": "每天", "work": "週一到週五", "week": "每週", "month": "每個月", "year": "每年"}
-AHEAD = {"準時": 0, "10 分鐘前": 10, "30 分鐘前": 30, "1 小時前": 60, "前一天": 1440, "3 天前": 4320, "一週前": 10080}
+AHEAD = {"準時": 0, "10 分鐘前": 10, "30 分鐘前": 30, "1 小時前": 60, "前一天": 1440, "3 天前": 4320, "一週前": 10080, "兩週前": 20160, "一個月前": 43200, "兩個月前": 86400}
 NINE = "09:00"                       # 沒寫幾點的事，早上九點說
 ASK = re.compile(r"提醒(我|一下)|(叫|喊)我(起床|吃藥|出門|關|去|要|回|打|看|做|一聲|一下)|(設|定)(一?個)?鬧鐘|別讓我忘")
 _NOT = re.compile(r"(怎麼|如何|為什麼|不要|不用|別|取消|有沒有|哪些|什麼).{0,6}(提醒|鬧鐘)|提醒.{0,6}(哪些|什麼時候|有哪|取消|刪)|剛才提醒|謝謝|提醒我(自己|什麼)")
@@ -253,7 +253,7 @@ def due(db, now=None) -> list[dict]:
             continue
         made = dt.datetime.strptime(e["made"], F) if e["made"] else dt.datetime.min
         a = max(dt.date.fromisoformat(e["day"]), now.date() - dt.timedelta(days=400)) if e["every"] else dt.date.fromisoformat(e["day"])
-        for d in reversed(occurs(e, a, now.date() + dt.timedelta(days=8))):
+        for d in reversed(occurs(e, a, now.date() + dt.timedelta(days=62))):
             at = _when(e, d)
             if d.isoformat() <= e["said"] or at < made:             # 說過了；或是記下來的時候就已經過了
                 break
