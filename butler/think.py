@@ -42,7 +42,7 @@ def span(user, today=None):
 
 def asks_ahead(user, today=None):
     """「下週有什麼事」「最近有什麼要繳」：問的是接下來要顧的事。是的話回傳那段時間。"""
-    if len(user) < 40 and re.search(r"(什麼|哪些|有沒有|哪一?個)[^。？?]{0,10}(到期|過期|期限)|(快|要)(到期|過期)的", user) and not span(user, today) and not re.search(r"怎麼|如何|食物|冰箱|藥", user):
+    if len(user) < 40 and re.search(r"(什麼(?!時候)|哪些|有沒有|哪一?個)[^。？?]{0,10}(到期|過期|期限)|(快|要)(到期|過期)的", user) and not span(user, today) and not re.search(r"怎麼|如何|食物|冰箱|藥", user):
         t = today or dt.date.today()                          # 「有哪些快到期的？」沒說多久，就看半年
         return t, t + dt.timedelta(days=183), "接下來半年"
     if len(user) >= 60 or _NOT.search(user) or not (_COMING.search(user) or _MINE.search(user)):

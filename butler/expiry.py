@@ -12,7 +12,7 @@ from .think import _cn, nice, span
 KINDS = {"證件": r"護照|身分證|駕照|駕駛執照|行照|簽證|居留|台胞證|臺胞證|健保卡|證件|執照", "保險": r"保單|保險|車險|壽險|醫療險|火險|意外險|旅平險", "合約": r"租約|租賃|合約|契約|合同", "保固": r"保固|保證書|保修|延長保固", "帳單": r"帳單|繳款|繳費|應繳", "會員": r"會員|會籍|訂閱|網域|年費"}
 _D = r"(?:民國\s*)?\d{2,4}\s*[年/.\-]\s*\d{1,2}\s*[月/.\-]\s*\d{1,2}\s*日?"
 _RANGE = re.compile(rf"(?P<w>保險期間|保險期限|承保期間|保險期|租賃期間|租賃期限|租期|契約期間|合約期間|合約期限|契約期限|有效期間|有效期限|保固期間|保固期限|會員期間|效期)[^。\n]{{0,14}}?(?P<a>{_D})[^。\n\d]{{0,12}}?(?:至|到|～|~|—|－|–|-|迄)[^。\n\d]{{0,10}}(?P<b>{_D})")
-_WORD = re.compile(r"(到期日?|截止日?期?|屆滿日?|期滿日?|保固期限|保固至|保固到|有效期限|有效日期|有效期|有效至|效期|期限|續保日|續約日|繳款期限|繳費期限|expir\w*|valid until)", re.I)
+_WORD = re.compile(r"((?:保險期間?|承保期間|租期|租賃期間|契約期間|合約期間|有效期間|會員期間)(?=[^\d\n]{0,3}(?:至|到))|到期日?|截止日?期?|屆滿日?|期滿日?|保固期限|保固至|保固到|有效期限|有效日期|有效期|有效至|效期|期限|續保日|續約日|繳款期限|繳費期限|expir\w*|valid until)", re.I)
 _NOT_DUE = re.compile(r"(用電|用水|用氣|計費|帳單|統計|製造|出廠|購買|生效|起保|簽約|發照|核發|開立|列印)[^。\n]{0,6}$")
 _ASKED = "到期 期限 截止 屆滿 期滿 效期 有效 續約 續保 期間 租期 保固 保險期 expir valid".split()
 
@@ -119,6 +119,8 @@ class Dues:
             return self._put(last, user, today)
         if len(user) > 70 or re.search(r"怎麼|如何|為什麼|寫|草擬|信|牛奶|食物|食品|藥", user):
             return None
+        keep = re.search(r"[，,？? ]*(那|我)?(要不要|需不需要|該不該|還要)(續保|續|保)(嗎|呢)?[？?。 ]*$", user)      # 「什麼時候到期？要不要續保？」
+        user = user[:keep.start()] + "？" if keep else user
         topic, one = _TOPIC.search(user), _ONE.match(re.split(r"[，,。；？?]", user)[0] + "？")
         many = topic and _LIST.search(user) and (_WHEN.search(user) or put) and not re.search(r"多少|幾塊|保費|加起來|比較", user)
         if not (many or one and (put or len(re.split(r"[，,。；？?]", user.rstrip("？?。 "))) == 1) and (topic or _WHEN.search(user)) or put and _WHEN.search(user) and topic):
@@ -142,6 +144,8 @@ class Dues:
         self.rows = near
         if len(near) == 1:
             x = near[0]
+            if keep and re.search(r"車", x["name"] + x["top"]):
+                return f"{x['name']}是 {x['day'].year} 年 {x['day'].month} 月 {x['day'].day} 日到期，{left(x['day'], today)}。\n文件上寫的是：「{x['line']}」\n車子還會上路，就要在那天以前續好。強制險是法律規定一定要保的，過期還在開會被罰，撞到人也沒有保障；第三人責任險最好也留著。\n如果那之前就會換車，先問保險公司能不能轉到新車，或退還沒用完的保費。\n要提醒的話，跟我說「提前一個禮拜提醒我」。", [self._card(near)]
             return f"{x['name']}是 {x['day'].year} 年 {x['day'].month} 月 {x['day'].day} 日到期，{left(x['day'], today)}。\n文件上寫的是：「{x['line']}」\n要我到時候提醒你嗎？跟我說「提前一個月提醒我」這樣就好。", [self._card(near)]
         soon = [x for x in near if x["day"] <= today + dt.timedelta(days=90)]
         head = f"找到 {len(near)} 個到期日" + (f"，三個月內要處理的有 {len(soon)} 個" if soon else "，三個月內都不用處理") + "：\n"

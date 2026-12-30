@@ -110,11 +110,11 @@ def win(db, tmp_path):
 
 
 def test_popup_says_and_goes_away(win, db):
-    from PySide6.QtWidgets import QLabel, QPushButton
+    from PySide6.QtWidgets import QApplication, QLabel, QPushButton
     from butler.ui.nudge import Nudge
     n = Nudge(db); n.check(N); assert not n.isVisible(); [ev(db, "2026-12-30", f"14:{10 + i}", f"第{i}件") for i in range(5)]; n.check(N)
     texts = lambda: [x.text() for x in n.findChildren(QLabel) if x.isVisible()]; assert n.isVisible() and "第0件" in texts() and any("還有 2 件" in t for t in texts()) and any(t.startswith("剛才沒說到") for t in texts())
-    for _ in range(5): next(b for b in n.findChildren(QPushButton) if b.text() == "知道了" and b.isVisible()).click(); n.check(N)
+    for _ in range(5): next(b for b in n.findChildren(QPushButton) if b.text() == "知道了" and b.isVisible()).click(); n.check(N); QApplication.processEvents()       # 真的時間過了 14:15 之後，新的卡片要等畫面更新才算看得到
     assert not R.due(db, N) and not n.isVisible()
 
 

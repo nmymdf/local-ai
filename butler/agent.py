@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import care, desk, expiry, hands, hardware, ics, learn, models, practice, remind, revise, rules, trip
+from . import care, desk, everyday, expiry, gather, hands, hardware, ics, learn, lease, models, practice, quotes, remind, revise, rules, trip
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -187,6 +187,7 @@ class Agent:
         self.history: list[dict] = []
         self._names, self._plan_list = "", False
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
+        self._lease, self._cars, self._meet, self.budget = None, False, "", everyday.Budget()
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
     @property
@@ -317,6 +318,18 @@ class Agent:
                 on_card(c)
             on_text(got[0])
             return self._finish(clean, got[0])
+        got = None if self.scene or hidden or care.risky(clean) else lease.hear(self.db, clean, self._lease) or lease.plan(self.db, clean) or quotes.movers(self.db, clean) or quotes.cars(self.db, clean, self._cars) or gather.roster(self.db, clean, self._meet) or gather.when(self.db, clean)       # 「新家可以養狗嗎」「兩家搬家公司哪一家划算」
+        self._lease, self._cars = (got[2], got[1] and got[1][0].get("title") == "照這些報價單算的") if got else (None, False)
+        self._meet = got[2] if got and got[1] and got[1][0].get("title") == "照這些文件說的" else ""       # 接著問的，要知道剛才在說哪一份
+        if got:
+            for c in got[1]:
+                on_card(c)
+            self.looked = 6
+            on_text(got[0])
+            return self._finish(clean, got[0])
+        if not self.scene and not hidden and (msg := self.budget.hear(clean) or everyday.hear(clean)):       # 「今天農曆幾號」「1 公頃是幾坪」「還可以存多少」
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and not hidden and (got := self.dues.hear(clean)):       # 「我的保單什麼時候到期，幫我設提醒」
             on_step("翻文件找到期日")
             for c in got[1]:
@@ -622,13 +635,16 @@ class Agent:
 
     def _remind_that(self, user, on_card) -> str:
         """「我什麼時候要回診？」答完之後說「提前一天提醒我」：就是剛剛那一天，不用再問一次。"""
-        if len(self.history) < 2 or not re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(在)?(提前|提早|前)?\s*(半|[一二兩三四五六七八九十\d]+)\s*個?\s*(天|日|週|周|星期|禮拜|月)(前|之前|以前)?(的時候)?(再)?(提醒我|叫我|跟我說)(一下)?[。！! ]*", user):
+        if len(self.history) < 2 or not re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(在)?((提前|提早|前)?\s*(半|[一二兩三四五六七八九十\d]+)\s*個?\s*(天|日|週|周|星期|禮拜|月)(前|之前|以前)?(的時候)?|到時候?|那天|那時候?|時間到了?)(再|要|記得)?(提醒我|叫我|跟我說)(一下)?[。！! ]*", user):
             return ""
         q, a = self.history[-2]["content"], self.history[-1]["content"]
-        got = think.one_day(a) or think.one_day(re.sub(r"(今天|現在|你現在)是?[^。，,]*[。，,]", "", a), dt.date.today() + dt.timedelta(days=1))
+        late = re.search(r"最晚[^\n]*", a)              # 有好幾個日期時，要記的是「最晚哪一天」那個
+        got = late and think.one_day(late[0]) or think.one_day(a) or think.one_day(re.sub(r"(今天|現在|你現在)是?[^。，,]*[。，,]", "", a), dt.date.today() + dt.timedelta(days=1))
         if re.search(r"取消|報名|繳|申請|退|領|截止|期限|最晚", q) and (m := re.search(r"(取消|報名|繳費?|申請|退貨|退款|退票|領取?|截止)", q)):       # 「飯店還可以取消嗎？最晚哪一天？」
             thing = re.match(r"(?:請問|那|我們?的?)?([\u4e00-\u9fff]{2,6}?)(?:還|可以|能|要|什麼|最晚|的|何時|取消|報名|繳)", q)
             q = (thing[1] if thing else "") + m[1] + "期限"
+        if late and "房東" in a and re.search(r"房東|退租|不續", q):
+            q = "跟房東說不續租"
         what = re.sub(r"^(請問|那|對了)|我們?的?|什麼時候|哪一?天|何時|幾月幾號|幾號|幾點|下次|下一次|要|是|該|會|[？?。，, ]", "", q)
         if not got or not 2 <= len(what) <= 12 or re.search(r"多少|哪|誰|什麼|怎麼|嗎", what):
             return ""
@@ -636,7 +652,7 @@ class Agent:
         today = dt.date.today()
         if day <= today:
             return f"剛剛說的那天是 {think.nice(day)}，已經到了，沒辦法再提前提醒。"
-        w = expiry.ahead(user if re.search(r"前|早", user) else "提前" + user)
+        w = ("3 天前" if late else "前一天") if re.search(r"到時|那天|那時|時間到", user) else expiry.ahead(user if re.search(r"前|早", user) else "提前" + user)
         if remind.AHEAD[w] / 1440 >= (day - today).days:
             w = "前一天" if (day - today).days > 1 else "準時"
         title = scrub(what)[0]

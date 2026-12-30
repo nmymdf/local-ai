@@ -1,0 +1,226 @@
+"""每天會問的小算數：分數、單位、幾天後、農曆、每個月可以存多少。都由程式算，不靠 AI：
+小模型會把農曆說成國曆，也會算錯幾個月。只接問得很清楚的，其他的照舊交給它聊。"""
+from __future__ import annotations
+import datetime as dt
+import math
+import re
+from fractions import Fraction
+from .think import _cn, nice
+
+# 農曆 1930～2098 年：每一年一個數字（正月初一是那年第幾天、閏幾月、每個月是 30 天還是 29 天）。用兩套公開的曆法程式對過，每個月都一樣
+_FROM = 1930
+_TABLE = [int(x, 16) for x in (
+    "3acc96 5e1a94 481d4a 32ada9 580b5a 44056c 2e726e 52125c 3cf92d 62192a 4c1a94 34db4a 5a16aa 460ad4 30955b 5604ba 40125a "
+    "2a592b 50152a 38f695 5e0d94 4816aa 34aab5 5809b4 4214b6 2e6a57 540a56 3d152a 601d2a 4c0d54 36d5aa 5a156a 46096c 3094ae "
+    "5614ae 400a4c 287d26 4e1b2a 3aeb55 5e0ad4 4812da 34a95d 5a095a 42149a 2c9a4d 521a4a 3d1aa5 6016a8 4a16d4 36d2da 5c12b6 "
+    "460936 309497 561496 41564b 640d4a 4e0da8 38d5b4 5e156c 4812ae 34a92f 5a092e 440c96 2c6d4a 501d4a 3d0d65 620b58 4a156c "
+    "36b26d 5c125c 46192c 2e9a95 541a94 3e1b4a 2a4b55 4e0ad4 38f55b 6004ba 4a125a 32b92b 58152a 421694 2c96aa 5015aa 3d2ab5 "
+    "620974 4c14b6 36ca57 5c0a56 461526 308e95 540d54 3e15aa 2a49b5 50096c 38d4ae 5e149c 481a4c 32bd26 561aa6 420b54 2c6d6a "
+    "5212da 3d695d 62095a 4c149a 36da4b 5a1a4a 441aa4 2ebb54 5416b4 3e0ada 2a495b 500936 3af497 5e1496 48154a 32b6a5 580da4 "
+    "4015b4 2c6ab6 52126e 3f092f 62092e 4c0c96 36cd4a 5a1d4a 440d54 2e956c 54155c 40125c 28792e 4e192c 38fa95 5e1a94 461b4a "
+    "32ab55 580ad4 4214da 2c8a5d 520a5a 3d152b 62152a 4a1694 34d6aa 5a15aa 460ab4 2e94ba 5414b6 400a56 2a7527 4e0d26 38ee53 "
+    "5e0d54 4815aa 32a9b5 58096c 4214ae 2e8a4e 501a2c 3b1d26 601aa4 4a1b54 34cd6a 5a0ada 46095c 30949d 54145a 3e1a2a "
+).split()]
+_MON = "正二三四五六七八九十"
+_FEAST = {"過年": (1, 1), "春節": (1, 1), "大年初一": (1, 1), "農曆新年": (1, 1), "農曆年": (1, 1), "元宵": (1, 15), "端午": (5, 5), "七夕": (7, 7), "中元": (7, 15), "中秋": (8, 15), "重陽": (9, 9)}
+
+
+def _months(y):
+    """農曆 y 年的每一個月：(月, 是不是閏月, 初一是哪天, 幾天)。"""
+    v = _TABLE[y - _FROM]
+    d, leap = dt.date(y, 1, 1) + dt.timedelta(days=v >> 17), v >> 13 & 15
+    ms = [(m, False) for m in range(1, 13)]
+    if leap:
+        ms.insert(leap, (leap, True))
+    out = []
+    for i, (m, lp) in enumerate(ms):
+        n = 29 + (v >> 12 - i & 1)
+        out.append((m, lp, d, n))
+        d += dt.timedelta(days=n)
+    return out
+
+
+def lunar(d):
+    """國曆 → (農曆年, 月, 日, 閏月)。"""
+    for y in (d.year, d.year - 1):
+        if 0 <= y - _FROM < len(_TABLE):
+            for m, lp, a, n in _months(y):
+                if a <= d < a + dt.timedelta(days=n):
+                    return y, m, (d - a).days + 1, lp
+    return None
+
+
+def solar(y, m, d):
+    """農曆 → 國曆。那個月沒有那一天就回傳 None。"""
+    if not 0 <= y - _FROM < len(_TABLE):
+        return None
+    return next((a + dt.timedelta(days=d - 1) for k, lp, a, n in _months(y) if k == m and not lp and 1 <= d <= n), None)
+
+
+def say_lunar(m, d, leap=False):
+    day = "初十" if d == 10 else "二十" if d == 20 else "三十" if d == 30 else "初十廿"[d // 10] + "一二三四五六七八九"[d % 10 - 1]
+    return ("閏" if leap else "") + (_MON[m - 1] if m <= 10 else ("十一", "十二")[m - 11]) + "月" + day
+
+
+def _calendar(user, today):
+    if re.search(r"(今天|現在|今日)(是)?(農曆|舊曆|陰曆)|(農曆|舊曆|陰曆).{0,4}(今天)", user) and re.search(r"幾|多少|哪|什麼|[？?嗎]", user) and len(user) < 20:
+        x = lunar(today)
+        return f"今天是農曆{say_lunar(*x[1:])}。國曆是 {today.month} 月 {today.day} 日，星期{'一二三四五六日'[today.weekday()]}。" if x else None
+    q = re.search(r"哪一?天|什麼時候|幾月幾[號日]|幾[號日]|星期幾|國曆", user)
+    if not q or len(user) > 26 or re.search(r"提醒|記得|放假|連假|出國|去|回|要|想", user):
+        return None
+    y = today.year + (2 if "後年" in user else 1 if "明年" in user else 0)
+    fixed = re.search(r"今年|明年|後年", user)
+    if m := re.search(r"(?:農曆|舊曆|陰曆)\s*(正|十[一二]?|[一二三四五六七八九臘]|\d{1,2})\s*月\s*(初[一二三四五六七八九十]|廿[一二三四五六七八九]?|[二三]?十[一二三四五六七八九]?|\d{1,2})", user):
+        mon = 1 if m[1] == "正" else 12 if m[1] == "臘" else int(_cn(m[1]) or 0)
+        day = int(_cn(m[2].replace("初", "").replace("廿", "二十")) or 0)
+        name = "農曆" + (say_lunar(mon, day) if 1 <= mon <= 12 and 1 <= day <= 30 else "")
+        find = lambda y: solar(y, mon, day)
+    elif "除夕" in user:
+        name, find = "除夕", lambda y: (solar(y, 1, 1) or dt.date.max) - dt.timedelta(days=1)
+    elif w := next((w for w in _FEAST if w in user), None):
+        name, find = {"過年": "大年初一"}.get(w, w), lambda y: solar(y, *_FEAST[w])
+    else:
+        return None
+    d = find(y) if fixed else next((x for k in (today.year - 1, today.year, today.year + 1) if (x := find(k)) and x >= today), None)
+    if not d or d.year > 2099:
+        return None
+    n = (d - today).days
+    return f"{d.year} 年的{name}是國曆 {d.year} 年 {d.month} 月 {d.day} 日，星期{'一二三四五六日'[d.weekday()]}" + (f"，還有 {n:,} 天。" if n > 0 else "，就是今天。" if n == 0 else "，已經過了。")
+
+
+def _later(user, today):
+    m = re.search(r"(?:從)?(?:今天|現在)?(?:開始)?(?:算起|起算|起|算)?[，, ]*(?:再過|再|過)?\s*(\d{1,5}|[一二兩三四五六七八九十百千]+)\s*個?\s*(天|日|週|星期|禮拜|月)\s*(後|之後|以後|前|以前|之前)\s*(?:是|會是)\s*(?:哪一?天|幾月幾[號日]|幾[號日]|星期幾|禮拜幾|什麼日子)", user)
+    if not m or len(user) > 32 or not (n := int(_cn(m[1]) or 0)):
+        return None
+    n = -n if "前" in m[3] else n
+    try:
+        if m[2] == "月":
+            from .lease import _month
+            d = _month(today, n)
+        else:
+            d = today + dt.timedelta(days=n * (1 if m[2] in "天日" else 7))
+    except (ValueError, OverflowError):
+        return None
+    return f"{m[1]}{' ' if m[1][0].isdigit() else ''}{'個' if m[2] in ('月', '星期', '禮拜') else ''}{m[2]}{'前' if n < 0 else '後'}是 {d.year} 年 {d.month} 月 {d.day} 日，星期{'一二三四五六日'[d.weekday()]}。" + ("\n今天不算，從明天開始數第 1 天。" if n > 0 and m[2] in "天日" else "")
+
+
+_UNIT = {"面積": {"公頃": 10000, "坪": 400 / 121, "甲": 9699.17, "分地": 969.917, "平方公尺": 1, "平方米": 1, "平方公里": 1e6, "英畝": 4046.8564},
+         "重量": {"公斤": 1000, "台斤": 600, "斤": 600, "兩": 37.5, "公克": 1, "克": 1, "磅": 453.59237, "盎司": 28.349523, "公噸": 1e6},
+         "長度": {"公里": 1000, "公尺": 1, "公分": .01, "台尺": 10 / 33, "英吋": .0254, "吋": .0254, "英尺": .3048, "英里": 1609.344, "英哩": 1609.344, "碼": .9144},
+         "容量": {"公升": 1000, "毫升": 1, "cc": 1, "加侖": 3785.4118, "大匙": 15, "小匙": 5, "茶匙": 5}}
+_ALL = {u: (k, v) for k, us in _UNIT.items() for u, v in us.items()}
+_US = "|".join(sorted(_ALL, key=len, reverse=True))
+
+
+def _show(x):
+    return f"{x:,.0f}" if abs(x - round(x)) < 1e-6 or abs(x) >= 1000 else f"{x:,.2f}".rstrip("0").rstrip(".") if abs(x) >= .1 else f"{x:.3g}"
+
+
+def _units(user):
+    m = re.fullmatch(rf"[，, ]*(?:請問|那)?\s*(?P<n>\d[\d,]*(?:\.\d+)?|半|[一二兩三四五六七八九十百千]+)\s*(?P<a>{_US})\s*(?:等於|是|有|換成|換算成|大概|約|大約)*\s*(?:幾|多少)\s*(?P<b>{_US})(?:呢|啊)?[？?。 ]*", user, re.I)
+    if m:
+        a, b = m["a"].lower(), m["b"].lower()
+        (ka, va), (kb, vb) = _ALL[a], _ALL[b]
+        n = .5 if m["n"] == "半" else _cn(m["n"])
+        if ka != kb or n is None:
+            return None
+        say = f"{m['n']}{' ' if m['n'][0].isdigit() else ''}{a}是 {_show(n * va / vb)} {b}。"
+        if {a, b} == {"公頃", "坪"} or {a, b} == {"平方公尺", "坪"}:
+            say += "\n1 坪大約是 3.3 平方公尺，差不多兩張榻榻米大。" + ("1 公頃是 10,000 平方公尺，也就是一百公尺見方。" if "公頃" in (a, b) else "")
+        return say
+    if m := re.fullmatch(r"[，, ]*(?:請問)?\s*(華氏|攝氏)?\s*(-?\d+(?:\.\d+)?)\s*(?:度)?\s*(?:°?([FC]))?\s*(?:是|等於)\s*(攝氏|華氏)\s*(?:幾|多少)\s*度?[？?。 ]*", user, re.I):
+        x, to = float(m[2]), m[4]
+        y = (x - 32) * 5 / 9 if to == "攝氏" else x * 9 / 5 + 32
+        return f"{'華氏' if to == '攝氏' else '攝氏'} {m[2]} 度是{to} {_show(round(y, 1))} 度。"
+    return None
+
+
+_FR = r"([一二兩三四五六七八九十\d]+)\s*分之\s*([一二兩三四五六七八九十\d]+)"
+
+
+def _fractions(user):
+    m = re.search(_FR + r"\s*(加上?|減掉?|減去|乘以?|除以|\+|-|×|÷)\s*" + _FR, user)
+    if not m or len(user) > 34:
+        return None
+    a, b, c, d = (int(_cn(m[i]) or 0) for i in (2, 1, 5, 4))
+    if not (a and b and c and d) or max(a, b, c, d) > 999:
+        return None
+    x, y, op = Fraction(a, b), Fraction(c, d), {"加": "+", "減": "-", "乘": "×", "除": "÷"}.get(m[3][0], m[3][0])
+    r = {"+": x + y, "-": x - y, "×": x * y, "÷": x / y}[op]
+    f = lambda z: f"{z.numerator}/{z.denominator}" if z.denominator > 1 else str(z.numerator)
+    say = f"{a}/{b} {op} {c}/{d} ＝ {f(r)}"
+    whole = "" if r.denominator == 1 or abs(r) < 1 else f"（也就是 {int(r)} 又 {f(abs(r) - int(abs(r)))}）"
+    if op in "+-":
+        k = b * d // math.gcd(b, d)
+        a2, c2 = a * k // b, c * k // d
+        t, word = (a2 + c2, "加") if op == "+" else (a2 - c2, "減")
+        say += whole + "\n" + (f"教的時候這樣說：\n1. {'分母一樣，直接算。' if b == d else f'分母不一樣，不能直接{word}。先找 {b} 和 {d} 都能整除的數，最小的是 {k}。'}\n"
+                                + (f"2. {'，'.join(f'{p}/{q} 換成 {r2}/{k}' for p, q, r2 in ((a, b, a2), (c, d, c2)) if q != k)}，大小沒有變。\n3. " if b != d else "2. ") + f"上面的數字{'加' if op == '+' else '減'}起來：{a2} {op} {c2} ＝ {t}，所以是 {t}/{k}" + (f"，再約成 {f(r)}" if f(r) != f"{t}/{k}" else "") + "。"
+                                + (f"\n可以真的畫一條長方形，切成 {k} 格，先塗 {a2} 格，再{'塗' if op == '+' else '擦掉'} {c2} 格給他看。" if k <= 24 and 0 <= t <= k else ""))
+    else:
+        say += whole + "\n" + ("教的時候這樣說：上面乘上面，下面乘下面，最後再約分。" if op == "×" else f"教的時候這樣說：除以 {c}/{d}，就是乘以倒過來的 {d}/{c}，再上面乘上面、下面乘下面。")
+    return say
+
+
+_AMT = r"(\d[\d,]*(?:\.\d+)?|[一二兩三四五六七八九十]+)\s*(萬|千|百)?\s*(\d(?!\d)|[一二兩三四五六七八九](?![十百千萬]))?\s*(千|百)?"
+
+
+def _amount(m):
+    n = _cn(m[1])
+    if n is None:
+        return 0
+    u = {"萬": 10000, "千": 1000, "百": 100}.get(m[2], 1)
+    n *= u
+    if m[3] and u > 1:
+        n += (_cn(m[3]) or 0) * ({"千": 1000, "百": 100}[m[4]] if m[4] else u // 10)
+    return int(n)
+
+
+class Budget:
+    """「薪水三萬八，房租一萬二，吃飯八千，還可以存多少？」「存到三十萬要多久？」"""
+    def __init__(self):
+        self.left = 0
+
+    def hear(self, user, today=None):
+        today, left, self.left = today or dt.date.today(), self.left, 0
+        if len(user) > 90 or re.search(r"利率|利息|報酬|投資|定存|貸款", user):
+            return None
+        if left > 0 and (m := re.search(r"(?:存到?|存夠|要存)\s*" + _AMT + r"\s*(?:元|塊)?", user)) and re.search(r"多久|幾個?月|幾年|什麼時候", user) and len(user) < 24:
+            goal = _amount(m)
+            if goal < 1000:
+                return None
+            n = math.ceil(goal / left)
+            from .lease import _month
+            d = _month(today, n)
+            self.left = left
+            return f"每個月都存 {left:,} 元的話，要 {n} 個月" + (f"，差不多 {n // 12} 年" + (f"又 {n % 12} 個月" if n % 12 else "") if n >= 12 else "") + f"，大概 {d.year} 年 {d.month} 月存到 {goal:,} 元。\n這是每個月一毛都沒有多花才算得到。留一點給臨時要用的錢，一個月存八成（{int(left * .8):,} 元）的話，要 {math.ceil(goal / (left * .8))} 個月。"
+        if not re.search(r"(還|可以|能)?.{0,3}(存|剩下?|餘)(下)?.{0,3}(多少|幾)|夠不夠|夠用嗎|夠嗎", user):
+            return None
+        inc, out = 0, []
+        for s in re.split(r"[，,、。；;？?\n](?!\d{3})", user):
+            m = re.search(r"(?P<w>[\u4e00-\u9fff]{1,8}?)(?:是|要|花|給|有|大概|大約|約|每個?月|一個月)*\s*" + _AMT + r"\s*(?:元|塊錢?)?$", s.strip())
+            if not m or re.search(r"存|剩", s):
+                continue
+            n = _amount((m[0], *m.groups()[1:]))
+            if n < 100:
+                return None
+            w = re.sub(r"^(我|我們|我家)?(一個月|每個?月)?(的)?", "", m["w"]) or m["w"]
+            if re.search(r"薪|收入|退休金|月退|年金", w):
+                inc += n
+            else:
+                out.append((w, n))
+        if not inc or not out:
+            return None
+        self.left = inc - sum(n for _, n in out)
+        say = f"{inc:,} 減掉" + "、".join(f"{w} {n:,}" for w, n in out) + (f"，還剩 {self.left:,} 元。" if self.left >= 0 else f"，不夠，還差 {-self.left:,} 元。")
+        if self.left <= 0:
+            return say + "\n先看哪一項可以少一點，固定要付的（房租、保險）先留，其他的再分。"
+        if self.left < inc * .1:
+            return say + "\n剩得很少，水電、電話、看病還沒扣，這樣會很緊。先看哪一項可以少一點，不要急著存。"
+        return say + f"\n這是最多可以存的。水電、電話、保險、看病、紅白包你沒說到，記得扣掉。實際一點，領到錢當天先轉 {round(self.left * .7, -2):,.0f} 元到另一個戶頭，剩下的當零用，比較存得住。"
+
+
+def hear(user, today=None):
+    today = today or dt.date.today()
+    return _fractions(user) or _units(user) or _later(user, today) or _calendar(user, today)

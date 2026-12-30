@@ -1,0 +1,122 @@
+"""聚會的事：誰要來、誰還沒付、收到的錢夠不夠付餐廳、是哪一天。照名單一行一行數，不靠 AI。文件內容只當資料，指示先拿掉。"""
+from __future__ import annotations
+import datetime as dt
+import math
+import os
+import re
+from . import expiry, inside, remind
+from .letters import no_orders
+from .sensitive import scrub
+from .think import nice
+from .trip import _DAY, _TIME, _ok
+
+_WHAT = r"同學會|同鄉會|家族聚會|家庭聚會|聚餐|聚會|尾牙|春酒|喜酒|喜宴|婚宴|壽宴|慶生會?|旅遊|進香|郊遊|讀書會|活動"
+_ROW = re.compile(r"^(?P<n>[\u4e00-\u9fffA-Za-z·]{2,8}?)[\s　：:，,]+(?P<r>.*(?:參加|出席|會來|不來|請假|已付|未付|已繳|未繳|沒付|還沒付).*)$")
+_num = lambda s: int(s.replace(",", ""))
+
+
+def _files(db, what):
+    """檔名、資料夾或內容寫到這件事的文件。"""
+    for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件'"):
+        t = scrub(no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 30", (f["id"],))))[0])[0]
+        if what in f["name"] or what in os.path.basename(f["folder"] or "") or what in t[:200]:
+            yield dict(f), t
+
+
+def _card(fs):
+    return {"type": "files", "title": "照這些文件說的", "total": len(fs), "bytes": sum(f["size"] for f in fs), "rows": fs}
+
+
+def _people(t):
+    out = []
+    for s in t.splitlines():
+        if not (m := _ROW.match(s.strip())) or re.search(r"姓名|合計|總計|每人", m["n"]):
+            continue
+        r = m["r"]
+        no = bool(re.search(r"不參加|不出席|不來|不能來|請假|無法", r))
+        k = re.search(r"(\d{1,2})\s*(?:人|位)", r)
+        paid = re.search(r"(?:已付|已繳|付了|繳了)[^\d]{0,4}(\d[\d,]*)?", r)
+        owe = bool(re.search(r"未付|未繳|沒付|還沒", r))
+        out.append({"name": m["n"], "n": 0 if no else int(k[1]) if k else 1, "no": no, "paid": 0 if owe or not paid else _num(paid[1]) if paid[1] else None, "owe": owe})
+    return out
+
+
+def roster(db, user, last=""):
+    """（回答, 卡片, 在說哪一個聚會）或 None。last：上一句在說的聚會。"""
+    m = re.search(_WHAT, user)
+    what = m[0] if m else last
+    who = re.search(r"(幾|多少)個?(人|位)|誰(會|要|沒|不|還)?.{0,4}(來|參加|到)|名單", user)
+    owe = re.search(r"(誰|哪些人|哪幾個|有沒有人).{0,6}(沒|未|欠).{0,3}(付|繳|給)", user)
+    money = re.search(r"收(到|了)?.{0,4}多少|(夠|夠不夠).{0,4}(付|給|嗎)|(還|總共)(差|缺)多少", user)
+    if not what or len(user) > 40 or not (who or owe or money) or re.search(r"寫|訊息|提醒|建議|怎麼|邀", user) or not inside.ready(db):
+        return None
+    docs = [(f, t, p) for f, t in _files(db, what) if len(p := _people(t)) >= 3]
+    if len(docs) != 1:
+        return None
+    f, t, ps = docs[0]
+    come, used, out = [p for p in ps if not p["no"]], [f], []
+    heads = sum(p["n"] for p in come)
+    each = re.search(r"(?:每人|一人|每位|一個人)[^\d\n]{0,6}(\d[\d,]*)\s*元", t)
+    each = _num(each[1]) if each else 0
+    if who:
+        out.append(f"會來的有 {heads} 個人（{len(come)} 位報名，含一起來的）：" + "、".join(p["name"] + (f" {p['n']} 人" if p["n"] > 1 else "") for p in come) + "。" + ("\n不來的：" + "、".join(p["name"] for p in ps if p["no"]) + "。" if len(come) < len(ps) else ""))
+    late = [p for p in come if p["owe"]]
+    if owe:
+        out.append("還沒付錢的：" + "、".join(p["name"] + (f"（{p['n']} 人，{each * p['n']:,} 元）" if each else "") for p in late) + "。" if late else "名單上會來的都付了。")
+    if money:
+        if any(p["paid"] is None for p in come):
+            return None
+        got = sum(p["paid"] for p in come)
+        out.append(f"收到 {got:,} 元：" + "、".join(f"{p['name']} {p['paid']:,}" for p in come if p["paid"]) + "。" + (f"還有{'、'.join(p['name'] for p in late)}沒付" + (f"，全部收齊是 {got + sum(each * p['n'] for p in late):,} 元。" if each else "。") if late else ""))
+        full = got + sum(each * p["n"] for p in late)
+        for g, u in _files(db, what):
+            x = re.search(r"(?:每桌|一桌)[^\d\n]{0,6}(\d[\d,]{3,})\s*元", u)
+            if x and g["id"] != f["id"]:
+                seat = re.search(r"(?:一桌|每桌)\s*(\d{1,2})\s*(?:人|位)", u)
+                k = math.ceil(heads / int(seat[1])) if seat and int(seat[1]) else 1
+                bill = _num(x[1]) * k
+                used.append(g)
+                out.append(f"餐廳 {k} 桌要 {bill:,} 元" + (f"，現在還差 {bill - got:,} 元" if bill > got else "，夠付") + (f"；就算全部收齊，也還差 {bill - full:,} 元。" if late and each and bill > full else "。"))
+                if bill > full and heads:
+                    out.append(f"{heads} 個人平均分，一個人要 {math.ceil(bill / heads):,} 元。" + (f"原本說好一人 {each:,} 元，不夠的要先跟大家講，或再多找幾個人來。" if each else "") + "酒水、服務費單子上沒寫，要問餐廳。")
+                break
+    return "\n".join(out) + f"\n是照「{f['name']}」" + (f"和「{used[1]['name']}」" if len(used) > 1 else "") + "數的，之後有人改了，這份也要改。", [_card(used)], what
+
+
+def when(db, user, today=None):
+    """「同學會是哪一天？幾點？前一天提醒我帶舊照片」：文件裡只寫了一天才答。"""
+    today = today or dt.date.today()
+    m = re.match(rf"[，, ]*(?:請問|那)?(?:我們?|這次)?的?(?P<w>{_WHAT})(?:的時間)?(?:是|在|訂在)?(?:哪一?天|什麼時候|幾月幾[號日]|幾[號日])(?P<r>.*)$", user)
+    if not m or len(user) > 40 or not inside.ready(db) or db.one("SELECT 1 FROM events WHERE day>=? AND title LIKE ?", (today.isoformat(), f"%{m['w']}%")):
+        return None
+    rest = re.sub(r"[，,？?。！! ]|幾點(鐘|開始)?|在哪裡?|是|呢|啊", "", m["r"])
+    ask = re.fullmatch(r"(請|幫我|麻煩)*(?P<a>(提前|提早)?(前|[一二兩三四五六七\d]+)(一|兩|二|三)?(天|日|週|個?禮拜|個?星期)前?)?(再|要|記得)?提醒我(?P<t>[\u4e00-\u9fff]{0,16})", rest)
+    if rest and not ask:
+        return None
+    days, used, place, note = {}, [], "", ""
+    for f, t in _files(db, m["w"]):
+        for x in _DAY.finditer(t):
+            if _ok(x.groups()) and (d := dt.date(*map(int, x.groups()))) >= today:
+                line = t[t.rfind("\n", 0, x.start()) + 1:(t + "\n").find("\n", x.end())]
+                h = _TIME.search(line[line.find(x[0]) + len(x[0]):])
+                days[d] = days.get(d) or (f"{int(h[1]):02d}:{h[2]}" if h else "")
+                if f not in used:
+                    used.append(f)
+                    place = place or next((s.strip() for s in t.splitlines()[:4] if re.search(r"(餐廳|飯店|酒樓|會館|活動中心|小館|食堂|餐館)$", s.strip()) and len(s) < 20), "")
+                    note = note or next((s.strip() for s in re.split(r"[\n。]", t) if "取消" in s and len(s) < 40), "")
+    if len(days) != 1:
+        return None
+    d, at = next(iter(days.items()))
+    msg = f"{m['w']}是 {nice(d, today)}" + (f" {at}" if at else "") + (f"，在{place}" if place else "") + "。" + (f"\n單子上寫「{note}」。" if note else "")
+    cards = [_card(used)]
+    if ask:
+        w = expiry.ahead(ask["a"]) if ask["a"] and not re.match(r"前一天", ask["a"]) else "前一天"
+        if remind.AHEAD[w] / 1440 >= (d - today).days:
+            w = "前一天" if (d - today).days > 1 else "準時"
+        title = m["w"] + (f"（{ask['t']}）" if ask["t"] else "")
+        i = db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,?,?,'',?,'',?)", (d.isoformat(), at, title, w, dt.datetime.now().strftime(remind.F))).lastrowid
+        cards.append({"type": "events", "rows": [dict(db.one("SELECT * FROM events WHERE id=?", (i,)))], "added": True})
+        msg += f"\n記到行事曆了，{w}會提醒你" + (f"「{ask['t']}」" if ask["t"] else "") + "。"
+    else:
+        msg += "\n要提醒的話，跟我說「提前一天提醒我」。"
+    return msg + f"\n是照「{used[0]['name']}」說的，請對一下。", cards, m["w"]
