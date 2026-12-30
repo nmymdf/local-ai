@@ -125,6 +125,61 @@ def cost(db, user, today=None):
     return say + f"\n是從「{a[0][0]['name']}」和「{b[0][0]['name']}」看到的，刷卡手續費和當地的稅沒有算在裡面。", [_card([a[0][0], b[0][0]])]
 
 
+_JAPAN = re.compile(r"日本|大阪|東京|京都|沖繩|北海道|九州|福岡|名古屋|札幌|關西|成田|羽田")
+
+
+def passports(db, user, today=None):
+    """「我跟太太的護照出國都還能用嗎」：到期日和回來那天由程式比。模型會叫人趕快換，下一句又說不用。"""
+    from . import expiry
+    today = today or dt.date.today()
+    if len(user) > 40 or "護照" not in user or not re.search(r"能用|可以用|能不能用|過期|有效|有沒有問題|夠不夠|要不要換|需要換|該換|要換", user) or re.search(r"什麼時候|哪天|怎麼|哪裡|提醒", user):
+        return None
+    got = {}
+    for x in expiry.found(db, today):                        # 同一本有好幾個日期就看最晚的
+        if "護照" in x["name"] + x["top"]:
+            got[x["file"]["id"]] = x
+    if not got:
+        return None
+    back, place, files = None, "", []
+    for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件'"):
+        t = no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 12", (f["id"],))))[0]
+        if not re.search(r"機票|航班|登機", f["name"] + t[:60]):
+            continue
+        days = [dt.date(*map(int, x)) for x in _DAY.findall(t) if _ok(x)]
+        if days and max(days) >= today:
+            files.append((dict(f), max(days), t))
+    if len(files) == 1:                                      # 只有一趟才知道他說的是哪一趟
+        back, place = files[0][1], files[0][0]["name"] + files[0][2]
+    out, bad, short, old = [], 0, 0, 0
+    for x in sorted(got.values(), key=lambda x: x["day"]):
+        if x["day"] < today:
+            w, old = "已經過期，不能用。如果是換掉的舊護照，就不用管它", old + 1
+        elif back and x["day"] < back:
+            w, bad = f"你 {back.month} 月 {back.day} 日才回來，那時已經過期，要先換", bad + 1
+        else:
+            w = f"回來那天（{back.month} 月 {back.day} 日）還有效" if back else "還有效"
+            if (x["day"] - (back or today)).days < 183:
+                w, short = w + "，但是剩不到半年", short + 1
+        out.append(f"・{x['name']}：到 {x['day'].year} 年 {x['day'].month} 月 {x['day'].day} 日，{w}")
+    japan = bool(_JAPAN.search(user + place))
+    head = "有護照不能用，要先去換。" if bad or old == len(got) else "有一本已經過期，先看是不是換掉的舊護照；其他的看下面。" if old else ("去日本都可以用。" if japan else "都還有效，不過有的剩不到半年，要看去哪一國。" if short else "都可以用。")
+    if len(got) == 1:
+        head = head.replace("都可以", "可以").replace("都還", "還").replace("有的", "")
+    say = head + "\n" + "\n".join(out)
+    if short:
+        say += "\n" + ("日本沒有規定護照要剩半年，在有效期內回來就可以。" if japan and not bad and not old else "") + "很多別的國家要求剩半年以上，下次出國前記得先換。"
+    say += "\n我是離線的，規定可能會改，出發前問一下航空公司或看外交部領事事務局的網站。"
+    return say, [_card([x["file"] for x in got.values()] + ([files[0][0]] if len(files) == 1 else []))]
+
+
+def _ok(x) -> bool:
+    try:
+        dt.date(*map(int, x))
+        return True
+    except ValueError:
+        return False
+
+
 def _clock(s):
     m = re.search(r"(早上|上午|凌晨|清晨|中午|下午|晚上)?\s*([01]?\d|2[0-3]|十[一二]?|[一二兩三四五六七八九])\s*(?:[點:：])\s*(半|[0-5]\d|[一二三四五]?十[一二三四五六七八九]?)?", s)
     if not m:

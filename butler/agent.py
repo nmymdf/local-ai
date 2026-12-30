@@ -354,7 +354,7 @@ class Agent:
         if not self.scene and not hidden and not care.risky(clean) and (msg := wisdom.told(clean)):       # 「出門前家裡要檢查什麼」
             on_text(msg)
             return self._finish(clean, msg)
-        if not self.scene and not hidden and (got := trip.when(self.db, clean) or trip.cost(self.db, clean) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
+        if not self.scene and not hidden and (got := trip.when(self.db, clean) or trip.cost(self.db, clean) or trip.passports(self.db, clean) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
             for c in got[1]:
                 on_card(c)
             self.looked = 6

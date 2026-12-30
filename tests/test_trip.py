@@ -125,3 +125,13 @@ def test_choosing_a_contractor_and_a_deposit():
         h = wisdom.hint(q, b); assert "做完才付清" in h and "尾款" in h, q
     assert wisdom.about("兩張防水的估價單差在哪裡？") is None and wisdom.about("幫我寫訊息給甲，問能不能算便宜一點", b) is None
     k = "甲 合計 68,000 元 付款：訂金三成，完工付清"; assert think.no_proof("訂金是 20,400 元，尾款 47,600 元。", k) == [] and think.no_proof("訂金是 21,400 元。", k)
+
+
+def test_passports_are_compared_with_the_way_home(db, tmp_path):
+    from butler import inside, scan, think, trip
+    t = trip.passports(db, "我跟太太的護照出國都還能用嗎？")[0]
+    assert t.startswith("去日本都可以用") and "2031 年 5 月 2 日" in t and "剩不到半年" in t and "日本沒有規定" in t and zh(25) in t and "趕快" not in t
+    assert trip.passports(db, "護照放在哪裡") is None and trip.passports(db, "護照怎麼換") is None
+    p = next((tmp_path / "碟").rglob("護照 林太太.txt")); d = D(22); p.write_text(f"護照\n效期截止日期：{d.year} 年 {d.month} 月 {d.day} 日", encoding="utf-8")
+    scan.scan(db, tmp_path / "碟"); inside.build(db); t = trip.passports(db, "護照都還能用嗎")[0]; assert t.startswith("有護照不能用") and "要先換" in t and "日本沒有規定" not in t
+    n = "\n（「50」我在資料裡對不到，請自己再核對一次。）"; assert "對不到" not in think.note_still_fits("總共 67,450 元。" + n) and "對不到" in think.note_still_fits("總共 50 元。" + n)

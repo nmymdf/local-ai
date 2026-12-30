@@ -726,7 +726,7 @@ def note_still_fits(t) -> str:
         return t
     rest = t[:m.start()] + t[m.end():]
     there = set(no_proof(rest, "")) | set(made_up_files(rest, ""))
-    left = [x for x in re.findall(r"「(.+?)」", m[1]) if x in there or x in rest]
+    left = [x for x in re.findall(r"「(.+?)」", m[1]) if x in there or re.search(rf"(?<![\d,.]){re.escape(x)}(?![\d,.]*\d)", rest)]
     return t[:m.start()] + (f"\n（「{'」「'.join(left)}」我在資料裡對不到，請自己再核對一次。）" if left else "") + t[m.end():]
 
 
