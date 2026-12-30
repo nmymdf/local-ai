@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import care, desk, everyday, expiry, gather, hands, hardware, ics, learn, lease, models, practice, quotes, remind, revise, rules, trip
+from . import care, desk, everyday, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -327,7 +327,7 @@ class Agent:
             self.looked = 6
             on_text(got[0])
             return self._finish(clean, got[0])
-        if not self.scene and not hidden and (msg := self.budget.hear(clean) or everyday.hear(clean)):       # 「今天農曆幾號」「1 公頃是幾坪」「還可以存多少」
+        if not self.scene and not hidden and (msg := self.budget.hear(clean) or everyday.hear(clean) or kids.why(clean)):       # 「今天農曆幾號」「1 公頃是幾坪」「還可以存多少」
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and not hidden and (got := self.dues.hear(clean)):       # 「我的保單什麼時候到期，幫我設提醒」
@@ -923,7 +923,7 @@ class Agent:
             hint += wisdom.hint(user, said)
         self._plan_list = bool(re.search(r"(出國|旅行|旅遊|搬家|過年|颱風|地震|露營|出門|住院|開刀|面試|喝喜酒|喜宴|新家|寶寶).{0,18}(檢查|準備|帶|買|注意|做)(些|點)?什麼|(待辦|準備|採購|購物|打包|行李|要帶|要買|要準備|檢查)的?(東西|事情|事項)?的?(清單|表)|清單.{0,6}(過年|旅行|出國|搬家)", user)) and not re.search(r"我的待辦|有哪些", user) and not re.search(r"花了|花多少|多少錢|保險|理賠|文件|收據|單據", user)
         if not worry and re.search(r"\d歲|[一二三四五六七八九十]歲|小孩|孫子|孫女|小朋友", user) and re.search(r"(怎麼|如何).{0,10}(講|說|解釋|教)", user) and not self._advice:
-            hint += "\n\n（提示：給他一段可以照著念給小孩聽的話，五句以內，用小孩看得到、玩過的東西打比方，不要用「光波」「大氣層」「微粒」這種詞。最後加一件可以一起做的小實驗或小遊戲，簡單、安全。）"
+            hint += "\n\n（提示：給他一段可以照著念給小孩聽的話，五句以內，用小孩看得到、玩過的東西打比方，不要用「光波」「大氣層」「微粒」這種詞。道理一定要對，不確定的就說「這個我們一起去查書」，不要亂編。）"
         if think.story_sum(user) and not worry:
             self._hint, self._docs, self._mail = "", False, False
             hint = "\n\n（提示：這是數學應用題，跟電腦裡的檔案沒有關係，不要翻檔案。用 calculate 算，一步一步寫出算式，最後一行寫答案。）"
@@ -1274,6 +1274,8 @@ class Agent:
             # 光說「同意」不會搬，一定要按按鈕。把說錯的句子拿掉，換成正確的
             keep = [s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not re.search(r"同意|確認後|開始搬|執行(這個|這份|此)?(計畫|嗎)|要執行|我會[^。]{0,8}(搬|整理)|還?沒有?動(到|過)?(任何|你的)檔案", s)]
             text = "".join(keep).strip() + "\n還沒有動任何檔案。請按卡片上的「看計畫」，看過沒問題，再按「同意，開始搬」。"
+        if self.name and not self._letter and re.search(r"孫|他|她|小孩|孩子|兒子|女兒", self._said):       # 「這五題給 Archie 練」：練的是孫子
+            text = re.sub(rf"(給|問|陪|教|讓)\s*{re.escape(self.name)}\s*(?=練|想|寫|做|看|算|試|聽|念)", lambda m: m[1] + ("她" if re.search(r"孫女|女兒|她", self._said) else "他"), text)
         text = think.note_still_fits(text)
         if not text:
             text = "查好了，結果在上面的卡片。" if last else "我沒聽懂，可以換個說法嗎？"

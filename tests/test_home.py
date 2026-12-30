@@ -156,3 +156,14 @@ def test_this_message_is_the_notice(db):
     r = Agent(db, Script("我會在 14 天前通知您")).ask("幫我寫訊息給陳太太，說我下個月不續租了，謝謝她這幾年的照顧")
     assert r.startswith("陳太太您好") and f"{D(25).month} 月 {D(25).day} 日到期" in r and "38,000 元" in r and "謝謝您這幾年的照顧" in r and "還來得及" in r and "我會在" not in r
     assert lease.goodbye(db, "幫我寫訊息給房客說不續租了") is None
+
+
+def test_what_children_ask(db):
+    from butler import kids
+    from test_desk import SMALL_TALK
+    r = Agent(db, Script("空氣把紅色擋住")).ask("孫子問我為什麼天空是藍的，怎麼跟八歲的小孩講？"); assert "藍色最愛亂跑" in r and "擋住" not in r
+    assert "先看到閃電" in kids.why("小孩問為什麼會打雷") and not kids.why("孫子怕打雷怎麼辦") and not kids.why("天空為什麼是藍的？") and not any(kids.why(s) for s in SMALL_TALK)
+
+
+def test_it_is_the_grandson_who_practises(db):
+    d = db; d.set("name", "Archie"); r = Agent(d, Script("沒問題，這五題給 Archie 練：7 乘 8")).ask("幫我出五題九九乘法給他練，不要附答案"); assert "給他練" in r and "Archie" not in r
