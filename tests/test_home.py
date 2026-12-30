@@ -96,10 +96,29 @@ def test_what_can_be_saved():
 def test_talk_is_not_sums(q): assert ev.hear(q) is None and ev.Budget().hear(q) is None
 
 
-@pytest.mark.parametrize("q,w", [("業務說今天不簽就沒有優惠，怎麼辦？", "當場催你簽"), ("開了十五年的車，要修三萬，修還是換？", "修還是換"), ("要不要把車賣掉？", "車子")])
+@pytest.mark.parametrize("q,w", [("業務說今天不簽就沒有優惠，怎麼辦？", "當場催你簽"), ("開了十五年的車，要修三萬，修還是換？", "修還是換"), ("要不要把車賣掉？", "車子"), ("鄰居半夜很吵，要怎麼講比較好？", "鄰居")])
 def test_what_to_think_of(q, w): assert wisdom.about(q)[0] == w
 
 
 def test_small_talk_never_becomes_paperwork(db):
     from test_desk import SMALL_TALK
     for s in SMALL_TALK: assert not (lease.hear(db, s) or lease.plan(db, s) or quotes.movers(db, s) or quotes.cars(db, s) or gather.roster(db, s) or gather.when(db, s) or ev.hear(s) or ev.Budget().hear(s)), s
+
+
+def test_message_really_asks_for_the_money(db):
+    a = Agent(db, Script("最近過得還好嗎？上次聊到的那件事")); a.ask("同學會是哪一天？前一天提醒我")
+    r = a.ask("幫我寫訊息提醒美玲付錢，不要讓她覺得我在催"); assert r.startswith("美玲") and "800 元" in r and f"{D(17).month} 月 {D(17).day} 日（週" in r and "\\" not in r and "不急" in r
+    assert gather.ask_money(db, "幫我寫訊息提醒志明付錢") is None and gather.ask_money(db, "寫信給銀行說我會付錢") is None       # 他已經付了
+    assert think.to_say("寫訊息提醒小陳付錢，口氣好一點") == ["付錢"] and think.unsaid(["付錢"], "最近好嗎？那件事有空處理嗎") and not think.unsaid(["付錢"], "餐費方便的時候再匯款給我")
+
+
+def test_power_bills_and_remember_to_pay(db):
+    a = Agent(db, Script("不該問我")); r = a.ask("這期電費怎麼比上期多那麼多？"); assert "多 1,117 元" in r and "62%" in r and "2.61 元" in r and "3.26 元" in r and "越貴" in r
+    r = a.ask("幫我記得去繳"); e = db.one("SELECT * FROM events"); assert (e["day"], e["title"], e["remind"]) == (D(8).isoformat(), "繳電費", "3 天前") and zh(8) in r
+    a.ask("幫我記得去繳"); assert len(db.q("SELECT * FROM events")) == 1
+    assert quotes.bills(db, "電費要怎麼省？") is None and quotes.bills(db, "把兩期電費做成表格") is None
+
+
+def test_call_the_grandson_first(db):
+    r = Agent(db, None).ask("有人打電話說我孫子出車禍要我匯錢，怎麼辦？"); assert "孫子" in r.split("\n")[0] and "本人確認" in r and "165" in r and "檢察官" not in r
+    assert "檢察官" in Agent(db, None).ask("有人打電話說我的帳戶涉案，要我把錢轉到安全帳戶")

@@ -122,3 +122,38 @@ def cars(db, user, last=False):
         msg += f"\n兩台每個月差 {a['each'] - b['each']:,} 元，要連付 {max(x['n'] for x in xs) // 12} 年；付到最後一共差 {whole(a) - whole(b):,} 元。\n還有保險、稅金、停車、保養，每個月都要另外留。"
         msg += "\n如果常常載很多人、跑長途，或上下車需要座位高一點，大台的才值得多花。兩台都去試坐、試開過再決定，也想一下一年真的會開幾次。"
     return msg, [_card([x["file"] for x in xs])], None
+
+
+def bills(db, user):
+    """「兩期電費差多少？怎麼多那麼多？」：度數、金額、平均一度多少都照單子算。電費是用越多、每度越貴，小模型只會叫他檢查電表。"""
+    if len(user) > 40 or "電費" not in user or not re.search(r"兩期|上(一|個|次)?期|上(個|次)?月|比(上|之前|以前)|差多少|(多|貴|高)(那麼|這麼|好|很)?(多|貴|高)", user) or re.search(r"表格|excel|存成|寫|繳了|提醒", user, re.I) or not inside.ready(db):
+        return None
+    from .trip import _DAY, _ok
+    rows = []
+    for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件'"):
+        t = scrub(no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 6", (f["id"],))))[0])[0]
+        if "電費" not in f["name"] + t[:60]:
+            continue
+        k = re.search(r"(?:用電(?:度數)?|本期用電|總度數)[^\d\n]{0,6}(\d[\d,]*)\s*度", t)
+        m = re.search(r"(?:應繳(?:總)?(?:金額|額)|合計|總計|電費)[^\d\n]{0,6}" + _N, t)
+        ds = sorted("-".join(x.zfill(2) for x in d) for d in _DAY.findall(t) if all(d) and _ok(d))
+        if k and m and _num(k[1]):
+            rows.append((0 if re.search(r"上(一|個)?期|上(個)?月|去年", f["name"]) else 1 if re.search(r"本期|這(一)?期|本月|這個月", f["name"]) else None, ds[-1] if ds else "", _num(k[1]), _num(m[1]), dict(f)))
+    if len(rows) == 2 and {r[0] for r in rows} == {0, 1}:
+        rows.sort(key=lambda r: r[0])
+    elif len(rows) >= 2 and all(r[1] for r in rows) and len({r[1] for r in rows}) == len(rows):
+        rows = sorted(rows, key=lambda r: r[1])[-2:]
+    else:
+        return None
+    (_, _, k1, m1, f1), (_, _, k2, m2, f2) = rows
+    more = lambda a, b: f"{'多' if b >= a else '少'} {abs(b - a):,}"
+    msg = f"這期 {m2:,} 元，上期 {m1:,} 元，{more(m1, m2)} 元。\n・用電：上期 {k1:,} 度，這期 {k2:,} 度，{more(k1, k2)} 度（{abs(k2 - k1) / k1:.0%}）\n・平均一度：上期 {m1 / k1:.2f} 元，這期 {m2 / k2:.2f} 元"
+    if k2 > k1 and m2 / k2 > m1 / k1 * 1.03:
+        msg += "\n所以是兩件事加在一起：用得比較多，而且家裡的電費是分段算的，用越多，超過的那些每度越貴。"
+    elif k2 > k1:
+        msg += "\n主要是用得比較多。"
+    elif m2 > m1:
+        msg += "\n用電沒有變多，錢卻變多，可能是碰到夏月電價（六到九月比較貴）或電價調整，打台電 1911 問最清楚。"
+    if k2 > k1:
+        msg += "\n先想這兩個月有沒有多開冷氣、電暖器、除濕機，或家裡多住了人；也看一下兩期的天數是不是一樣。都沒有的話，把電器全部關掉看電表還會不會轉，會轉就打台電 1911 請人來看。"
+    return msg + "\n是照這兩張電費單算的。", [_card([f1, f2])], None

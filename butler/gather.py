@@ -83,11 +83,34 @@ def roster(db, user, last=""):
     return "\n".join(out) + f"\n是照「{f['name']}」" + (f"和「{used[1]['name']}」" if len(used) > 1 else "") + "數的，之後有人改了，這份也要改。", [_card(used)], what
 
 
-def when(db, user, today=None):
+def ask_money(db, user, name="", today=None):
+    """「寫訊息提醒美玲付錢，不要讓她覺得我在催」：人、金額、日期都在名單上，直接寫好。9B 寫了一段客套話，付錢的事一個字都沒提。"""
+    today = today or dt.date.today()
+    if len(user) > 50 or not re.search(r"寫|擬|傳.{0,4}(什麼|怎麼)", user) or not re.search(r"(提醒|請|叫|跟|催).{1,10}(付|繳|轉|給|匯)(錢|款|費|餐費|過來)?", user) or not inside.ready(db):
+        return None
+    hits = {}
+    for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件'"):
+        t = scrub(no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 30", (f["id"],))))[0])[0]
+        w = re.search(_WHAT, f["name"] + os.path.basename(f["folder"] or "") + t[:200])
+        for p in _people(t) if w else ():
+            if p["owe"] and not p["no"] and (p["name"] in user or len(p["name"]) == 3 and p["name"][1:] in user):
+                hits[f["id"]] = (dict(f), t, p, w[0])
+    if len(hits) != 1:
+        return None
+    f, t, p, what = next(iter(hits.values()))
+    each = re.search(r"(?:每人|一人|每位|一個人)[^\d\n]{0,6}(\d[\d,]*)\s*元", t)
+    call = p["name"][1:] if len(p["name"]) == 3 else p["name"]
+    got = when(db, f"{what}是哪一天", today, again=True)
+    day = re.search(r"是 (.+?。)", got[0].split("\n")[0]) if got else None
+    msg = f"{call}，{what}的事跟你說一下" + (f"：時間是 {re.sub(r'（(?:.*?)(週.)）', r'（\1）', day[1])}" if day else "。") + "\n餐費我這邊先一起收，" + (f"{'一個人' if p['n'] == 1 else str(p['n']) + ' 個人'} {_num(each[1]) * p['n']:,} 元，" if each else "") + "你方便的時候再給我就好，不急。\n" + ("好久沒見了，很期待看到你！" if what == "同學會" else "到時候見！") + (f"\n{name}" if name else "")
+    return msg + f"\n\n（金額和時間是照名單和訂位的單子寫的。要改口氣，跟我說「再短一點」或「再正式一點」。）", [_card([f] + ([x for x in got[1][0]["rows"]] if got else []))], what
+
+
+def when(db, user, today=None, again=False):
     """「同學會是哪一天？幾點？前一天提醒我帶舊照片」：文件裡只寫了一天才答。"""
     today = today or dt.date.today()
     m = re.match(rf"[，, ]*(?:請問|那)?(?:我們?|這次)?的?(?P<w>{_WHAT})(?:的時間)?(?:是|在|訂在)?(?:哪一?天|什麼時候|幾月幾[號日]|幾[號日])(?P<r>.*)$", user)
-    if not m or len(user) > 40 or not inside.ready(db) or db.one("SELECT 1 FROM events WHERE day>=? AND title LIKE ?", (today.isoformat(), f"%{m['w']}%")):
+    if not m or len(user) > 40 or not inside.ready(db) or not again and db.one("SELECT 1 FROM events WHERE day>=? AND title LIKE ?", (today.isoformat(), f"%{m['w']}%")):
         return None
     rest = re.sub(r"[，,？?。！! ]|幾點(鐘|開始)?|在哪裡?|是|呢|啊", "", m["r"])
     ask = re.fullmatch(r"(請|幫我|麻煩)*(?P<a>(提前|提早)?(前|[一二兩三四五六七\d]+)(一|兩|二|三)?(天|日|週|個?禮拜|個?星期)前?)?(再|要|記得)?提醒我(?P<t>[\u4e00-\u9fff]{0,16})", rest)

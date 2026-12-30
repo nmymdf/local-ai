@@ -280,8 +280,8 @@ class Agent:
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and care.scam(clean):
-            on_text(care.SCAM)
-            return self._finish(clean, care.SCAM)
+            on_text(msg := care.scam_say(clean))
+            return self._finish(clean, msg)
         if re.match(r"(以後|之後|請|你可以|你)*(叫我|稱呼我)", clean) and (n := parse_name(clean)):
             self.db.set("name", n)
             msg = f"好的，{n}，以後就這樣叫你。"
@@ -318,7 +318,7 @@ class Agent:
                 on_card(c)
             on_text(got[0])
             return self._finish(clean, got[0])
-        got = None if self.scene or hidden or care.risky(clean) else lease.hear(self.db, clean, self._lease) or lease.plan(self.db, clean) or quotes.movers(self.db, clean) or quotes.cars(self.db, clean, self._cars) or gather.roster(self.db, clean, self._meet) or gather.when(self.db, clean)       # 「新家可以養狗嗎」「兩家搬家公司哪一家划算」
+        got = None if self.scene or hidden or care.risky(clean) else lease.hear(self.db, clean, self._lease) or lease.plan(self.db, clean) or quotes.movers(self.db, clean) or quotes.cars(self.db, clean, self._cars) or quotes.bills(self.db, clean) or gather.ask_money(self.db, clean, self.name) or gather.roster(self.db, clean, self._meet) or gather.when(self.db, clean)       # 「新家可以養狗嗎」「兩家搬家公司哪一家划算」
         self._lease, self._cars = (got[2], got[1] and got[1][0].get("title") == "照這些報價單算的") if got else (None, False)
         self._meet = got[2] if got and got[1] and got[1][0].get("title") == "照這些文件說的" else ""       # 接著問的，要知道剛才在說哪一份
         if got:
@@ -635,9 +635,21 @@ class Agent:
 
     def _remind_that(self, user, on_card) -> str:
         """「我什麼時候要回診？」答完之後說「提前一天提醒我」：就是剛剛那一天，不用再問一次。"""
-        if len(self.history) < 2 or not re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(在)?((提前|提早|前)?\s*(半|[一二兩三四五六七八九十\d]+)\s*個?\s*(天|日|週|周|星期|禮拜|月)(前|之前|以前)?(的時候)?|到時候?|那天|那時候?|時間到了?)(再|要|記得)?(提醒我|叫我|跟我說)(一下)?[。！! ]*", user):
+        pay = re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我|到時候?|要)*(記得|記住|提醒我?|叫我)(要|去|到時候?)*(繳|付)(錢|費|掉|清|帳單|電費|水費)?(喔|吧|一下)?[。！! ]*", user)       # 看完帳單說「幫我記得去繳」
+        if len(self.history) < 2 or not pay and not re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(在)?((提前|提早|前)?\s*(半|[一二兩三四五六七八九十\d]+)\s*個?\s*(天|日|週|周|星期|禮拜|月)(前|之前|以前)?(的時候)?|到時候?|那天|那時候?|時間到了?)(再|要|記得)?(提醒我|叫我|跟我說)(一下)?[。！! ]*", user):
             return ""
         q, a = self.history[-2]["content"], self.history[-1]["content"]
+        if pay:
+            ids = {f.get("id") for f in self._last_files()}
+            due = [x for x in expiry.found(self.db) if x["file"]["id"] in ids and x["day"] >= dt.date.today() and re.search(r"繳|付款|期限", x["line"])]
+            if len({x["day"] for x in due}) != 1:
+                return ""
+            day, n = due[0]["day"], (due[0]["day"] - dt.date.today()).days
+            w, title = "3 天前" if n > 3 else "前一天" if n > 1 else "準時", scrub("繳" + re.sub(r"[\s　]*(本期|這期|上期|帳單|繳費單|通知單)|^繳", "", due[0]["name"]))[0][:20]
+            if not self.db.one("SELECT 1 FROM events WHERE day=? AND title=?", (day.isoformat(), title)):
+                self.db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,'',?,'',?,'',?)", (day.isoformat(), title, w, dt.datetime.now().strftime(remind.F)))
+            on_card({"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE day=? AND title=?", (day.isoformat(), title)))], "added": True})
+            return f"記好了，最晚 {think.nice(day)}要繳，{w}會提醒你「{title}」。\n日期是照「{due[0]['file']['name']}」寫的。繳了跟我說，或到行事曆把它拿掉。"
         late = re.search(r"最晚[^\n]*", a)              # 有好幾個日期時，要記的是「最晚哪一天」那個
         got = late and think.one_day(late[0]) or think.one_day(a) or think.one_day(re.sub(r"(今天|現在|你現在)是?[^。，,]*[。，,]", "", a), dt.date.today() + dt.timedelta(days=1))
         if re.search(r"取消|報名|繳|申請|退|領|截止|期限|最晚", q) and (m := re.search(r"(取消|報名|繳費?|申請|退貨|退款|退票|領取?|截止)", q)):       # 「飯店還可以取消嗎？最晚哪一天？」
@@ -901,7 +913,7 @@ class Agent:
         if self.scene and not worry:
             return practice.HELP if re.search(r"[\u4e00-\u9fff]", user) else ""
         said = [m["content"] for m in self.history if m["role"] == "user"]
-        self._letter = not worry and re.search(r"(寫|擬|草擬).{0,14}(信|祝福|賀詞|訊息|簡訊|公告|邀請|致詞|卡片|便條)", user) is not None
+        self._letter = not worry and re.search(r"(寫|擬|草擬).{0,14}(信|祝福|賀詞|訊息|簡訊|公告|邀請|致詞|開場白|演講稿|講稿|卡片|便條)", user) is not None
         self._advice = not worry and wisdom.about(user, said) is not None and not re.search(r"文件|檔案|合約|保單|信裡|電腦裡|寫什麼|多少錢", user)
         hint = self._look_hint(user, worry) + ("" if worry else self._stance(user))
         if self._advice:                             # 請他給意見：講道理，不要去翻文件湊話
@@ -921,7 +933,7 @@ class Agent:
             self._facts = think.to_say(user)
             if self._facts:
                 hint += "\n\n（他要說的事：" + "；".join(self._facts) + "。每一件都要寫到，事情和動作照他的話講，不要換成別的，也不要加他沒說的要求。）"
-            hint += "\n\n（提示：直接寫內容。他沒告訴你的事不要編，例如做了什麼、要帶什麼、送什麼；不確定的地方用〔〕留空。）"
+            hint += "\n\n（提示：直接寫內容。他沒告訴你的事不要編，例如做了什麼、要帶什麼、送什麼；不確定的地方用〔〕留空。" + ("這是要站在台上唸的，用講話的口氣，短句。他沒說大家幾歲、是哪一種學校，就不要寫；不要在前面先算給他聽。" if re.search(r"開場白|致詞|講稿", user) else "") + "）"
         if not worry and not self._letter and (last := self._last_files()):       # 上一題找到的檔名要讓它看得到，不然它會自己編
             names = "、".join(dict.fromkeys(no_orders(scrub(r["name"])[0])[0][:40] + (f"（{r['taken'][:4]} 年）" if r.get("taken") else "") for r in last[:6]))
             self._names = names
