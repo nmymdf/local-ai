@@ -166,11 +166,12 @@ def check() -> list[tuple[str, bool, str]]:
     from . import hands
     now = leaks()
     try:
-        out = ("新檔案存的地方", True, f"只在這台電腦：{hands.folder()}")
+        out = ("新檔案存的地方", True, f"只在這台電腦　{hands.folder()}")
     except OSError as e:
         out = ("新檔案存的地方", False, str(e))
-    return [("現在的對外連線", now == [], {None: "只有在 Windows 上才能檢查"}.get(now if now is None else 0, "沒有") if not now else "、".join(now[:3])),
-            out, ("程式當掉時寄資料給微軟", no_reports(), "已關掉" if no_reports() else "還開著"), ("雲端剪貼簿", True, "從小管家複製的字不會同步出去")]
+    line = [("現在有沒有對外連線", now == [], "查不到，不能確定" if now is None else "、".join(now[:3]) or "沒有")] if os.name == "nt" else []
+    off = no_reports()
+    return [*line, out, ("當掉時寄資料給微軟", off, "已關掉" if off else "還開著"), ("雲端剪貼簿", True, "複製的字不會同步出去")]
 
 
 # ---------------------------------------------------------------- 真的有沒有連出去：直接問 Windows

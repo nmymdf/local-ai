@@ -147,13 +147,14 @@ def self_test() -> list[tuple[str, bool, str]]:
     """故意試著連出去，全部都要失敗才算安全。"""
     out = []
     def attempt(name, fn):
+        n = len(blocked)
         try:
             fn()
             out.append((name, False, "連出去了，不安全"))
         except NetworkBlocked:
             out.append((name, True, "已擋住"))
-        except (OSError, TimeoutError) as e:
-            out.append((name, True, f"連不出去（{type(e).__name__}）"))
+        except (OSError, TimeoutError):
+            out.append((name, True, "已擋住" if len(blocked) > n else "連不出去"))
     attempt("連到外部主機", lambda: socket.create_connection(("1.1.1.1", 443), 3).close())
     attempt("查詢外部網址", lambda: socket.getaddrinfo("example.com", 443))
     def udp():
