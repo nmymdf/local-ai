@@ -396,7 +396,7 @@ def look_up(db, user):
 
 def translate_to(user) -> str:
     """「翻成英文：…」→ 英文。只是在聊翻譯這件事就不算。"""
-    m = re.search(r"(?:翻譯?|譯)(?:成|為|作)\s*(英文|英語|日文|日語|韓文|韓語|法文|德文|西班牙文)", user) or re.search(r"(英文|英語|日文|日語|韓文|韓語)(?:怎麼|要怎麼|該怎麼)?(?:說|講|寫|翻)", user)
+    m = re.search(r"(?:翻譯?|譯)(?:成|為|作)\s*(英文|英語|日文|日語|韓文|韓語|法文|德文|西班牙文)", user) or re.search(r"(英文|英語|日文|日語|韓文|韓語)(?:怎麼|要怎麼|該怎麼)?(?:說|講|寫|翻)", user) or re.search(r"用\s*(英文|英語|日文|日語|韓文|韓語)\s*(?:幫我)?(?:跟|對|告訴|回|問)", user)
     return m[1].replace("語", "文") if m and not re.search(r"檔案|文件|\.(docx?|pdf|txt)", user) else ""
 
 

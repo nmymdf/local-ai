@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import os
 import re
-from . import care, desk, expiry, hands, hardware, ics, learn, models, practice, remind, revise, rules
+from . import care, desk, expiry, hands, hardware, ics, learn, models, practice, remind, revise, rules, trip
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -337,6 +337,12 @@ class Agent:
         if not self.scene and not hidden and not care.risky(clean) and (msg := wisdom.told(clean)):       # 「出門前家裡要檢查什麼」
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not hidden and (got := trip.when(self.db, clean) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
+            for c in got[1]:
+                on_card(c)
+            self.looked = 6
+            on_text(got[0])
+            return self._finish(clean, got[0])
         if not self.scene and (msg := think.that_day(clean, self.history) or self._where(clean, on_card) or self._did(clean) or think.unseen(self.db, clean)):
             on_text(msg)
             return self._finish(clean, msg)
@@ -427,6 +433,14 @@ class Agent:
                 return self._finish(clean, text)
             except LLMError:
                 pass
+        if not self.scene and (not job or job[0] == "xlsx") and (got := trip.sheet(self.db, want)):       # 「把大阪行程排成一張表，存成 Excel」
+            on_step("翻機票和訂房的文件")
+            for c in got[1]:
+                on_card(c)
+            text = got[0] + (("\n\n" + self._store("xlsx", want, got[0], [], on_card)) if job else "")
+            self.looked = 6
+            on_text(text)
+            return self._finish(clean, text)
         try:
             text = self._loop(want, on_text, on_card, on_step, stop, "（請做成表格：第一行是欄名，每列一行，欄位用｜隔開，最多二十列，不要重複，不要加說明。）" if job and job[0] == "xlsx" else "")
             if self.scene and not self._worry and not stop():
@@ -442,12 +456,13 @@ class Agent:
             text = hands.body(text) or text
             if self._papers and job[0] == "xlsx":              # 要的是文件裡的數字，不是「找到哪些檔案」的清單
                 cards = [c for c in cards if c["type"] != "files"]
-                text = self._as_table(text, want, stop) or text
+                asks = re.search(r"[？?]\s*$", text.strip()) and len(hands.table(text)) < 3        # 它是在反問，不是做好了
+                text = text if asks else self._as_table(text, want, stop) or text
             if job[0] == "xlsx" and len(t := hands.table(text)) > 2 and len(t[0]) > 1:
                 if len(t) > 31 and not re.search(r"\d{2,}\s*[個項樣列筆種]|[三四五六七八九]十", want):
                     t = t[:31]                               # 沒說要幾樣的，三十樣就很多了
                 text = "\n".join("｜".join(r) for r in t)     # 畫面上看到的跟存進檔案的一樣
-            if job[0] == "xlsx" and len(hands.table(text)) < 2 and not any(c["type"] in ("files", "events", "mails") for c in cards) or re.match(r"(抱歉|對不起|我(無法|沒辦法|不能|找不到)|這件事我這裡沒有記錄)", text.strip()):
+            if job[0] == "xlsx" and len(hands.table(text)) < 2 and not any(c["type"] in ("files", "events", "mails") for c in cards) or re.match(r"(抱歉|對不起|我(無法|沒辦法|不能|找不到)|這件事我這裡沒有記錄)", text.strip()) or job[0] == "xlsx" and self._papers and re.search(r"[？?]\s*$", text.strip()) and len(hands.table(text)) < 3:
                 text += "\n\n（沒有做出內容，所以我沒有存檔。）"            # 寧可不存，也不要存一個沒用的檔案
             else:
                 text += "\n\n" + self._store(job[0], want, text, cards, on_card)
@@ -464,6 +479,8 @@ class Agent:
         except LLMError:
             return ""
         t = tw(r["text"]).strip()
+        if re.search(r"對方要的是|排成表格|欄位用|第一行是", t):          # 把交代它的話也抄進表格：整張不要
+            return ""
         return t if ok(t) and not think.no_proof(t, text) else ""
 
     # ---------- 改稿（見 revise.py）
@@ -582,7 +599,10 @@ class Agent:
         if len(self.history) < 2 or not re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(在)?(提前|提早|前)?\s*(半|[一二兩三四五六七八九十\d]+)\s*個?\s*(天|日|週|周|星期|禮拜|月)(前|之前|以前)?(的時候)?(再)?(提醒我|叫我|跟我說)(一下)?[。！! ]*", user):
             return ""
         q, a = self.history[-2]["content"], self.history[-1]["content"]
-        got = think.one_day(a)
+        got = think.one_day(a) or think.one_day(re.sub(r"(今天|現在|你現在)是?[^。，,]*[。，,]", "", a), dt.date.today() + dt.timedelta(days=1))
+        if re.search(r"取消|報名|繳|申請|退|領|截止|期限|最晚", q) and (m := re.search(r"(取消|報名|繳費?|申請|退貨|退款|退票|領取?|截止)", q)):       # 「飯店還可以取消嗎？最晚哪一天？」
+            thing = re.match(r"(?:請問|那|我們?的?)?([\u4e00-\u9fff]{2,6}?)(?:還|可以|能|要|什麼|最晚|的|何時|取消|報名|繳)", q)
+            q = (thing[1] if thing else "") + m[1] + "期限"
         what = re.sub(r"^(請問|那|對了)|我們?的?|什麼時候|哪一?天|何時|幾月幾號|幾號|幾點|下次|下一次|要|是|該|會|[？?。，, ]", "", q)
         if not got or not 2 <= len(what) <= 12 or re.search(r"多少|哪|誰|什麼|怎麼|嗎", what):
             return ""
@@ -829,7 +849,7 @@ class Agent:
         self._into = think.translate_to(user)
         if self._into and not worry:
             self._hint, self._docs, self._mail = "", False, False
-            hint = f"\n\n（請翻譯成{self._into}，只給翻好的句子，不要重複原文，不要解釋。）"
+            hint = f"\n\n（請翻譯成{self._into}，只給翻好的句子，不要重複原文，不要解釋。" + ("他是要跟對方說這段話，寫得有禮貌、可以直接拿給對方看。不要查電腦。" if re.search(r"(跟|對|告訴)", user) else "") + "）"
         if self._plan_list and not worry:
             self._docs, self._mail = False, False
             hint = "\n\n（提示：這是請你幫他想一份清單，不是查行事曆。直接列八到十二項具體的事，一項一行，照先後順序，不要用工具。" + wisdom.listing(user) + "）"

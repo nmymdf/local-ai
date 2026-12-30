@@ -1,0 +1,120 @@
+"""出門的事：機票、飯店文件裡的日期和時間，由程式排好；幾點要出門由程式算。不靠 AI：小模型會等好幾分鐘，還會說「沒有記錄」。
+文件內容只當資料：只拿日期、時間和那一小句話，指示先拿掉。"""
+from __future__ import annotations
+import datetime as dt
+import os
+import re
+from . import inside
+from .letters import no_orders
+from .sensitive import scrub
+from .think import nice
+
+_DAY = re.compile(r"(?:((?:19|20)\d\d)\s*[年/.\-]\s*)(\d{1,2})\s*[月/.\-]\s*(\d{1,2})\s*日?")
+_TIME = re.compile(r"(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)")
+_KIND = re.compile(r"機票|航班|班機|起飛|登機|高鐵|車票|火車|船票|訂房|飯店|旅館|民宿|入住|退房|行程|check-?in", re.I)
+_SKIP = re.compile(r"大概|這趟|那趟|這次|下次|公司|醫院|銀行|學校|哪裡|哪邊")
+
+
+def rows(db, place, today=None) -> tuple[list, list]:
+    """（[(日期, 時間, 事情, 檔名)…], 用到的檔案）。只看檔名或內容寫到那個地方、而且是交通或住宿的文件。"""
+    today = today or dt.date.today()
+    if not inside.ready(db) or len(place) < 2:
+        return [], []
+    out, files = [], {}
+    for r in db.q("SELECT p.file,p.text FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 400", (inside._phrase(place),)) if inside._phrase(place) else []:
+        files[r["file"]] = None
+    for r in db.q("SELECT id,name FROM files WHERE locked='' AND kind='文件'"):
+        if place.lower() in r["name"].lower():
+            files[r["id"]] = None
+    used = {}
+    for i in files:
+        f = db.one("SELECT * FROM files WHERE id=? AND locked=''", (i,))
+        t = no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY id", (i,))))[0]
+        if not f or not _KIND.search(f["name"] + t):
+            continue
+        for line in t.splitlines():
+            day = None
+            for s in re.split(r"[，,；;。]", line):
+                m, h = _DAY.search(s), _TIME.search(s)
+                if m:
+                    try:
+                        day = dt.date(int(m[1]), int(m[2]), int(m[3]))
+                    except ValueError:
+                        continue
+                if not day or not (m or h) or day < today:
+                    continue
+                what = re.sub(r"\s+", " ", _TIME.sub(" ", _DAY.sub(" ", s), count=1)).strip(" ：:、")
+                if len(what) < 2:
+                    continue
+                out.append((day, f"{int(h[1]):02d}:{h[2]}" if h else "", scrub(what)[0][:40], f["name"]))
+                used[i] = dict(f)
+    # 沒寫時間的排在那天最前面；一樣的只留一次
+    return sorted(dict.fromkeys(out)), list(used.values())
+
+
+def _card(files):
+    return {"type": "files", "title": "這些文件裡寫的", "total": len(files), "bytes": sum(f["size"] for f in files), "rows": files}
+
+
+def when(db, user, today=None):
+    """「我們去大阪是哪幾天？飛機幾點？」"""
+    m = re.search(r"去(?P<p>[\u4e00-\u9fffA-Za-z]{2,8}?)(?:玩|旅行|旅遊)?(?:的)?(?:飛機|班機|高鐵|機票)?(?:是|要)?(?:哪幾天|哪一?天|幾號|幾月幾號|什麼時候|幾點)", user)
+    if not m or len(user) > 32 or _SKIP.search(m["p"]) or re.search(r"建議|適合|比較好|該|想去|天氣|幫我|提醒", user):
+        return None
+    got, files = rows(db, m["p"], today)
+    if not got:
+        return None
+    a, b = got[0][0], got[-1][0]
+    fly = [x for x in got if re.search(r"去程|回程|起飛|出發|入住|退房|到達|發車", x[2])]
+    if fly:
+        a, b = fly[0][0], fly[-1][0]
+    head = f"{m['p']}是 {nice(a, today)}" + (f"到 {nice(b, today)}，總共 {(b - a).days + 1} 天" if b > a else "") + "："
+    return head + "\n" + "\n".join(f"・{d.month} 月 {d.day} 日 {t + ' ' if t else ''}{w}" for d, t, w, _ in got) + "\n都是從文件裡抓的，出發前對一下原本的票。", [_card(files)]
+
+
+def sheet(db, user, today=None):
+    """「把大阪行程排成一張表」→（表格文字, 卡片）。"""
+    m = re.search(r"(?:把|將|幫我(?:把|將)?)?(?:去)?(?P<p>[\u4e00-\u9fffA-Za-z]{2,8}?)(?:的)?(?:旅行|旅遊)?行程(?:表)?.{0,6}(?:排|做|整理|列)(?:成|出|一)|(?:排|做|整理|列)(?:成|出|一).{0,4}(?P<q>[\u4e00-\u9fffA-Za-z]{2,8}?)(?:的)?行程", user)
+    p = re.sub(r"^(幫我|把|將|我們?|的|去)+", "", (m["p"] or m["q"])) if m else ""
+    if len(p) < 2 or _SKIP.search(p):
+        return None
+    got, files = rows(db, p, today)
+    if len(got) < 2:
+        return None
+    return "日期｜時間｜事情｜寫在哪份文件\n" + "\n".join(f"{d.year}/{d.month}/{d.day}（{'一二三四五六日'[d.weekday()]}）｜{t}｜{w}｜{n}" for d, t, w, n in got), [_card(files)]
+
+
+def _clock(s):
+    m = re.search(r"(早上|上午|凌晨|清晨|中午|下午|晚上)?\s*([01]?\d|2[0-3]|十[一二]?|[一二兩三四五六七八九])\s*(?:[點:：])\s*(半|[0-5]\d|[一二三四五]?十[一二三四五六七八九]?)?", s)
+    if not m:
+        return None
+    cn = lambda x: int(x) if x.isdigit() else sum(({"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}.get(a or "一", 0) * 10 + ({"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}.get(b, 0))) for a, b in re.findall(r"(.?)十(.?)", x)) or {"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}[x]
+    h, n = cn(m[2]), 30 if m[3] == "半" else cn(m[3]) if m[3] else 0
+    return dt.time(h + 12 if m[1] in ("下午", "晚上") and h < 12 else h, n) if h < 24 and n < 60 else None
+
+
+def leave(user):
+    """「早上八點半的飛機，我幾點要出門？從台北去」：往回推，把每一段都講出來，他自己可以調。"""
+    if not re.search(r"飛機|班機|航班", user) or not re.search(r"幾點.{0,4}(出門|出發|起床|到機場|去機場)", user) or len(user) > 45:
+        return None
+    at = _clock(re.sub(r"幾點", "", user))
+    if not at:
+        return None
+    home = bool(re.search(r"國內|馬公|澎湖|金門|馬祖|台東|臺東|花蓮|蘭嶼|綠島|松山飛|飛高雄|飛台中", user))
+    base = dt.datetime.combine(dt.date(2000, 1, 2), at)
+    there = base - dt.timedelta(minutes=60 if home else 180)
+    near = re.search(r"從\s*(台北|臺北|新北|桃園|新竹|台中|臺中|彰化|嘉義|台南|臺南|高雄|宜蘭|基隆)", user)
+    road = {"桃園": 40, "台北": 60, "臺北": 60, "新北": 60, "基隆": 75, "新竹": 60, "宜蘭": 100, "台中": 130, "臺中": 130, "彰化": 150}.get(near[1] if near else "", 0)
+    say = lambda x: ("凌晨" if x.hour < 5 else "早上" if x.hour < 12 else "下午" if x.hour < 18 else "晚上") + f" {x.hour if x.hour <= 12 else x.hour - 12} 點" + (f" {x.minute} 分" if x.minute else "") + ("（前一天）" if x.day < base.day else "")
+    out = [f"{'國內' if home else '國際'}線抓起飛前 {1 if home else 3} 小時到機場：{say(there)}。"]
+    if road and not home:
+        go = there - dt.timedelta(minutes=road + 20)
+        go -= dt.timedelta(minutes=go.minute % 10)
+        out.insert(0, f"大約{say(go)}要出門。")
+        out.append(f"從{near[1]}到桃園機場，車程抓 {road} 分鐘，再多留 20 分鐘。這是照平常不塞車估的；不是從桃園飛，就要另外算。")
+        if go.hour < 6 and go.day == base.day:
+            out.append("那個時間捷運還沒開或班次很少，前一天先約好車，或住機場附近一晚。")
+    else:
+        out.append("再往前推家裡到機場的時間，多留半小時。跟我說你從哪裡出發，我可以抓得更準。" if not road else "再往前推家裡到機場的時間，多留半小時。")
+    out.append("報到和行李截止的時間每家航空公司不一樣，出發前看一下機票上寫的。")
+    return "\n".join(out)
