@@ -88,8 +88,9 @@ def _pipes():
 def main(folder):
     inp, out = _pipes()
     sys.stdout = sys.stderr                       # 套件自己印的字不可以混進聲音裡
-    from . import netguard
+    from . import netguard, stay
     netguard.install()
+    stay.quiet()
 
     def send(n, rate=0, data=b""):
         out.write(struct.pack("<iII", n, rate, len(data)) + data)

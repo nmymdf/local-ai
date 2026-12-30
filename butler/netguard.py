@@ -2,7 +2,9 @@
 第二道是 Windows 防火牆（firewall.py），就算程式被騙也連不出去。"""
 from __future__ import annotations
 import ipaddress
+import os
 import socket
+import sys
 
 _installed = False
 blocked: list[str] = []
@@ -36,10 +38,64 @@ def _check(sock, addr):
         raise NetworkBlocked(f"小管家不准連到外面：{host}")
 
 
+# 會自己上網的外部工具：小管家用不到，一律不准叫
+_TOOLS = {"curl", "wget", "powershell", "powershell_ise", "pwsh", "bitsadmin", "certutil", "ftp", "tftp", "ssh", "scp", "sftp", "nc", "ncat", "telnet", "mshta", "wscript", "cscript", "rclone", "nslookup", "ping",
+          "msedge", "chrome", "firefox", "iexplore", "git", "python", "py"}
+
+
+def _tool(cmd) -> str:
+    if isinstance(cmd, bytes):
+        cmd = os.fsdecode(cmd)
+    if isinstance(cmd, str):
+        cmd = cmd.split('"')[1] if cmd.startswith('"') else cmd.split(" ")[0]
+    elif cmd:
+        cmd = os.fsdecode(list(cmd)[0])
+    n = os.path.basename(str(cmd or "").replace("\\", "/")).lower()
+    return n[:-4] if n.endswith((".exe", ".com", ".cmd", ".bat")) else n
+
+
+def _hook(event, args):
+    """Python 最底層的關卡：裝上去就拿不掉，換哪一種寫法連網都會經過這裡。"""
+    if event.startswith("socket."):
+        if event in ("socket.connect", "socket.bind", "socket.sendto", "socket.sendmsg"):
+            addr = args[1] if len(args) > 1 else None
+            if isinstance(addr, tuple) and addr:
+                host = addr[0]
+                if event == "socket.bind" and host in ("", "0.0.0.0", "::"):
+                    _stop("對外開門")
+                if not _local(host):
+                    _stop(host)
+        elif event in ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"):
+            if not _local(args[0]):
+                _stop(args[0])
+        elif event == "socket.getnameinfo" and args and isinstance(args[0], tuple) and not _local(args[0][0]):
+            _stop(args[0][0])
+    elif event in ("subprocess.Popen", "os.system", "os.startfile", "os.startfile/2", "os.exec", "os.posix_spawn"):
+        if event.startswith("os.startfile"):
+            if "://" in str(args[0]) or str(args[0]).startswith("\\\\"):       # 不開網址，也不開別台電腦上的東西
+                _stop(args[0])
+            return
+        for x in (args[0], args[1] if event == "subprocess.Popen" and len(args) > 1 else None):
+            if x and _tool(x) in _TOOLS and not _me(x):
+                _stop("用 " + _tool(x))
+
+
+def _me(x) -> bool:
+    """開自己的小行程（沒打包時就是 python 本身）。"""
+    x = x if isinstance(x, (str, bytes)) else list(x)[0]
+    return os.path.normcase(os.fsdecode(x)).strip('"').startswith(os.path.normcase(sys.executable))
+
+
+def _stop(what):
+    blocked.append(str(what))
+    raise NetworkBlocked(f"小管家不准連到外面：{what}")
+
+
 def install():
     global _installed
     if _installed:
         return
+    sys.addaudithook(_hook)
 
     def connect(self, addr):
         _check(self, addr)
@@ -87,4 +143,7 @@ def self_test() -> list[tuple[str, bool, str]]:
         finally:
             s.close()
     attempt("直接傳送資料", udp)
+    attempt("用老方法查網址", lambda: socket.gethostbyname("example.com"))
+    attempt("讓別台電腦連進來", lambda: socket.create_server(("0.0.0.0", 0)).close())
+    attempt("叫別的程式上網", lambda: __import__("subprocess").run(["curl", "-m", "3", "http://example.com"], capture_output=True))
     return out

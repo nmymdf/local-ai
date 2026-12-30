@@ -12,7 +12,7 @@ import hashlib
 import os
 import secrets
 from dataclasses import dataclass
-from . import guard
+from . import guard, stay
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,8 @@ def check(db, src, dst, roots=None) -> str:
         return "資料庫裡沒有這個檔案，請先掃描"
     if row["locked"]:
         return row["locked"]
+    if (who := stay.synced(dst)) and not stay.synced(src):
+        return f"那裡會自動傳到雲端（{who}）"
     if guard.too_long(dst):
         return "搬過去之後路徑會太長"
     if not guard.same_volume(src, dst):

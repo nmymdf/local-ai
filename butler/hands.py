@@ -7,7 +7,7 @@ import io
 import os
 import re
 from pathlib import Path
-from . import dates, guard
+from . import dates, guard, stay
 from .sensitive import scrub
 
 # ---------------------------------------------------------------- 存成新檔案
@@ -45,11 +45,23 @@ def _documents() -> Path:
 
 
 def folder() -> Path:
-    """新檔案都放在「文件＼小管家」，好找。"""
-    return _documents() / "小管家"
+    """新檔案都放在「文件＼小管家」，好找；文件資料夾會上傳雲端的話，改放只在這台電腦的地方。"""
+    return stay.out_folder(_documents())
+
+
+def place(where=None) -> str:
+    """跟他說放在哪裡（接在句子中間用）。"""
+    w = Path(where or folder())
+    return "放在「文件」的「小管家」資料夾" if w.name == "小管家" else f"放在「{w}」"
+
+
+def why_there(where=None) -> str:
+    """改放別處的原因；放在平常的地方就不用說。"""
+    return "" if Path(where or folder()).name == "小管家" else "\n（你的「文件」資料夾會自動傳到雲端，所以我改放在只有這台電腦才有的地方。）"
 
 
 def _put(where: Path, title, ext, data: bytes) -> Path:
+    where = stay.local(where)
     where.mkdir(parents=True, exist_ok=True)
     stem = guard.safe_name(re.sub(r"\s+", " ", title))[:60].rstrip(". ") or "新檔案"
     for i in range(1, 1000):

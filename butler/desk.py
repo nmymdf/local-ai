@@ -9,7 +9,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from . import guard, hands, inside, plans, reader, think
+from . import guard, hands, inside, plans, reader, stay, think
 from .letters import no_orders
 
 IMG = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".gif"}
@@ -252,9 +252,9 @@ def _hash(p, stop):
 def copy(rows, title, stop=lambda: False, tell=lambda i, n: None) -> tuple[list[Path], list[str]]:
     """複製一份到「文件＼小管家」，複製完逐一比對內容。"""
     where = hands.folder() / guard.safe_name(title) if len(rows) > 1 else hands.folder()
-    where.mkdir(parents=True, exist_ok=True)
+    stay.local(where).mkdir(parents=True, exist_ok=True)
     if sum(r["size"] for r in rows) > shutil.disk_usage(where).free * 0.9:
-        raise ValueError("「文件」那顆硬碟空間不夠，沒有複製")
+        raise ValueError("要放的那顆硬碟空間不夠，沒有複製")
     out, bad = [], []
     for i, r in enumerate(rows):
         if stop():
@@ -404,7 +404,7 @@ def _files(rows):
 def do(db, engine, job, last=(), on_card=lambda c: None, on_step=lambda s: None, stop=lambda: False) -> str | None:
     """做一件活，回傳要跟他說的話。回傳 None 代表這句話其實不是在說這個，照一般聊天處理。"""
     k, m = job
-    what, place = m["a"], "放在「文件」的「小管家」資料夾"
+    what, place = m["a"], hands.place()
     try:
         if k == "merge":
             rows = pick(db, re.sub(r"^所有的?|^全部的?", "", what), {".pdf"} | IMG, last)

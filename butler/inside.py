@@ -61,8 +61,9 @@ def cut(t) -> list[str]:
 # ---------------------------------------------------------------- 讀檔的小行程
 def worker(inp, out):
     """只做一件事：收到路徑，回傳文字。跑在另一個行程，檔案有問題時壞的是它。"""
-    from . import netguard, reader
+    from . import netguard, reader, stay
     netguard.install()
+    stay.quiet()
     for line in inp:
         d = json.loads(line)
         try:

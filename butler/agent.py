@@ -282,8 +282,12 @@ class Agent:
                     msg = desk.do(self.db, self.engine, d, self._last_files(), on_card, on_step, stop)
                 except LLMError as e:
                     msg = f"讀到一半 AI 引擎出了問題，請再說一次。{e}"
+                except OSError as e:
+                    msg = f"沒有做成：{e.strerror or e}"
                 if msg:
                     msg = scrub(tw(msg))[0] if d[0] == "gist" else msg
+                    if hands.place() in msg:
+                        msg += hands.why_there()
                     self.looked = 6
                     on_text(msg)
                     return self._finish(clean, msg)
@@ -410,7 +414,7 @@ class Agent:
         except (OSError, ValueError) as e:
             return f"沒有存成功：{e}"
         on_card({"type": "files", "title": "存好了", "total": 1, "bytes": p.stat().st_size, "rows": [{"name": p.name, "folder": str(p.parent), "root": str(p.parent.parent), "path": str(p), "taken": None, "important": "", "size": p.stat().st_size}]})
-        return f"存好了：「{p.name}」，放在「文件」的「小管家」資料夾。" + more
+        return f"存好了：「{p.name}」，{hands.place(p.parent)}。" + more + hands.why_there(p.parent)
 
     def _finish(self, user, text):
         last = {c["type"]: c for c in self._cards}

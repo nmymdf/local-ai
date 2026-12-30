@@ -12,7 +12,7 @@ from PySide6.QtCore import QEvent, QLibraryInfo, QObject, QStandardPaths, Qt, QT
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import hands, APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, scan, vault, voice
+from .. import hands, stay, APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, scan, vault, voice
 from ..agent import Agent, parse_name
 from ..organize import BASE
 from ..llm import Engine, LLMError
@@ -442,7 +442,8 @@ class Main(QMainWindow):
             v.addWidget(b)
             self.nav[i] = b
         v.addSpacing(8)
-        v.addWidget(lab("離線・資料只在這台電腦", "ok", False, Qt.AlignCenter))
+        self.light = lab("離線・資料只在這台電腦", "ok", False, Qt.AlignCenter)
+        v.addWidget(self.light)
         return f
 
     def go(self, i):
@@ -1381,7 +1382,28 @@ class Main(QMainWindow):
         self.safe_v.addStretch(1)
 
     def test_net(self):
-        self.job(lambda j: netguard.self_test(), lambda r: (setattr(self, "test_result", r), self.load_safety()))
+        self.job(lambda j: netguard.self_test() + stay.check(), lambda r: (setattr(self, "test_result", r), self.load_safety()))
+
+    def watch_net(self):
+        """每 10 秒問一次 Windows：小管家和它的 AI 有沒有任何對外連線。有的話馬上停掉 AI，並且講出來。"""
+        t = QTimer(self)
+        t.timeout.connect(lambda: self.on_leak(stay.leaks()))
+        t.start(10_000)
+
+    def on_leak(self, found):
+        if not found:
+            return
+        if self.busy:
+            self.busy.halt = True
+        if self.engine:
+            self.engine.close()
+            self.engine = self.agent.engine = None
+        self.engine_error = "發現對外連線（" + "、".join(found[:3]) + "），為了安全已經停掉。"
+        self.light.setText("發現對外連線・已停")
+        self.light.setObjectName("bad")
+        self.light.style().unpolish(self.light)
+        self.light.style().polish(self.light)
+        self.state.setText("為了安全，AI 已停掉（原因在「記憶與安全」）")
 
     def set_firewall(self):
         if firewall.install(self.exes(), self.data_dir):
@@ -1494,6 +1516,7 @@ def selftest(app, w, out):
 
 def main():
     netguard.install()
+    stay.quiet()
     from ..db import DB
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
@@ -1517,6 +1540,8 @@ def main():
     w.resize(1360, 860)
     w.show()
     tidy_here(app)
+    stay.keep_clipboard(app)
+    w.watch_net()
     if os.environ.get("BUTLER_SELFTEST"):
         return selftest(app, w, Path(os.environ["BUTLER_SELFTEST"]))
     return app.exec()

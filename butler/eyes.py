@@ -60,8 +60,9 @@ def _look(engine, im):
 
 def worker(inp, out):
     """小行程這一頭：一行一個 {"path","page"}，回一行 {"ok","text","sure","n"}。"""
-    from . import netguard
+    from . import netguard, stay
     netguard.install()
+    stay.quiet()
     logging.disable(logging.CRITICAL)
     sys.stdout = sys.stderr                      # 套件若印東西，不可以混進回答裡
     engine = None
@@ -69,6 +70,8 @@ def worker(inp, out):
         d = json.loads(line)
         try:
             if engine is None:
+                import onnxruntime
+                onnxruntime.disable_telemetry_events()         # 這個元件是微軟做的，內建使用統計，先關掉
                 from rapidocr import RapidOCR
                 engine = RapidOCR(params={"Global.log_level": "critical", "EngineConfig.onnxruntime.intra_op_num_threads": max(1, (os.cpu_count() or 2) // 2)})
             if d["path"].lower().endswith(".pdf"):
