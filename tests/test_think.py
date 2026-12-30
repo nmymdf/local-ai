@@ -348,6 +348,8 @@ def test_letter_does_not_invent_an_attachment(tmp_path):
     from butler.db import DB
     a = Agent(DB(tmp_path / "x.db"), Script("您好：\n想登記爬梯機。\n相關文件請見附件。\n謝謝。")); r = a.ask("幫我寫一封信給管委會，說想登記爬梯機"); assert "附件" not in r and "登記爬梯機" in r
     a = Agent(DB(tmp_path / "y.db"), Script("要小心。你年紀大了，賠了很難補回來。")); assert "年紀大" not in a.ask("股票好嗎")
+    a = Agent(DB(tmp_path / "z.db"), Script("要小心。你現在年紀漸長，賠了很難補回來。")); assert "年紀漸長" not in a.ask("股票好嗎")
+    t = dt.date.today(); a = Agent(DB(tmp_path / "w.db"), Script("您好：\n想登記爬梯機。\n〔日期〕")); assert a.ask("幫我寫一封信給管委會，說想登記爬梯機").endswith(f"{t.year} 年 {t.month} 月 {t.day} 日")
 
 
 @pytest.mark.parametrize("a,b", [("是去年十月拍的", "是今年十月拍的"), ("去年 10 月拍的", "今年 10 月拍的"), ("今年三月拍的", "2015 年三月拍的"), ("去年五月去的", "去年五月去的"), ("前年八月", "前年八月")])

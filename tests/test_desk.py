@@ -177,3 +177,6 @@ def test_revise_keeps_what_broke_and_leaves_no_blanks():
     r, note = revise.work(e, src, "客氣", name_of="Archie"); assert len(e.saw) == 2 and "冰箱壞" in e.saw[1] and "東西全壞了" in r and "[" not in r and r.endswith("Archie") and not note
     r, note = revise.work(Reader(lambda q: "冰箱壞了，請賠償。"), src, "客氣"); assert "冰箱壞" in note and "賠償" in note           # 改不好就老實說
     assert revise.blanks("時間：〔時間〕\n〔可以／不行〕", "") == "時間：〔時間〕\n〔可以／不行〕"                                  # 要他選的空格留著
+
+
+def test_left_out_date_comes_with_its_sentence(): assert K.missed("四、行動不便住戶可登記爬梯機協助，登記至 2 月 20 日。", "") == ["行動不便住戶可登記爬梯機協助，登記至 2 月 20 日"]

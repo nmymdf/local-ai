@@ -956,7 +956,7 @@ class Agent:
             if "雲" not in self._said:                          # 他不想把東西放雲端，不要主動建議
                 text = re.sub(r"(備份|存|放|上傳|同步|搬)(到|在|至)(雲端(硬碟|空間)?|iCloud|Google ?(Drive|雲端硬碟)|OneDrive|Dropbox)(上|裡)?", lambda m: ("備份" if m[1] in ("上傳", "同步") else m[1]) + m[2] + "另一顆硬碟", text)
                 text = re.sub(r"(用|存到|放到|備份到|上傳到)?(雲端|iCloud|Google ?(Drive|雲端硬碟)|OneDrive)(硬碟|空間|服務)?(或者?|、|和)(是)?(?=.{0,8}(硬碟|隨身碟|電腦))", lambda m: m[1] if m[1] and m[1] != "上傳到" else "", text)
-            text = re.sub(r"你(的)?年紀(也|都|已經|有點)*(大|老|不小)了[，,]?\s*", "", text)       # 不要說他老
+            text = re.sub(r"你(現在|目前)?(的)?年紀(也|都|已經|有點|漸漸?|越來越)*(大了?|老了?|長了?|不小了?|增長)[，,]\s*", "", text)       # 不要說他老
             text = think.right_year(text, "\n".join(self._proof))
             if self._letter and not re.search(r"附件|附上|檢附", self._said):
                 text = re.sub(r"[^。！？\n]*(附件|檢附|隨信附|附上)[^。！？\n]*[。！？]?", "", text)      # 他沒有要附東西，信裡不可以寫「請見附件」
@@ -976,6 +976,7 @@ class Agent:
                         break
             if self._letter:                                   # 信尾的日期用今天，不可以亂寫
                 t = dt.date.today()
+                text = re.sub(r"(?m)^(\s*)[\[〔【（(](?:今天的?)?日期[\]〕】）)]\s*$", lambda m: f"{m[1]}{t.year} 年 {t.month} 月 {t.day} 日", text)
                 text = re.sub(r"(?m)^(\s*)(?:西元)?20\d\d\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*$", lambda m: f"{m[1]}{t.year} 年 {t.month} 月 {t.day} 日", text)
             if re.search(r"[\u4e00-\u9fff]", text):
                 text = think.right_day_word(think.right_weekend(think.plain_dates(text)))

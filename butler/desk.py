@@ -363,6 +363,7 @@ def missed(text, said) -> list[str]:
     out, have = [], think.values(said)
     long_ = lambda s: set(re.findall(r"(?:保固|有效|租期|期限|為期)[^\d一二三四五六七八九十，。]{0,4}((?:\d+|[一二兩三四五六七八九十]+)\s*(?:個月|年|天|日|週))", s))
     had = long_(said)
+    whole = [x.strip() for x in re.split(r"[。；;！!？?\n]", text) if x.strip()]
     for s in re.split(r"[。；;！!？?\n]|(?<=[^\d])[，,](?=(?:另|並|且|登記|施工|保固|期間|每戶|逾期|押金))", text):
         s = re.sub(r"^\s*(?:[一二三四五六七八九十\d]+[、.)）]|[（(][^）)]{1,6}[）)]|[・•\-*])\s*", "", s).strip(" ，,　")
         if len(s) < 5 or not _WHAT.search(s):
@@ -370,6 +371,8 @@ def missed(text, said) -> list[str]:
         v = think.values(s)
         new = any(v[k] - have[k] for k in ("dates", "times", "nums", "phones")) or bool(long_(s) - had)
         if new and s not in out:
+            full = next((re.sub(r"^\s*(?:[一二三四五六七八九十\d]+[、.)）]|[・•\-*])\s*", "", w) for w in whole if s in w), s) if len(s) < 14 else s        # 「登記至 2 月 20 日」看不出登記什麼，就給整句
+            s = full if len(full) <= 60 else s
             out.append(s if len(s) <= 60 else s[:60] + "…")
             have = {k: have[k] | v[k] for k in have}
             had |= long_(s)
