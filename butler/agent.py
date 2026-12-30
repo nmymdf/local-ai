@@ -318,7 +318,7 @@ class Agent:
                 on_card(c)
             on_text(got[0])
             return self._finish(clean, got[0])
-        got = None if self.scene or hidden or care.risky(clean) else lease.hear(self.db, clean, self._lease) or lease.plan(self.db, clean) or quotes.movers(self.db, clean) or quotes.cars(self.db, clean, self._cars) or quotes.bills(self.db, clean) or gather.ask_money(self.db, clean, self.name) or gather.roster(self.db, clean, self._meet) or gather.when(self.db, clean)       # 「新家可以養狗嗎」「兩家搬家公司哪一家划算」
+        got = None if self.scene or hidden or care.risky(clean) else lease.hear(self.db, clean, self._lease) or lease.goodbye(self.db, clean, self.name) or lease.plan(self.db, clean) or quotes.movers(self.db, clean) or quotes.cars(self.db, clean, self._cars) or quotes.bills(self.db, clean) or gather.ask_money(self.db, clean, self.name) or gather.roster(self.db, clean, self._meet) or gather.when(self.db, clean)       # 「新家可以養狗嗎」「兩家搬家公司哪一家划算」
         self._lease, self._cars = (got[2], got[1] and got[1][0].get("title") == "照這些報價單算的") if got else (None, False)
         self._meet = got[2] if got and got[1] and got[1][0].get("title") == "照這些文件說的" else ""       # 接著問的，要知道剛才在說哪一份
         if got:

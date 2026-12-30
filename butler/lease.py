@@ -177,6 +177,23 @@ def _which(user, follow):
     return None
 
 
+def goodbye(db, user, name="", today=None):
+    """「寫訊息給陳太太，說我不續租了」：到期日、押金照租約寫。9B 寫成「我會在 14 天前通知您」，這封就是通知。"""
+    today = today or dt.date.today()
+    if len(user) > 60 or not re.search(r"寫|擬|草擬", user) or not re.search(r"不(再)?(續租|續約|租了)|退租", user) or re.search(r"房客|租客|漲|不要說", user) or not inside.ready(db):
+        return None
+    x = pick([r for r in read(db, today) if not r["start"] or r["start"] <= today], user, None, today)
+    if not x or not x["end"]:
+        return None
+    own = re.search(r"(?:出租人|房東|甲方)[：:\s]*([\u4e00-\u9fff]{2,4})", x["text"])
+    me = re.search(r"(?:承租人|房客|乙方)[：:\s]*([\u4e00-\u9fff]{2,4})", x["text"])
+    e, (s, day) = x["end"], _notice(x)
+    msg = f"{own[1] if own else '房東'}您好" + (f"，我是{me[1] if me else name}" if me or name else "") + f"。\n跟您說一聲，租約到 {e.year} 年 {e.month} 月 {e.day} 日到期，之後我就不續租了。" + ("謝謝您這幾年的照顧。" if re.search(r"謝|感謝", user) else "")
+    msg += "\n想跟您約個時間點交房子" + (f"，押金 {x['deposit']:,} 元也麻煩您照租約退還" if x["deposit"] else "") + "。看您哪天方便，再跟我說，謝謝。"
+    msg += "\n\n（到期日" + ("和押金" if x["deposit"] else "") + f"是照「{x['file']['name']}」寫的。" + ((f"租約說「{s}」，最晚 {nice(day, today)}要讓房東知道，" + ("已經過了，今天就傳。" if day < today else "還來得及，早點傳比較好。")) if day else "早點傳比較好。") + "傳出去之後，請房東回一句「收到」，留著當紀錄。）"
+    return msg, [_card(x)], x["file"]["id"]
+
+
 # ---- 搬家 ----
 _PLAN = ((14, "兩個禮拜前", ("找搬家公司估價、約好日期，問清楚樓層費和損壞怎麼賠", "先收不常用的：換季衣服、書、收藏，每箱外面寫裡面有什麼、要放哪一間", "不要的大型家具，打電話約清潔隊來收", "舊家要退租的，照租約的期限跟房東說")),
          (7, "一個禮拜前", ("網路、瓦斯、第四台約移機或停用", "銀行、保險、信用卡、常買東西的地方改地址", "量新家的門、電梯和放家具的位置", "常吃的藥先領好")),

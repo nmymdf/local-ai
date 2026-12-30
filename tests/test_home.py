@@ -150,3 +150,9 @@ def test_does_not_make_up_a_birth_year(pics):
 def test_school_sums_do_not_open_his_papers(db):
     e = Script("24 ÷ 3 ＝ 8，24 － 8 － 5 ＝ 11，剩 11 顆。"); a = Agent(db, e); a.ask("小明有 24 顆糖，給妹妹三分之一，再吃掉 5 顆，剩幾顆？"); assert "租約" not in e.saw[0].split("數學應用題")[-1] and "數學應用題" in e.saw[0]
     assert not think.story_sum("我這期電費 2,215 元，還剩幾天要繳？") and not think.story_sum("陳小姐的押金還有多少？")
+
+
+def test_this_message_is_the_notice(db):
+    r = Agent(db, Script("我會在 14 天前通知您")).ask("幫我寫訊息給陳太太，說我下個月不續租了，謝謝她這幾年的照顧")
+    assert r.startswith("陳太太您好") and f"{D(25).month} 月 {D(25).day} 日到期" in r and "38,000 元" in r and "謝謝您這幾年的照顧" in r and "還來得及" in r and "我會在" not in r
+    assert lease.goodbye(db, "幫我寫訊息給房客說不續租了") is None
