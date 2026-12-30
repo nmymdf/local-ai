@@ -5,17 +5,20 @@
 細節和每一輪的經過在 `docs/開發紀錄.md`（很長，要查某件事的來龍去脈時再看）。畫面現在長怎樣看 `docs/畫面/`。
 iPhone 版：不需要。只做 Windows。**這個 repo 是公開的，不要寫進任何人的個人資料。**
 
-## 現況（2026-12-30 存檔）
-- 版本 0.7.0，**還沒完整，不打包、不交版本**。main 就是最新的，沒有別的分支要合併；`exe` 分支現在只放自動測試的截圖，沒有可下載的程式。
+## 現況（2026-12-30，第 9 輪後）
+- 版本 0.7.0，**還沒完整，不打包、不交版本**。現在在 Claude 專案裡做，新的都在 `claude/project-thread-kx4502` 分支，**還沒併進 main**，要不要併由 Archie 決定。`exe` 分支只放自動測試的截圖，只有 main 會去更新它。
 - Archie 手上可能還有 12/29 給過的舊版（最後一份是 0.6.0）。那是「不再交半成品」之前的，不要叫他用那份試新功能。
-- GitHub 上的 Windows 自動測試最後一次全部通過（856 項）。
-- 原本在一般對話裡做，正要搬到 Claude 專案。自動接著寫的排程（「小管家：接著寫」「小管家：接力保險」）存檔時已**暫停**，沒有刪；搬過去之後要不要再自動做，由 Archie 決定。
+- 用 9B 重考完了，成績和讀出來的毛病在 `docs/開發紀錄.md` 第 9 輪。考的是 ollama 官方的同款 9B，不是他指定的 unsloth 檔（雲端連不到 huggingface.co）。
+- 自動接著寫的排程（「小管家：接著寫」「小管家：接力保險」）已**暫停**，沒有刪；要不要恢復由 Archie 決定。
+- 沒有他的允許不推 main，所以在專案裡不要用 `tools/ship.sh`（它會推 main）：自己跑完全部測試，再推工作分支，GitHub 會在 Windows 上測。
 
 ## 等 Archie 決定（沒回答以前不要當成同意）
 1. **提醒的畫面**：示意圖給他看過，他沒有明白說「可以動手」，只說「請你繼續往下做」，我當成同意先做了，也跟他說了可以改。截圖在 `docs/畫面/提醒_*`。
 2. **測速小程式**：READFIRST 說等小管家做測速工具，量 9B 在他電腦的速度。這要單獨交一支給他跑（還要下載 5.68GB 模型），和「不交版本」衝突，已問他，還沒回答。程式還沒寫。
 3. **開機待命**：三選一（開著才提醒／關掉視窗也待命／開機就待命），預設是第一種。他沒選之前，不可以自己留在背景。
 4. 英文聲音 Claire 改用官方程式後的對照檔（v5）給過他，還沒回覆。
+5. **硬碟卡片標出「會自動同步到雲端」**：示意圖做好了（專案檔案的「示意圖」資料夾），還沒改進程式。
+6. 工作分支要不要併進 main。
 
 ## 他要什麼
 - 一個完全離線、可以放心交付私密資料的個人助理。起點是整理幾十年累積的混亂硬碟（照片、旅遊、文件），現在是全方位：檔案、行事曆、信件、寫東西、聊天討論、練英文。
@@ -77,13 +80,13 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 6. 讓小模型「自己先想一遍再答」（兩段式）會亂編別人的心思，不要再走那條路；建議的方向由 `wisdom.py` 給。
 7. 小模型會順著話改口、同樣幾行一直重複、嘴巴說「記好了」其實沒記、看穿陷阱還問「要不要照做」。這些在 think.py、agent.py、llm.going_round 都有把關，不要拿掉。
 8. 加新的「聽懂這句話要做什麼」規則時，一定要跑 `test_small_talk_is_never_taken_as_work`：日常聊天很容易被誤會成要做事。
-9. 測試沒全過就上傳過兩次，所以上傳一律用 `tools/ship.sh`。
+9. 測試沒全過就上傳過兩次，所以上傳一律用 `tools/ship.sh`；不能推 main 的地方，就先跑完全部測試、看到全過再推。
 10. 核對備份那種「他會照著做重大決定」的功能，寧可多說「有幾個沒看到」，也不可以說「完整」。
 
 ## 程式在哪裡
 **安全**：guard 路徑保護｜sensitive 遮號碼｜netguard、firewall 擋網路｜stay 不讓別人代傳、隨時核對連線｜vault 資料庫加密（SQLCipher＋DPAPI）
 **檔案**：scan 掃描、重複、核對備份｜classify 分類｜dates 日期｜organize 產生建議｜plans 計畫／同意／搬／復原／斷電修復｜inside 文件內容搜尋｜reader 讀文件（另一個行程）｜oldoffice 舊 Office｜eyes 認照片和掃描件的字（另一個行程）｜hands 打開、產生 Word/Excel/PDF/文字檔｜desk 合併拆開 PDF、縮圖轉檔、複製、改名、比較、抓重點、一句話好幾步
-**助理**：agent 對話總流程（`ask()` 由上往下，先給程式判斷，最後才問模型）｜think 先看全再答、核對答案｜wisdom 常見決定的方向｜remind 提醒與行程（和行事曆同一份）｜expiry 到期清單｜revise 改稿｜care 安全與關懷｜learn 學習慣｜practice 練英文｜words 相關字｜tools 給 AI 的工具｜rules 沒有模型時的基本對話
+**助理**：agent 對話總流程（`ask()` 由上往下，先給程式判斷，最後才問模型）｜think 先看全再答、核對答案｜wisdom 常見決定的方向｜remind 提醒與行程（和行事曆同一份）｜expiry 到期清單｜ics 匯入行事曆檔｜revise 改稿｜care 安全與關懷｜learn 學習慣｜practice 練英文｜words 相關字｜tools 給 AI 的工具｜rules 沒有模型時的基本對話
 **信件**：letters 分類與可疑判斷｜letters_ai 看重點、草擬回信｜post 和收信員交換
 **模型與聲音**：llm 連 llama-server（斷掉會自己重開一次）｜hardware、models 偵測顯卡、挑模型、安裝｜voice、speak 聽和說
 **畫面**：ui/app 主視窗｜ui/table 表格｜ui/mail 信件｜ui/talk 語音對話｜ui/nudge 右下角提醒、待命、開機啟動｜ui/theme 顏色
@@ -92,8 +95,8 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 ## 模型與引擎
 - 他的電腦：i7-8700、32GB 記憶體、GTX 1050 Ti 4GB（電源 290W，換卡要一起考慮電源；12/29 決定先不買）。
 - **統一用 Qwen3.5-9B-Q4_K_M.gguf**（unsloth，5,680,522,464 bytes，SHA256 03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8）。4GB 顯卡放不下，大部分要靠處理器，**很可能慢，還沒在他電腦量過**。
-- 到目前為止的考試大多用 Qwen3.5-4B-Q4_K_M.gguf（2,740,937,888 bytes）。9B 只試過幾題（健檢比較、改信、電費做成表格、查記過的電話），品質比 4B 好；**eval_* 還沒用 9B 重考**。
-- `hardware.CATALOG` 對小顯卡目前還是建議 4B，要改成和上面一致，並能指到共用的那個檔。
+- 12/30 已用 9B 把 day、day2、papers 和 eval_* 全部重考；更早的考試用的是 4B。9B 品質明顯比較好，但還是會編、會漏，把關不能拿掉。
+- `hardware.choose`：有顯示卡、記憶體放得下就用 9B。`models.shared` 會直接用電腦裡已經有的同一個檔（核對指紋），他也可以在聊天說「AI 模型在 D:\…」。
 - 引擎：llama.cpp `llama-server`。GTX 1050 Ti 是 Pascal，**CUDA 13 不支援，要用 CUDA 12 或 Vulkan 版**。
 
 ## 聲音（定案，不要再換）
@@ -108,14 +111,15 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 - 只改文件：commit 訊息加 `[skip ci]`。
 - 畫面：`python tests/shots.py 資料夾 dark|light 1360x860`、`tests/shots_mail.py`（同樣參數）、`tests/shots_remind.py 資料夾`；真的操作一遍並截圖，**每張都要自己看過**。`tools/sheet.py` 可以拼成一張看。
 - 真模型考試：`python tests/eval_model.py llama-server 模型.gguf [關鍵字]`；同樣用法的還有 eval_hard（32 題）、eval_think（20）、eval_mail（11）、eval_inside（12）、eval_practice。
-- 盤點（沒有自動判對錯，要讀）：`tests/ai/day.py`、`tests/ai/papers.py`。
+- 盤點（沒有自動判對錯，要讀）：`tests/ai/day.py`、`tests/ai/day2.py`、`tests/ai/papers.py`。
 - 監看有沒有對外連線：`tests/ai/watch_net.py`（檔案開頭有用法）。
 - 大量檔案：`tests/big.py 300000`。
 
 ## 雲端環境怎麼重建（電腦會被回收）
 - Python 套件照 `.github/workflows/build.yml` 的 pip 清單裝在一個 venv。說話的（qwen-tts、torch）要另外一個 venv，用環境變數 `BUTLER_SPEAK_PY` 指過去；語音模型資料夾用 `BUTLER_VOICE_HOME`（`tools/get_voice.py` 下載）。
+- 在 Claude 專案裡連不到 huggingface.co 時：9B 可以從 ollama.com 官方抓同款（registry.ollama.ai 的 qwen3.5:9b），引擎用 PyPI 的 llama-cpp-python 原始碼編譯。
 - 引擎自己編譯 llama.cpp 的 `llama-server`，或用 `tools/get_engine.py`。模型從 Hugging Face 下載（網址和指紋在 `butler/hardware.py`）。
 - 記憶體 8GB：跑 9B 時不要同時跑測試，會被系統關掉。4B 一題 30 秒到 3 分鐘，9B 更久。
 - 用 `pgrep -f` 等程式結束時會抓到自己，字串要寫成 `[x]xx`。
 
-*作者：ArchieKUO*　說明檔版本：v2.0（2026-12-30）
+*作者：ArchieKUO*　說明檔版本：v2.1（2026-12-30）

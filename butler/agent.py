@@ -324,7 +324,7 @@ class Agent:
             msg = CAN + ("" if self.db.one("SELECT 1 FROM files") else "\n\n先到左邊「我的硬碟」加入一個資料夾，我看過之後才找得到裡面的東西。")       # 會做什麼由程式說，不讓小模型自己講多或講少
             on_text(msg)
             return self._finish(clean, msg)
-        if not self.scene and (msg := self._where(clean, on_card) or self._did(clean) or think.unseen(self.db, clean)):
+        if not self.scene and (msg := think.that_day(clean, self.history) or self._where(clean, on_card) or self._did(clean) or think.unseen(self.db, clean)):
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and (msg := self._change_plan(clean, on_card)):       # 「只要 2015 年的就好」

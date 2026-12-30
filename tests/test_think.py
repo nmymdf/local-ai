@@ -779,3 +779,10 @@ def test_same_sentence_is_said_once():
     a = "需要我幫你找嗎？或者你覺得這個價格可以接受嗎？如果太貴，我們可以聊聊。\\n\\n你覺得呢？要不要先跟業務聊聊？或者你覺得這個價格可以接受嗎？如果太貴，我們可以聊聊。\\n\\n你覺得呢？要不要先跟業務聊聊？".replace("\\n", chr(10))
     r = th.no_repeat(a); assert r.count("可以接受嗎") == r.count("你覺得呢") == r.count("要不要先跟業務") == 1 and r.endswith("要不要先跟業務聊聊？")
     b = "・看牙醫" + chr(10) + "・看牙醫"; assert th.no_repeat(b) == b
+
+
+def test_that_day_looks_back_in_the_talk():
+    h = [{"role": "assistant", "content": "1 月 5 日看牙醫時順便去找阿明，記得先問他有沒有空。"}, {"role": "user", "content": "車險保費多少？"}, {"role": "assistant", "content": "保費 23,800 元，保險到期日是 2027 年 1 月 7 日。"}]
+    r = th.that_day("那天是星期幾？", h, T)
+    assert "1 月 5 日，星期二　看牙醫時順便去找阿明" in r and "1 月 7 日，星期四" in r
+    assert th.that_day("那天是星期幾？", h[:1], T) == "1 月 5 日，星期二。" and th.that_day("那天是星期幾？", [], T) == "" and th.that_day("那天你說什麼", h, T) == ""

@@ -839,6 +839,35 @@ _NAMES = {"suggest_plan": "列計畫的功能", "propose_move": "列計畫的功
           "calendar_list": "行事曆", "find_duplicates": "找重複的功能", "mail_list": "信件", "mail_read": "信件", "calculate": "計算", "date_math": "日曆", "remember": "記事", "overview": "總覽"}
 
 
+def that_day(user, history, today=None) -> str:
+    """「那天是星期幾？」：往回找剛剛說到的日子，一起列出來。不知道他指哪一天時，不可以說「沒有記錄」。"""
+    if not re.fullmatch(r"[，, ]*(所以|那麼?)?(那|這)(一)?天(是)?(星期|禮拜|週|周|幾月|幾號)(幾|幾號)?[呢啊呀]?[？?。 ]*", user):
+        return ""
+    today, got = today or dt.date.today(), {}
+    for m in reversed(history[-16:]):
+        for s in re.findall(r"[^。！？\n]+", m["content"]):
+            ds = values(s)["dates"]
+            if len(ds) == 1 and (md := next(iter(ds))) not in got:
+                y = re.search(r"((?:19|20)\d\d)\s*年", s)
+                try:
+                    d = dt.date(int(y[1]) if y else today.year, *md)
+                    if not y and (today - d).days > 60:
+                        d = d.replace(year=today.year + 1)
+                except ValueError:
+                    continue
+                about = re.sub(r"[（(][^）)]*[）)]|((\d{4})\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*[日號]|^[\s・]+", "", s).strip("，,、：: 　")
+                got[md] = (d, about[:24] + ("…" if len(about) > 24 else ""))
+        if len(got) >= 3:
+            break
+    rows = list(got.values())[:3]
+    say = lambda d: f"{d.month} 月 {d.day} 日，星期{'一二三四五六日'[d.weekday()]}"
+    if not rows:
+        return ""
+    if len(rows) == 1:
+        return f"{say(rows[0][0])}。"
+    return "我們剛剛說到這幾天，看你指的是哪一天：\n" + "\n".join(f"・{say(d)}　{w}" for d, w in rows)
+
+
 def no_repeat(t) -> str:
     """同一句話講兩次，第二次拿掉。條列和表格不動。"""
     seen, out = set(), []
