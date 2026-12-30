@@ -559,3 +559,20 @@ def test_a_year_is_twelve_months_and_no_backstage_talk(tmp_path):
     d = tmp_path / "碟"; d.mkdir(); (d / "會議記錄.txt").write_text("決議：停車費自 2 月起調為 1,800 元", encoding="utf-8")
     db = DB(tmp_path / "x.db"); scan.scan(db, d); inside.build(db); e = Script("我再看一次會議記錄.txt，停車費 2 月起是 1,800 元。")
     r = Agent(db, e).ask("停車費什麼時候開始漲？一年要多付多少，原本是一千五"); assert "乘 12" in e.saw[0] and r.startswith("會議記錄.txt")
+
+
+def test_lists_what_it_could_not_read(tmp_path):
+    from butler import inside, scan
+    from butler.agent import Agent
+    from butler.db import DB
+    d = tmp_path / "碟"; d.mkdir(); (d / "好的.txt").write_text("水費 100 元", encoding="utf-8"); db = DB(tmp_path / "x.db"); scan.scan(db, d); inside.build(db); a = Agent(db)
+    assert "都讀得到" in a.ask("有哪些檔案你讀不到？")
+    (d / "壞掉的.docx").write_bytes(b"xx"); scan.scan(db, d); inside.build(db); db.run("INSERT INTO unread VALUES(?,?,'沒有權限')", (str(d), str(d / "私人" / "鎖住"))); db.run("INSERT INTO unread VALUES(?,?,'連結')", (str(d), str(d / "連")))
+    r = a.ask("掃描時有哪些檔案讀不到"); assert "鎖住" in r and "沒有權限" in r and "壞掉的.docx" in r and "1 個是捷徑連結" in r
+    for q in ("有沒有眼睛看不到的時候", "有什麼好看的電影", "手機有東西打不開怎麼辦"): assert not th.unseen(db, q), q
+
+
+def test_morning_or_evening_is_kept_in_the_list(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    db = DB(tmp_path / "x.db"); a = Agent(db); a.ask("後天早上洗牙，大後天跟老同學吃飯，都記下來"); assert "早上 洗牙" in a.ask("後天有什麼事")

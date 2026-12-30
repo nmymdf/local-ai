@@ -8,6 +8,7 @@ import os
 import re
 from . import dates, inside, post
 from .letters import _DUEWORD, dates_in, no_orders
+from .sensitive import scrub
 
 WEEK = "一二三四五六日"
 
@@ -272,7 +273,7 @@ def look_around(db, a, b, today=None) -> tuple[dict, list]:
             if r["every"] in ("day", "work"):
                 often.setdefault(r["id"], r)
         ev = [r for r in ev if r["id"] not in often or often[r["id"]] is r]
-    facts += [{"日期": day(r["day"]), "事情": f"{r['time']} {r['title']}".strip() + ({"day": "（每天）", "work": "（週一到週五）"}.get(r["every"], "") if r["id"] in often else ""), "出處": "行事曆", "期限": bool(_PAY.search(r["title"]))} for r in ev]
+    facts += [{"日期": day(r["day"]), "事情": f"{r['time'] or (r['note'] if re.fullmatch(r'(早|晚)?上|上午|中午|下午|傍晚', r['note'] or '') else '')} {r['title']}".strip() + ({"day": "（每天）", "work": "（週一到週五）"}.get(r["every"], "") if r["id"] in often else ""), "出處": "行事曆", "期限": bool(_PAY.search(r["title"]))} for r in ev]
     if ev:
         cards.append({"type": "events", "rows": [dict(r) for r in ev], "added": False})
     checked, wait, unsure = ["行事曆"], [], []
@@ -368,6 +369,34 @@ def look_up(db, user):
     if rows:
         cards.append({"type": "mails", "total": len(rows), "rows": [{"who": r["name"] or r["addr"], "subject": r["subject"], "grp": post.group(r), "due": r["due"], "day": r["day"][:10]} for r, _ in rows]})
     return res, cards
+
+
+_UNSEEN = re.compile(r"(哪些|什麼|有沒有|有).{0,8}(檔案|文件|東西|資料夾|地方|照片)?.{0,6}(讀不到|看不到|打不開|讀不了|沒(有)?(掃描?|讀|看)到|讀取失敗)|(掃描|讀)(時|的時候)?.{0,6}(讀不到|看不到|失敗|沒(有)?(掃|讀|看)到).{0,8}(哪些|什麼|檔案|列)")
+
+
+def unseen(db, user) -> str:
+    """「有哪些檔案你讀不到」：掃描時進不去的、讀不出內容的，分開列，不要只給數字。"""
+    if len(user) > 30 or not _UNSEEN.search(user) or re.search(r"怎麼|為什麼|如何|手機|眼睛|電視|信", user) or not db.one("SELECT 1 FROM files"):
+        return ""
+    base = lambda p: scrub(os.path.basename(p.rstrip("\\/")) or p)[0]
+    at = lambda p: scrub(os.path.dirname(p))[0]
+    miss = db.q("SELECT path,why FROM unread WHERE why<>'連結' ORDER BY path")
+    link = db.one("SELECT COUNT(*) c FROM unread WHERE why='連結'")["c"]
+    cloud = db.one("SELECT COUNT(*) c FROM files WHERE locked='只存在雲端'")["c"]
+    deaf = db.q("SELECT f.path,d.why FROM docs d JOIN files f ON f.id=d.file WHERE d.why<>'' AND d.why NOT LIKE '%掃描圖片%' ORDER BY f.path")
+    scan_ = db.one("SELECT COUNT(*) c FROM docs WHERE why LIKE '%掃描圖片%'")["c"]
+    out = []
+    if miss:
+        out.append(f"掃描時進不去、讀不到的有 {len(miss):,} 個：\n" + "\n".join(f"・{base(r['path'])}　{r['why']}\n　在 {at(r['path'])}" for r in miss[:10]) + (f"\n・還有 {len(miss) - 10:,} 個" if len(miss) > 10 else ""))
+    if deaf:
+        out.append(f"看得到檔案，但讀不出裡面文字的有 {len(deaf):,} 個：\n" + "\n".join(f"・{base(r['path'])}　{r['why']}" for r in deaf[:10]) + (f"\n・還有 {len(deaf) - 10:,} 個" if len(deaf) > 10 else ""))
+    if scan_:
+        out.append(f"有 {scan_:,} 份是掃描的圖片，還沒看上面的字。")
+    if cloud:
+        out.append(f"有 {cloud:,} 個只存在雲端，不在這台電腦上，我沒有去開。")
+    if link:
+        out.append(f"有 {link:,} 個是捷徑連結，我只記下來，沒有跟進去。")
+    return "\n\n".join(out) if out else "都讀得到，沒有漏掉的。這是上次掃描時的情形，之後新增的要再掃描一次才知道。"
 
 
 _REGULAR = re.compile(r"(固定|每個?月|每年|一年|一個月|平常|例行)的?.{0,8}(支出|開銷|開支|花費|要繳的錢)")
