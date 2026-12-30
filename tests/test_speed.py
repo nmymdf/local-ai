@@ -25,25 +25,26 @@ def test_wrong_files_are_refused(tmp_path):
     assert "打不開" in finder.wrong(tmp_path / "no.gguf", N)
 
 
-def test_finds_it_anywhere_even_renamed(tmp_path):
-    want = gguf(tmp_path / "很深" / "AI 模型" / "一" / "我的9B.gguf")
-    gguf(tmp_path / "half.gguf", 50)
-    gguf(tmp_path / "Windows" / "x.gguf")
-    seen = []
-    assert finder.search([tmp_path / "沒有這裡"], [tmp_path], seen.append, size=N) == want
-    assert not any("Windows" in x for x in seen)
+def test_finds_it_in_the_usual_places_even_renamed(tmp_path):
+    gguf(tmp_path / "Downloads" / "half.gguf", 50)
+    want = gguf(tmp_path / "Downloads" / "Qwen3.5-9B-Q4_K_M (1).gguf")
+    assert finder.search([tmp_path / "沒有這裡", tmp_path / "Downloads"], size=N) == want
 
 
-def test_near_places_come_first_and_stop_works(tmp_path):
-    near = gguf(tmp_path / "Downloads" / "m.gguf")
-    assert finder.search([tmp_path / "Downloads"], [], size=N) == near
-    assert finder.search([], [tmp_path], stop=lambda: True, size=N) is None
+def test_never_looks_through_the_disk(tmp_path, monkeypatch):
+    """Archie 12/30：不要翻整台電腦的檔案。"""
+    gguf(tmp_path / "Downloads" / "別的資料夾" / "m.gguf")
+    assert finder.search([tmp_path, tmp_path / "Downloads"], size=N) is None
+    where = finder.places(tmp_path / "app", tmp_path / "Downloads")
+    assert tmp_path / "Downloads" in where and len(where) <= 8 and all(len(p.parts) > 2 for p in where)
+    s = Path(finder.__file__).read_text(encoding="utf-8")
+    assert not any(x in s for x in ("GetLogicalDrives", "os.walk", "rglob", "scandir"))
 
 
 def test_searching_changes_nothing(tmp_path):
     p = gguf(tmp_path / "a" / "m.gguf")
     was = (p.stat().st_mtime_ns, p.read_bytes())
-    finder.search([], [tmp_path], size=N)
+    finder.search([tmp_path / "a"], size=N)
     assert (p.stat().st_mtime_ns, p.read_bytes()) == was and len(list(tmp_path.rglob("*"))) == 2
 
 

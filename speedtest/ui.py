@@ -46,10 +46,10 @@ class Bridge(QObject):
 
 
 class Main(QMainWindow):
-    def __init__(self, base: Path, look=M.look, search=finder.search, test=M.Test, drives=finder.fixed_drives):
+    def __init__(self, base: Path, look=M.look, search=finder.search, test=M.Test):
         super().__init__()
-        self.base, self._look, self._search, self._test, self._drives = Path(base), look, search, test, drives
-        self.pc, self.model, self.result, self.test, self.halt, self.closing = None, None, None, None, False, False
+        self.base, self._look, self._search, self._test = Path(base), look, search, test
+        self.pc, self.model, self.result, self.test, self.closing = None, None, None, None, False
         self.state, self.began, self.done, self.at = "", 0.0, [], 0
         self.bridge = Bridge()
         self.bridge.call.connect(lambda f: None if self.closing else f())
@@ -130,19 +130,12 @@ class Main(QMainWindow):
 
     # ---------- 打開：找模型
     def find(self):
-        self.halt = False
-        self.where = lab("先看最常放的地方", "sub")
-        self.show_("找", [card(lab("正在看這台電腦有沒有 9B 模型…", "strong"), self.where)], [btn("我自己選檔案", self.pick)])
-        n = [0.0]
-
-        def seen(d):
-            if time.time() - n[0] > .3:
-                n[0] = time.time()
-                self.later(lambda: self.state == "找" and self.where.setText("正在看　" + (d if len(d) < 60 else d[:57] + "…")))
+        where = lab("只看「下載」、桌面、文件這幾個地方，不會翻整顆硬碟", "sub")
+        self.show_("找", [card(lab("正在看這台電腦有沒有 9B 模型…", "strong"), where)], [btn("我自己選檔案", self.pick)])
 
         def work():
             pc = self._look(self.base)[0]
-            return pc, self._search(finder.places(self.base, self.downloads()), self._drives(), seen, lambda: self.halt)
+            return pc, self._search(finder.places(self.base, self.downloads()))
 
         def ok(r):
             self.pc = r[0]
@@ -165,14 +158,13 @@ class Main(QMainWindow):
         if bad := finder.wrong(p):
             return self.missing(bad + "。", tried=p)
         self.model = p
-        self.halt = True                           # 不用再找了
         if self.pc:
             self.ready()
         else:
             self.show_("等電腦資料", [card(lab("正在看這台電腦的顯示卡…", "strong"))], [])
 
     def missing(self, why="", tried=None):
-        head = lab("這個檔案不能用" if tried else "這台電腦還沒有 9B 模型", "bad")
+        head = lab("這個檔案不能用" if tried else "「下載」裡還沒看到 9B 模型", "bad")
         items = [card(head, *([lab(tried.name), lab(why)] if tried else [lab("要先下載一次，5.68 GB。以後三個 App 都用這一份，不用再下載。")])),
                  card(lab("1.　按「用瀏覽器下載」，瀏覽器會自己開始下載。"), lab("2.　等瀏覽器下載完，檔案留在「下載」裡就好，不用打開。"), lab("3.　回到這裡按「我下載好了」。"))]
         self.say = lab("" if tried else why, "bad")
@@ -288,7 +280,7 @@ class Main(QMainWindow):
 
     def closeEvent(self, e):
         """關視窗就全部關掉，不留引擎在背景。"""
-        self.closing = self.halt = True
+        self.closing = True
         self.clock.stop()
         if self.test:
             self.test.stop()

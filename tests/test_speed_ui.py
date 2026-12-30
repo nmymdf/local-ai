@@ -35,7 +35,7 @@ def make(request, tmp_path):
     app = QApplication.instance() or QApplication([]); app.setStyle("Fusion"); app.setStyleSheet(theme.qss(theme.colors(request.param)))
     ws = []
     def go(model=Path("D:/AI模型/Qwen3.5-9B-Q4_K_M.gguf"), test=Fake):
-        w = ui.Main(tmp_path, look=lambda b: (PC, None), search=lambda *a, **k: model, test=test, drives=lambda: [])
+        w = ui.Main(tmp_path, look=lambda b: (PC, None), search=lambda *a, **k: model, test=test)
         w.tag = request.param; w.resize(980, 740); w.show(); ws.append(w); return w
     yield go
     for w in ws: w.close()

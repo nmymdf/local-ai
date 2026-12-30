@@ -51,11 +51,11 @@ jobs:
           for f in msvcp140 vcruntime140 vcruntime140_1; do [ -f $D/engine/vulkan/$f.dll ] || cp /c/Windows/System32/$f.dll $D/engine/vulkan/; done
           rm -rf $D/_internal/PySide6/{Qt6Quick*.dll,Qt6Qml*.dll,Qt6Pdf*.dll,Qt6VirtualKeyboard*.dll,Qt6Network.dll,opengl32sw.dll,qml,translations}
           du -sh $D $D/engine
-      - name: Packaged exe finds the model on the disk, measures and closes
+      - name: Packaged exe finds the model in Downloads, measures and closes
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force "C:\資料\AI 模型\共用", shots | Out-Null
-          curl.exe -sSfL -o "C:\資料\AI 模型\共用\Qwen3.5-9B-Q4_K_M.gguf" $env:MODEL_URL
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\Downloads", shots | Out-Null
+          curl.exe -sSfL -o "$env:USERPROFILE\Downloads\Qwen3.5-9B-Q4_K_M.gguf" $env:MODEL_URL
           $env:SPEED_SELFTEST = "$pwd\shots"
           $p = Start-Process "dist\9B測速\9B測速.exe" -PassThru
           if (-not $p.WaitForExit(1800000)) { $p.Kill(); throw "exe 沒有自己結束" }
