@@ -370,6 +370,18 @@ def look_up(db, user):
     if not ws and not kept:
         return None
     got = inside.find(db, ws, top=4) if docs else []
+    if docs:                                          # 「住院花了多少」：收據裡面沒寫「住院」，檔名才有，也要看
+        have = {x["row"]["id"] for x in got}
+        big = [w for w in docs if len(w) > 1]
+        near = []
+        for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' ORDER BY f.mtime DESC LIMIT 50000") if big else ():
+            n = sum(inside.norm(w) in inside.norm(os.path.splitext(f["name"])[0]) for w in big)
+            if n and f["id"] not in have:
+                near.append((-n, len(near), f))
+        for _, _, f in sorted(near, key=lambda x: x[:2])[:2]:
+            t = "\n".join(r["text"] for r in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 2", (f["id"],)))
+            if t:
+                got.append({"row": f, "same": 0, "hit": [], "seen": False, "parts": [no_orders(t[:500])[0]]})
     rows = []
     if box:
         for r in post.listing(db, text=True):

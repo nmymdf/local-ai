@@ -88,3 +88,8 @@ def test_medicine_last_day_is_counted_from_the_paper(db):
     from butler import care
     a = Agent(db, None); r = a.ask("媽媽的藥怎麼吃？吃到哪一天？"); assert zh(5) in r and zh(6) not in r and "抗生素 早晚" in r and "藥師" in r
     assert care.medicine(db, "爸爸的藥吃到哪一天？") is None and care.medicine(db, "媽媽什麼時候回診") is None and care.medicine(db, "吃藥好累") is None
+
+
+def test_receipt_known_only_by_its_file_name_is_read(db):
+    from butler import think
+    t = str(think.look_up(db, "住院花了多少？保險可以賠嗎？要準備什麼文件？")[0]); assert "26,150" in t and "診斷證明書" in t
