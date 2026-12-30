@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import os
 import re
-from . import care, desk, expiry, hands, hardware, learn, models, practice, remind, revise, rules
+from . import care, desk, expiry, hands, hardware, ics, learn, models, practice, remind, revise, rules
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -156,7 +156,7 @@ LIE = re.compile(r"(已經?|都|全部)[^。！？，,\n]{0,8}(搬|移|刪除|�
 CAN = """這些事直接跟我說就可以：
 ・找東西：「找首爾的照片」「租約裡押金多少」，照片和掃描件上的字也找得到
 ・到期日：「列出所有保單和到期日，幫我設提醒」
-・提醒和行事曆：「每天早上八點提醒我吃藥」「下週有什麼事」
+・提醒和行事曆：「每天早上八點提醒我吃藥」「下週有什麼事」「把 行程.ics 匯入行事曆」
 ・寫和改：寫信、「把這封信改得客氣一點」「再短一點」、存成 Word、Excel、PDF
 ・看文件：抓重點、比較兩份差在哪裡
 ・處理檔案：合併或拆開 PDF、照片縮小轉檔、複製、改名、整理照片和重複檔案
@@ -178,6 +178,7 @@ class Agent:
         self.db, self.engine, self.conv, self.scene, self.aloud = db, engine, None, "", False
         self._hint, self._docs, self._mail, self._proof, self._said, self._sys = "", False, False, [], "", ""
         self._asking, self._tail, self._doubt, self._advice, self._letter, self._before = False, "", False, False, False, ("", "", [])
+        self._papers = False       # 這一輪看的是文件的內容
         self._facts, self._note = [], ""           # 請我寫信時，他交代要說的事
         self.tools = Toolbox(db)
         self.history: list[dict] = []
@@ -281,6 +282,11 @@ class Agent:
                 on_card(c)
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and (got := ics.hear(self.db, clean)):       # 「把 行程.ics 匯入行事曆」
+            for c in got[1]:
+                on_card(c)
+            on_text(got[0])
+            return self._finish(clean, got[0])
         if not self.scene and not care.risky(clean) and not hidden and (got := self.dues.hear(clean)):       # 「我的保單什麼時候到期，幫我設提醒」
             on_step("翻文件找到期日")
             for c in got[1]:
@@ -392,6 +398,9 @@ class Agent:
             job = None                                   # 沒有真的寫出來，就不要存檔
         if job and not stop():
             text = hands.body(text) or text
+            if self._papers and job[0] == "xlsx":              # 要的是文件裡的數字，不是「找到哪些檔案」的清單
+                cards = [c for c in cards if c["type"] != "files"]
+                text = self._as_table(text, want, stop) or text
             if job[0] == "xlsx" and len(t := hands.table(text)) > 2 and len(t[0]) > 1:
                 if len(t) > 31 and not re.search(r"\d{2,}\s*[個項樣列筆種]|[三四五六七八九]十", want):
                     t = t[:31]                               # 沒說要幾樣的，三十樣就很多了
@@ -402,6 +411,18 @@ class Agent:
                 text += "\n\n" + self._store(job[0], want, text, cards, on_card)
             on_text(text)
         return self._finish(clean, text)
+
+    def _as_table(self, text, want, stop) -> str:
+        """「把兩份電費單的金額做成表格」，它卻回答一段話：請它排成表格，多出來的數字不收。"""
+        ok = lambda t: len(x := hands.table(t)) > 1 and len(x[0]) > 1
+        if ok(text) or stop():
+            return ""
+        try:
+            r = self.engine.chat([{"role": "system", "content": "你把一段話排成表格，只輸出表格。"}, {"role": "user", "content": f"對方要的是：{want}\n\n{text}\n\n請把上面這段話排成表格：第一行是欄名，每列一行，欄位用｜隔開。只用上面有的，不要加說明。"}], stop=stop, max_tokens=500, temperature=0.1)
+        except LLMError:
+            return ""
+        t = tw(r["text"]).strip()
+        return t if ok(t) and not think.no_proof(t, text) else ""
 
     # ---------- 改稿（見 revise.py）
     def _wrote(self):
@@ -543,7 +564,7 @@ class Agent:
         if play:
             msgs[0]["content"] = practice.guide(self.scene, self.db)
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
-        self._noted, checked, asked, plan = False, False, False, None
+        self._noted, checked, asked, plan, self._papers = False, False, False, None, False
         self._proof, found, fixed, self._doubt = [], None, False, False                       # 這一輪查到的資料：回答裡的數字、日期都要對得到
         if not play and not worry and not self._plan_list and (when := think.asks_ahead(user)):    # 問接下來有什麼事：行事曆、信、文件都先由程式看過，不靠模型記得要看
             on_step("看行事曆、信和文件")
@@ -559,6 +580,8 @@ class Agent:
         elif not play and not worry and self._asking and not self._advice and not self._plan_list and (got := think.look_up(self.db, user)):
             on_step("翻文件和信")
             (data, more), how = got, ""
+            if re.search(r"一年|全年|每年|整年", user) and re.search(r"多少|幾|差|總共", user) and re.search(r"停車|管理費|租|月費|月繳|每個?月|電話費|網路|學費|薪", user):       # 一個月差三百，一年是三千六
+                how = "（問的是一整年：每個月付的要乘 12。先用 calculate 算好，再說每個月多少、一年多少。）"
         elif not play and not worry and (self._letter or form and not self._plan_list) and re.search(r"單|表|費|金額|租約|合約|保單|文件|帳單|通知|報告|紀錄|記錄|重點|那份|這份", user) and (got := think.look_up(self.db, user)):       # 「把租約的重點寫成信」：先翻租約
             on_step("翻文件")
             (data, more), how = got, "（資料裡有的日期、金額、名字直接寫進信裡，不要留空；資料沒有的才用〔〕。）"
@@ -568,6 +591,7 @@ class Agent:
             for c in more:
                 on_card(c)
             looked = tainted = True
+            self._papers = not found
             self._proof.append(json.dumps(data, ensure_ascii=False))
             self._hint, self._mail, self._doubt = "", False, not found
             msgs[-1]["content"] = user + form + how + self._tail
@@ -657,6 +681,7 @@ class Agent:
                     used.add(key)
                     looked |= c["name"] not in ("calculate", "date_math")
                     done.add(c["name"])
+                    self._papers |= c["name"] in ("search_inside", "read_document")
                     self._noted |= c["name"] in ("calendar_add", "remember")
                     on_step(STEP.get(c["name"], "想一想"))
                     bad = ""
@@ -891,6 +916,7 @@ class Agent:
                     "先說明一下：我還沒有動任何檔案。要整理的話，跟我說要整理哪一部分，我會先列計畫給你看。")
         if self._stance(self._said) and not planned:        # 問的是贊成還是反對，不用整段重講
             text = "".join(re.findall(r"[^。！？\n]+[。！？]?", text)[:3]).strip() or text
+        text = re.sub(r"(?m)^我(再|又|重新)(仔細)?(看|查|翻|確認)了?(一次|一遍|一下|過)?\s*[，,：:]?\s*(?=\S)", "", text)       # 「我再看一次…」是程式要它重看的，不用讓他知道
         text = re.sub(r"\s*[（(]編號\s*[:：]?\s*\d+[\d\s和、,，與及~到-]*[）)]", "", text)       # 編號是程式內部用的
         # 「要我幫你把重複的刪掉嗎」：它不會刪，問這句會讓人誤會
         text = re.sub(r"[^。！？\n]*(要不要|需要|要|讓|可以)我[^。！？\n]{0,12}(刪掉|刪除|清掉|清除)[^。！？\n]*[？?。]?", "要不要我列個計畫，把多出來的集中到「待確認」？", text)

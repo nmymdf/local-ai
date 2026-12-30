@@ -535,3 +535,27 @@ def test_regular_spending_lists_every_paper(tmp_path):
     r = Agent(db).ask("我一年的固定支出有哪些？", on_card=c.append)
     assert all(x in r for x in ("13,960", "21,500", "2,340", "18,000", "分不出來")) and "36,000" not in r and "200 元" not in r and c[0]["total"] == 4
     for q in ("我想減少每個月的開銷，你有什麼建議", "一般人一年的開銷多少", "這個月花了多少電費"): assert th.outlay(db, q) is None, q
+
+
+def test_table_from_papers_is_not_the_file_list(tmp_path, monkeypatch):
+    """「把兩份電費單的金額做成表格存成 Excel」：存進去的要是金額，不是找到了哪些檔案。"""
+    import openpyxl
+    from butler import hands, inside, scan
+    from butler.agent import Agent
+    from butler.db import DB
+    d = tmp_path / "碟"; d.mkdir(); (d / "9月電費.txt").write_text("電費通知單\n應繳金額 4,120 元", encoding="utf-8"); (d / "11月電費.txt").write_text("電費通知單\n應繳金額 2,340 元", encoding="utf-8")
+    db = DB(tmp_path / "x.db"); scan.scan(db, d); inside.build(db); q = "把兩份電費單的金額做成表格存成 Excel"
+    for i, say in enumerate((["月份｜金額\n9 月｜4,120\n11 月｜2,340"], ["9月是 4,120 元，11月是 2,340 元。", "月份｜金額\n9 月｜4,120\n11 月｜2,340"])):
+        home = tmp_path / f"文件{i}"; monkeypatch.setattr(hands, "_documents", lambda h=home: h)
+        r = Agent(db, Script(*say)).ask(q); assert "存好了" in r
+        s = openpyxl.load_workbook(next(home.rglob("*.xlsx"))).active; assert [c.value for c in s[1]] == ["月份", "金額"] and {s["B2"].value, s["B3"].value} == {4120, 2340}
+    e = Script("9月是 4,120 元，11月是 2,340 元。", "月份｜金額\n9 月｜9,999"); r = Agent(db, e).ask(q); assert "9,999" not in r
+
+
+def test_a_year_is_twelve_months_and_no_backstage_talk(tmp_path):
+    from butler import inside, scan
+    from butler.agent import Agent
+    from butler.db import DB
+    d = tmp_path / "碟"; d.mkdir(); (d / "會議記錄.txt").write_text("決議：停車費自 2 月起調為 1,800 元", encoding="utf-8")
+    db = DB(tmp_path / "x.db"); scan.scan(db, d); inside.build(db); e = Script("我再看一次會議記錄.txt，停車費 2 月起是 1,800 元。")
+    r = Agent(db, e).ask("停車費什麼時候開始漲？一年要多付多少，原本是一千五"); assert "乘 12" in e.saw[0] and r.startswith("會議記錄.txt")
