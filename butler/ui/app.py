@@ -567,9 +567,9 @@ class Main(QMainWindow):
 
     def install_card(self, m):
         w = Card("裝上 AI 大腦")
-        w.v.addWidget(lab(f"現在只有基本功能。適合這台電腦的是「{m.title}」，要下載 {human(m.mib << 20)}，只要一次。" + ("這台電腦跑得動，但會比較慢。" if getattr(self.hw, "slow", False) else ""), wrap=True))
-        w.v.addWidget(lab("1. 按「打開下載」，瀏覽器會開始下載。\n2. 下載完，回來按「我下載好了」。", wrap=True))
-        msg = lab("我自己不上網，所以請瀏覽器下載。", "sub", True)
+        w.v.addWidget(lab(f"現在只有基本功能。適合這台電腦的是「{m.title}」（{human(m.mib << 20)}）。" + ("這台電腦跑得動，但會比較慢。" if getattr(self.hw, "slow", False) else ""), wrap=True))
+        w.v.addWidget(lab("・電腦裡已經有了：按「我已經有了」，選那個檔案。直接用那一份，不會複製，也不會搬動。\n・還沒有：按「打開下載」，下載完再按「我下載好了」。", wrap=True))
+        msg = lab("我自己不上網，也不會自己翻你的硬碟。", "sub", True)
         w.v.addWidget(msg)
         def go():
             QDesktopServices.openUrl(QUrl(m.url))
@@ -585,13 +585,46 @@ class Main(QMainWindow):
                 done.setEnabled(True)
             def ok(_):
                 end("裝好了！「下載」裡的那個檔案你可以自己刪掉。")
-                open_.hide()
-                done.hide()
+                for b in (have_, open_, done):
+                    b.hide()
                 self.start_engine()
             self.job(lambda j: models.install(f, m, Path(self.data_dir), lambda a, b: j.progress.emit((a, b)), lambda: j.halt), ok,
                      lambda x: msg.setText(f"正在核對並安裝… {x[0] * 100 // x[1]}%"), lambda t: end(t + "。"))
-        open_, done = btn("打開下載", go, True), btn("我下載好了", ready)
-        w.buttons(open_, done)
+        def have():
+            p = QFileDialog.getOpenFileName(self, f"選「{m.file}」", "", "AI 模型 (*.gguf)")[0]
+            if not p:
+                return
+            p = os.path.normpath(p)
+            before, why = self.db.get("model_at"), models.use(self.db, Path(p), hardware.CATALOG)
+            if self.db.get("model_at") != p:
+                msg.setText(why)
+                return
+            pick = next(x for x in hardware.CATALOG if x.file.lower() == os.path.basename(p).lower())
+            for b in (have_, open_, done):
+                b.setEnabled(False)
+            show = scrub(p)[0]
+            def work(j):
+                n = [0]
+                def step():                                     # 每讀 8 MB 叫一次
+                    n[0] += 8
+                    j.progress.emit(min(99, n[0] * 100 // pick.mib))
+                    return j.halt
+                return models.genuine(self.db, Path(p), pick, step)
+            def end(ok):
+                if ok:
+                    msg.setText(f"找到了：{show}\n以後就用這一個，不用再選。")
+                    for b in (have_, open_, done):
+                        b.hide()
+                    self.start_engine()
+                    return
+                self.db.set("model_at", before)
+                msg.setText("這個檔案和官方的不一樣，可能沒有下載完，我先不用。")
+                for b in (have_, open_, done):
+                    b.setEnabled(True)
+            msg.setText(f"找到了：{show}\n正在核對是不是官方的檔案…")
+            self.job(work, end, lambda x: msg.setText(f"找到了：{show}\n以後就用這一個，不用再選。正在核對是不是官方的檔案… {x}%"), lambda t: end(False))
+        have_, open_, done = btn("我已經有了", have, True), btn("打開下載", go), btn("我下載好了", ready)
+        w.buttons(have_, open_, done)
         return w
 
     def downloads(self):

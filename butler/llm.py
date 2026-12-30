@@ -173,6 +173,8 @@ class Engine:
         if c and (s := c.sock):
             try:
                 s.shutdown(socket.SHUT_RDWR)
+                if os.name == "nt":                    # Windows 上只說「不聽了」還會繼續等，要真的掛斷
+                    socket.close(s.detach())
             except OSError:
                 pass
 

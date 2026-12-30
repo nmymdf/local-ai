@@ -70,3 +70,24 @@ def test_model_on_another_drive(tmp_path, monkeypatch):
     p = tmp_path / f.file
     with open(p, "wb") as g: g.truncate(f.mib << 20)
     assert "記住了" in models.told(db, f'"{p}"', cat) and db.get("model_at") == str(p), "從檔案總管複製路徑，直接貼上就好"
+
+
+def test_i_already_have_it_button(tmp_path, monkeypatch):
+    import dataclasses, hashlib
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QPushButton
+    from butler.ui import app as U
+    qt = QApplication.instance() or QApplication([]); db = DB(tmp_path / "x.db"); w = U.Main(db, tmp_path, None); started = []; w.start_engine = lambda: started.append(1)
+    far = tmp_path / "E槽「影片」 2026"; far.mkdir(); data = b"q" * (2 << 20); m = dataclasses.replace(hardware.CATALOG[1], mib=2, sha256=hashlib.sha256(data).hexdigest())
+    monkeypatch.setattr(hardware, "CATALOG", (hardware.CATALOG[0], m)); f = far / m.file; bad = tmp_path / m.file; bad.write_bytes(b"z" * (2 << 20)); other = far / "別的.gguf"; other.write_bytes(b"1"); f.write_bytes(data)
+    c = w.install_card(m); b = {x.text(): x for x in c.findChildren(QPushButton)}; says = lambda: " ".join(x.text() for x in c.findChildren(U.QLabel))
+    def press(p):
+        monkeypatch.setattr(U.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(p) if p else "", ""))); b["我已經有了"].click(); t = time.time()
+        while time.time() - t < 20 and (w.jobs or time.time() - t < .1): qt.processEvents(); time.sleep(.01)
+    before = sorted(x.name for x in tmp_path.rglob("*.gguf"))
+    press(None); started.clear(); press(None); assert not db.get("model_at") and not started
+    press(other); assert "檔名要是" in says() and not db.get("model_at") and b["我已經有了"].isEnabled()
+    press(bad); assert "和官方的不一樣" in says() and not db.get("model_at") and not started and b["我已經有了"].isEnabled()
+    press(f); assert db.get("model_at") == str(f) and started == [1] and "以後就用這一個" in says() and b["我已經有了"].isHidden()
+    assert models.shared(db, (m,)) == [f] and sorted(x.name for x in tmp_path.rglob("*.gguf")) == before, "不可以複製或搬動"
+    w.quitting = True; w.close()

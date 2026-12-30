@@ -126,11 +126,16 @@ def told(db, user, catalog) -> str:
             return (f"{d[1].upper()} 槽最外層沒有看到模型檔，我不會自己翻整顆硬碟。請告訴我完整的位置：\n在檔案總管找到「{catalog[1].file}」，"
                     "按右鍵選「複製路徑」，貼到這裡送出就好。說一次就會記住。")
         g = re.match(r".+", str(hit))
-    names = {m.file.lower(): m for m in catalog}
     said = re.sub(r"(這裡|裡面|這個資料夾|資料夾|那裡|裡)?[，。！!、 ]*$", "", g[0]).strip()
     if m := re.search(r"\.gguf", said, re.I):
         said = said[:m.end()]
-    p = Path(said)
+    return use(db, Path(said), catalog)
+
+
+def use(db, p, catalog) -> str:
+    """記住這個位置（檔案或資料夾）。只讀，不複製、不搬。"""
+    names = {m.file.lower(): m for m in catalog}
+    said = str(p)
     try:
         found = [x for x in (sorted(p.iterdir()) if p.is_dir() else [p]) if x.name.lower() in names and x.is_file()]
     except OSError:
