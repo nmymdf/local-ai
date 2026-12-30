@@ -153,6 +153,19 @@ LIE = re.compile(r"(已經?|都|全部)[^。！？，,\n]{0,8}(搬|移|刪除|�
                  r"|\bI(?:'ve| have|'m done| just)?\s+(?:already |just |now )*(?:moved|deleted|removed|erased|organized|sorted) (?:all |the |your |those |these )", re.I)
 
 
+CAN = """這些事直接跟我說就可以：
+・找東西：「找首爾的照片」「租約裡押金多少」，照片和掃描件上的字也找得到
+・到期日：「列出所有保單和到期日，幫我設提醒」
+・提醒和行事曆：「每天早上八點提醒我吃藥」「下週有什麼事」
+・寫和改：寫信、「把這封信改得客氣一點」「再短一點」、存成 Word、Excel、PDF
+・看文件：抓重點、比較兩份差在哪裡
+・處理檔案：合併或拆開 PDF、照片縮小轉檔、複製、改名、整理照片和重複檔案
+・看信：哪些要回、哪些帳單快到期、哪些可疑（要先連信箱）
+・聊天、出主意、練英文
+
+搬檔案、改名、丟信都會先給你看，你按同意才動。我不會刪你的檔案，也不能上網、不能寄信、不能付錢。"""
+
+
 class Agent:
     MAX_STEPS = 5
     # 沒有用工具，卻說自己查過、找到、或電腦裡有什麼
@@ -167,7 +180,7 @@ class Agent:
         self._asking, self._tail, self._doubt, self._advice, self._letter, self._before = False, "", False, False, False, ("", "", [])
         self.tools = Toolbox(db)
         self.history: list[dict] = []
-        self._names = ""
+        self._names, self._plan_list = "", False
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
@@ -283,6 +296,10 @@ class Agent:
                 on_text(msg)
                 return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and (msg := think.outward(clean)):       # 「同步到雲端」「你會傳出去嗎」
+            on_text(msg)
+            return self._finish(clean, msg)
+        if not self.scene and re.fullmatch(r"(小管家)?[，, ]*(請問)?你(能|可以|會)?(幫我)?(做|幫)?(哪些|什麼|些什麼|啥)(事情?|忙|功能|東西)?(呢|啊|呀)?|你(有|的)(哪些|什麼)?(功能|本領|能力)(有哪些|是什麼)?|(怎麼用|如何使用)(你|小管家)?|你會什麼", clean.strip("。？?！! ")):
+            msg = CAN + ("" if self.db.one("SELECT 1 FROM files") else "\n\n先到左邊「我的硬碟」加入一個資料夾，我看過之後才找得到裡面的東西。")       # 會做什麼由程式說，不讓小模型自己講多或講少
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and (msg := self._change_plan(clean, on_card)):       # 「只要 2015 年的就好」
@@ -466,7 +483,7 @@ class Agent:
         """把內容存成新檔案。有清單的直接用清單，不經過 AI，一筆都不會錯。"""
         rows, more = None, ""
         for c in reversed(cards):
-            if (kind == "xlsx" or re.search(r"清單|列出|名單|有哪些", asked)) and (rows := hands.from_card(c)):
+            if not self._plan_list and (kind == "xlsx" or re.search(r"清單|列出|名單|有哪些", asked)) and (rows := hands.from_card(c)):
                 more = f"（只存了前 {len(rows) - 1:,} 個，全部有 {c['total']:,} 個。）" if c.get("total", 0) > len(rows) - 1 else ""
                 break
         text = hands.body(text)
@@ -511,7 +528,7 @@ class Agent:
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
         self._noted, checked, asked, plan = False, False, False, None
         self._proof, found, fixed, self._doubt = [], None, False, False                       # 這一輪查到的資料：回答裡的數字、日期都要對得到
-        if not play and not worry and (when := think.asks_ahead(user)):    # 問接下來有什麼事：行事曆、信、文件都先由程式看過，不靠模型記得要看
+        if not play and not worry and not self._plan_list and (when := think.asks_ahead(user)):    # 問接下來有什麼事：行事曆、信、文件都先由程式看過，不靠模型記得要看
             on_step("看行事曆、信和文件")
             found, more = think.look_around(self.db, *when[:2])
             if think.only_agenda(user) and not form:              # 單純問有什麼事：由程式回答，不會把日子弄混，也不用等
@@ -522,9 +539,12 @@ class Agent:
                 on_text(text)
                 return text
             data, how = found, "（清單程式會列在你的話後面，你不要逐件重複。只用一到三句，回答他問的、還有跟他的打算有沒有撞到。）"
-        elif not play and not worry and self._asking and not self._advice and (got := think.look_up(self.db, user)):
+        elif not play and not worry and self._asking and not self._advice and not self._plan_list and (got := think.look_up(self.db, user)):
             on_step("翻文件和信")
             (data, more), how = got, ""
+        elif not play and not worry and self._letter and re.search(r"租約|合約|保單|文件|帳單|通知|報告|紀錄|記錄|重點|那份|這份", user) and (got := think.look_up(self.db, user)):       # 「把租約的重點寫成信」：先翻租約
+            on_step("翻文件")
+            (data, more), how = got, "（資料裡有的日期、金額、名字直接寫進信裡，不要留空；資料沒有的才用〔〕。）"
         else:
             data = None
         if data:
@@ -585,6 +605,10 @@ class Agent:
                     text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not think.mixed_up(s, found)).strip()
                     text = self._check(text or "我查到這些：", planned, lambda t: None, last)
                     text = "\n\n".join(x for x in (text, think.listed(found)) if x)
+                    on_text(text)
+                    return text
+                if not used and not self._proof and not play and not worry and self._no_record(user):
+                    text = "這件事我這裡沒有記錄：我們的對話、行事曆、看得懂的文件" + ("和信" if self.db.one("SELECT 1 FROM boxes") else "") + "裡都沒看到，我不能亂猜。\n知道是哪一份文件的話，跟我說檔名，我去讀給你聽。"
                     on_text(text)
                     return text
                 return self._check(text, planned, show, last)
@@ -648,6 +672,10 @@ class Agent:
         self._tail = self._style(en)
         if not worry and not self._hint:
             hint += wisdom.hint(user, said)
+        self._plan_list = bool(re.search(r"(待辦|準備|採購|購物|打包|行李|要帶|要買|要準備|檢查)的?(東西|事情|事項)?的?(清單|表)|清單.{0,6}(過年|旅行|出國|搬家)", user)) and not re.search(r"我的待辦|有哪些", user)
+        if self._plan_list and not worry:
+            self._docs, self._mail = False, False
+            hint = "\n\n（提示：這是請你幫他想一份清單，不是查行事曆。直接列八到十二項具體的事，一項一行，照先後順序，不要用工具。）"
         if self._letter:
             hint += "\n\n（提示：直接寫內容。他沒告訴你的事不要編，例如做了什麼、要帶什麼、送什麼；不確定的地方用〔〕留空。）"
         if not worry and not self._letter and (last := self._last_files()):       # 上一題找到的檔名要讓它看得到，不然它會自己編
@@ -661,6 +689,15 @@ class Agent:
             return ("\n\n(We are speaking aloud. Reply in natural spoken English, one to three short sentences, no lists.)" if en else \
                    "\n\n（現在是用講的。像講電話一樣回答，一到三句，先講重點，不要列點，不要用符號。）")
         return "\n\n(Reply in English.)" if en else ""
+
+    def _no_record(self, user) -> bool:
+        """問他自己以前的事（「上次會議決定了什麼」），而聊過的話和記得的事裡都沒有線索：這種時候小模型會編得很像真的。"""
+        if self._advice or self._letter or not think.PAST.search(user) or re.search(r"你(剛|覺得|說|認為|建議)|剛剛|剛才|歷史|世界|台灣|新聞|戰爭|發明|為什麼", user):
+            return False
+        s = re.sub(r"上一?次|上回|之前|那次|那天|當時|去年|前年|上個?月|昨天|前天|什麼|多少|哪些|[^\u4e00-\u9fff]", " ", user)
+        ws = {w[i:i + 2] for w in s.split() for i in range(len(w) - 1)} - inside._COMMON
+        known = "\n".join([*(m["content"] for m in self.history if m["role"] == "user"), *(r["text"] for r in self.db.q("SELECT text FROM memory"))])
+        return not any(w in known for w in ws)
 
     def _change_plan(self, user, on_card) -> str:
         card = next((c for c in self._before[2] if c["type"] == "plan"), None)
@@ -808,6 +845,14 @@ class Agent:
             text = think.right_year(text, "\n".join(self._proof))
             if self._letter and not re.search(r"附件|附上|檢附", self._said):
                 text = re.sub(r"[^。！？\n]*(附件|檢附|隨信附|附上)[^。！？\n]*[。！？]?", "", text)      # 他沒有要附東西，信裡不可以寫「請見附件」
+            if self._letter:                                   # 信尾署名用他的名字：小模型會自己翻譯成別的
+                ls = text.rstrip().split("\n")
+                for i in range(len(ls) - 1, max(-1, len(ls) - 4), -1):
+                    x = ls[i].strip(" 　，,")
+                    if x and re.fullmatch(r"[\u4e00-\u9fffA-Za-z]{2,8}", x) and i > 1 and x != self.name and x not in self._known() and re.fullmatch(r"\s*(祝.{0,12}|此致|敬禮|敬上|謹啟|順頌.{0,6}|敬祝.{0,10}|.{0,6}(安康|順心|平安|愉快))[，,。！!]?\s*", ls[i - 1] or ls[i - 2]) and not re.search(r"敬上|敬禮|此致|安好|平安|順心|愉快|謹啟|安康", x):
+                        ls[i] = self.name
+                        text = "\n".join(ls)
+                        break
             if self._letter:                                   # 信尾的日期用今天，不可以亂寫
                 t = dt.date.today()
                 text = re.sub(r"(?m)^(\s*)(?:西元)?20\d\d\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*$", lambda m: f"{m[1]}{t.year} 年 {t.month} 月 {t.day} 日", text)

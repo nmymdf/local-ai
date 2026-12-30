@@ -413,3 +413,54 @@ def test_overview_knows_the_biggest(planned):
 def test_wrong_year_is_noticed():
     e = '{"檔名": "IMG_001.jpg", "拍攝日": "2026-10-23"}'
     assert th.no_proof("那兩張是 2019 年拍的", e) == ["2019 年"] and not th.no_proof("那兩張是 2026 年拍的", e)
+
+
+@pytest.fixture
+def papers(tmp_path):
+    from butler import inside, scan
+    from butler.db import DB
+    d = tmp_path / "碟"; d.mkdir(); y = dt.date.today()
+    n = y + dt.timedelta(days=16); (d / "會議記錄.txt").write_text(f"12 月社區會議\n決議一：{n.month} 月 {n.day} 日清洗水塔，當天早上停水\n決議二：停車費調為 1,800 元", encoding="utf-8")
+    (d / "陳小姐租約.txt").write_text("房屋租賃契約\n承租人：陳小姐\n租期：2025 年 7 月 1 日至 2027 年 6 月 30 日\n每月租金 18,000 元", encoding="utf-8")
+    db = DB(tmp_path / "x.db"); db.set("name", "Archie"); db.set("standby", "0"); scan.scan(db, d); inside.build(db); return db, n
+
+
+def test_meeting_is_looked_up_first(papers):
+    from butler.agent import Agent
+    db, _ = papers; e = Script("決定停車費調為 1,800 元。"); Agent(db, e).ask("上次會議決定了什麼？"); assert "停車費調為 1,800 元" in str(e.saw)
+
+
+def test_no_record_means_no_story(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    db = DB(tmp_path / "x.db"); db.set("name", "A"); made = "上次會議決定要買一台新電腦，預算五萬。"
+    assert "沒有記錄" in Agent(db, Script(made)).ask("上次會議決定了什麼？")
+    a = Agent(db, Script("好的。", made)); a.ask("上次會議說要買新電腦，預算五萬"); assert "新電腦" in a.ask("上次會議決定了什麼？"), "他自己講過的就可以回答"
+    for q in ("去年世界上發生了什麼大事？", "你剛剛說什麼？", "為什麼昨天的人都愛這樣說什麼"): assert "沒有記錄" not in Agent(db, Script("嗯。")).ask(q), q
+
+
+def test_a_day_mentioned_in_a_paper(papers):
+    from butler.agent import Agent
+    db, n = papers; e = Script(); r = Agent(db, e).ask(f"{n.month} 月 {n.day} 日要注意什麼？"); assert "清洗水塔" in r and "會議記錄" in r and not e.saw
+
+
+def test_order_my_week_uses_the_real_calendar(papers):
+    from butler.agent import Agent
+    db, _ = papers; t = dt.date.today(); db.run("INSERT INTO events(day,time,title,note) VALUES(?,'10:00','看牙醫','')", (t.isoformat(),)); e = Script(); r = Agent(db, e).ask("我這禮拜的事幫我安排一下順序"); assert "看牙醫" in r and "今天" in r and not e.saw
+
+
+def test_todo_list_is_thought_up_not_looked_up(papers, tmp_path, monkeypatch):
+    from butler import hands
+    from butler.agent import Agent
+    monkeypatch.setattr(hands, "folder", lambda: tmp_path / "出"); db, _ = papers; e = Script("項目｜何時\n大掃除｜除夕前一週\n買年貨｜除夕前三天\n準備紅包｜除夕前兩天"); r = Agent(db, e).ask("幫我列一張過年前的待辦清單，存成 Excel"); assert "大掃除" in r and "存好了" in r and "八到十二項" in str(e.saw)
+
+
+def test_letter_uses_the_paper_and_his_own_name(papers):
+    from butler.agent import Agent
+    db, _ = papers; e = Script("陳小姐您好：\n\n租約到 2027 年 6 月 30 日，想請問您是否續約。\n\n敬祝平安，\n阿奇"); r = Agent(db, e).ask("幫我把陳小姐租約的重點寫成一封提醒她續約的信"); assert "2027" in str(e.saw) and r.rstrip().endswith("Archie") and "阿奇" not in r
+
+
+def test_what_can_you_do_is_said_by_the_program(papers):
+    from butler.agent import Agent
+    for q in ("你能幫我做哪些事？", "你會做什麼", "你可以幫我做什麼", "你有什麼功能"): e = Script(); r = Agent(papers[0], e).ask(q); assert "提醒" in r and "不能寄信" in r and not e.saw, q
+    e = Script("好。"); Agent(papers[0], e).ask("你覺得我做什麼運動好"); assert e.saw

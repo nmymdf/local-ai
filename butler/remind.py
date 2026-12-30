@@ -119,6 +119,8 @@ def parse(user, now=None):
         elif m := re.search(r"(週|周|星期|禮拜)([一二三四五六日天])", t):
             day = now.date() + dt.timedelta(days=(WEEK.index(m[2].replace("天", "日")) - now.weekday()) % 7)
             used.append(m[0])
+    if day is not None and not every and re.search(r"每年|年年", t):          # 「太太生日是 3 月 12 日，每年提醒我」
+        every = "year"
     if day is None and tm is None:
         return {"ask": "好，什麼時候提醒你？例如「明天早上八點」或「半小時後」。"}
     if tm is None:
@@ -146,7 +148,9 @@ def _done(user, used, at, every, guess, first=0):
     for u in used:
         t = t.replace(u, " ", 1)
     t = re.sub(r"小管家|請|麻煩|幫我|記得|記住|設(定)?一?個?鬧鐘|定一?個?鬧鐘|(要)?提醒一下我?|(要)?提醒我|別讓我忘(了|記)?|的時候|(叫|喊)我(一聲|一下)?|^\s*(在|要|到|就)\s", " ", t)
-    t = re.sub(r"\s+", "", t).strip("，,。！!？?、的要在 ")
+    t = re.sub(r"(幫我)?(記住|記得|記下來|記一下)|每年|每個?月|每天(?=$|，)", "", t)
+    t = re.sub(r"[，,、。\s]+(?=[，,、。\s]|$)|^[，,、。\s]+", "", re.sub(r"\s+", "", t))
+    t = re.sub(r"(是|在|到)(?=[，,、。]|$)", "", t).strip("，,。！!？?、的要在 ")
     title = scrub(t)[0][:60] or "時間到了"
     return {"at": at, "every": every, "title": title, "guess": guess, "first": first or at.day}
 

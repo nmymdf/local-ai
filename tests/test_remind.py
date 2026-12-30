@@ -134,3 +134,7 @@ def test_closing_rests_only_if_he_chose_it(win, db):
         def close(self): self.off = True
     win.watch_reminders(); win.show(); win.set_standby(1); e = win.engine = win.agent.engine = E(); win.close(); assert win.asleep and e.off and not win.isVisible() and win.engine is None
     win.start_engine = lambda: None; win.wake(); assert win.isVisible() and not win.asleep; win.set_standby(0); win.close(); assert not win.asleep
+
+
+@pytest.mark.parametrize("q,title,every", [("我太太生日是 3 月 12 日，記住，每年提醒我", "我太太生日", "year"), ("記得每年 5 月 1 日提醒我繳稅", "繳稅", "year"), ("每個月五號提醒我繳房租", "繳房租", "month")])
+def test_title_is_clean(q, title, every): r = R.parse(q, N); assert (r["title"], r["every"]) == (title, every)

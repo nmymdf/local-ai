@@ -262,6 +262,14 @@ _COMMON = set("什麼 怎麼 多少 哪裡 哪個 哪一 哪份 幾點 幾號 �
               "有沒 要不 知道 告訴 幫我 我找 找找 看看 覺得 喜歡 需要 如果 因為 所以 但是 然後 已經 或是 還是 就是 不要 不會 不能 電腦 檔案 文件 資料 裡面 寫到 提到 記得 問題 意思 建議 出現 花了 名字 事情 東西 感覺 時間 地方 一些 有點 很多".split())
 
 
+_WHOLE = re.compile(r"會議|會員|會計|會館|會長|聚會|開會|年會|協會|社會|工會|委員會|管委會|同學會|音樂會|要保人?|摘要|有效|所有權|有線|是非|在職|在學")
+
+
+def _junk(x) -> bool:
+    """「我會」「有沒有」這種拿去搜尋沒有意義；但「會議」「要保人」是真的詞。"""
+    return any(c in _WHOLE.sub("", x) for c in "的了嗎呢吧啊是我你他她在有要會也都就")
+
+
 def mentioned(db, question, count=None, total=None) -> list[str]:
     """問題裡有哪些詞，文件裡真的寫過？只回傳使用者自己說的詞，不帶出文件內容。用來提醒 AI 先去翻文件。"""
     if total is None:
@@ -284,7 +292,7 @@ def mentioned(db, question, count=None, total=None) -> list[str]:
         while i < len(w) - 1:
             for k in range(min(6, len(w) - i), 1, -1):          # 從長的詞開始試
                 x = w[i:i + k]
-                if any(c in x for c in "的了嗎呢吧啊是我你他她在有要會也都就") or any(x[j:j + 2] in _COMMON for j in range(len(x) - 1)):
+                if _junk(x) or any(x[j:j + 2] in _COMMON for j in range(len(x) - 1)):
                     continue
                 n = count(x)
                 if k == 2 and not n:
