@@ -857,7 +857,7 @@ class Agent:
         self._tail = self._style(en)
         if not worry and not self._hint:
             hint += wisdom.hint(user, said)
-        self._plan_list = bool(re.search(r"(出國|旅行|旅遊|搬家|過年|颱風|地震|露營|出門|住院|開刀|面試|喝喜酒|喜宴|新家|寶寶).{0,18}(檢查|準備|帶|買|注意|做)(些|點)?什麼|(待辦|準備|採購|購物|打包|行李|要帶|要買|要準備|檢查)的?(東西|事情|事項)?的?(清單|表)|清單.{0,6}(過年|旅行|出國|搬家)", user)) and not re.search(r"我的待辦|有哪些", user)
+        self._plan_list = bool(re.search(r"(出國|旅行|旅遊|搬家|過年|颱風|地震|露營|出門|住院|開刀|面試|喝喜酒|喜宴|新家|寶寶).{0,18}(檢查|準備|帶|買|注意|做)(些|點)?什麼|(待辦|準備|採購|購物|打包|行李|要帶|要買|要準備|檢查)的?(東西|事情|事項)?的?(清單|表)|清單.{0,6}(過年|旅行|出國|搬家)", user)) and not re.search(r"我的待辦|有哪些", user) and not re.search(r"花了|花多少|多少錢|保險|理賠|文件|收據|單據", user)
         self._into = think.translate_to(user)
         if self._into and not worry:
             self._hint, self._docs, self._mail = "", False, False

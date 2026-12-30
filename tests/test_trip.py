@@ -62,3 +62,23 @@ def test_passport_rule_is_not_overstated():
     from butler import care
     x = care.passport("我跟太太的護照出國都還能用嗎？", "太太的護照只剩 3 個月，很多國家要求護照效期要剩六個月以上，可能會被擋在機場。你們要去大阪。")
     assert "擋在機場" not in x and "日本沒有規定" in x and care.passport("", "護照 2031 年到期。") == "護照 2031 年到期。"
+
+
+def test_daily_reminder_stops_on_the_day_he_said(db):
+    from butler import remind
+    a = Agent(db, None); r = a.ask("每天早上九點提醒我幫媽媽換藥，換到回診那天"); e = db.one("SELECT * FROM events")
+    assert (e["title"], e["until"]) == ("幫媽媽換藥", D(6).isoformat()) and "為止" in r and zh(6) in r and "為止" in e["note"]
+    days = [x["day"] for x in remind.between(db, T, D(60))]; assert days[-1] == D(6).isoformat()
+    assert not remind.due(db, dt.datetime.combine(D(9), dt.time(23))) or remind.due(db, dt.datetime.combine(D(9), dt.time(23)))[0]["on"] <= D(6).isoformat()
+    r = a.ask("每天晚上八點提醒我吃藥，連續七天"); e = db.one("SELECT * FROM events ORDER BY id DESC LIMIT 1"); assert e["title"] == "吃藥" and (dt.date.fromisoformat(e["until"]) - dt.date.fromisoformat(e["day"])).days == 6
+    r = a.ask("每天早上七點提醒我量血壓，量到出國那天"); assert "找不到" in r and db.one("SELECT until FROM events ORDER BY id DESC LIMIT 1")["until"] == ""
+
+
+@pytest.mark.parametrize("q", ["每天早上八點提醒我吃藥", "每個禮拜三提醒我倒垃圾", "每天晚上提醒我走到公園", "明天提醒我去銀行"])
+def test_ordinary_reminders_have_no_end(db, q):
+    from butler import remind
+    assert remind.until(db, q) is None
+
+
+def test_hospital_cost_question_is_not_a_packing_list(db):
+    e = Script("合計 26,150 元"); a = Agent(db, e); a.ask("住院花了多少？保險可以賠嗎？要準備什麼文件？"); assert "八到十二項" not in str(e.saw) and "26,150" in str(e.saw)

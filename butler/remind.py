@@ -193,6 +193,8 @@ def occurs(e, a, b) -> list[dt.date]:
     d0 = dt.date.fromisoformat(e["day"])
     if not e["every"]:
         return [d0] if a <= d0 <= b else []
+    if "until" in e.keys() and e["until"]:                  # 「換藥換到回診那天」：過了那天就不再提醒
+        b = min(b, dt.date.fromisoformat(e["until"]))
     out, d = [], max(a, d0)
     if e["every"] in ("day", "work"):
         while d <= b and len(out) < 1000:
@@ -211,6 +213,44 @@ def occurs(e, a, b) -> list[dt.date]:
                 out.append(x)
             y, m = (y + m // 12, m % 12 + 1) if e["every"] == "month" else (y + 1, m)
     return out
+
+
+_UNTIL = re.compile(r"[，,、 ]*(?:並且|然後)?(?:一直)?(?:[\u4e00-\u9fff]{0,2}?)到\s*(?P<x>[^，,。]{1,14}?)\s*(?P<e>那天|當天|那日|為止|就好|結束|停止?)(?:為止|就好|停止?)?(?=[，,。！! ]|$)")
+_DAYS = re.compile(rf"[，,、 ]*(?:連續|總共|一共|為期|要)?\s*(?:[吃擦換做]\s*)?(?P<n>{_NUM})\s*(?P<u>天|週|周|個?星期|個?禮拜|個?月)(?:就好|為止|的藥)?(?=[，,。！! ]|$)")
+
+
+def until(db, user, now=None):
+    """「每天早上九點提醒我換藥，換到回診那天」→（去掉那半句的話, 哪一天, 他說的是什麼）。沒有說到哪天就回 None。"""
+    today = (now or dt.datetime.now()).date()
+    if not re.search(r"每天|天天|每日|每(早|晚)|每(個)?(週|周|星期|禮拜)|週一到週五", user) or not ASK.search(user):
+        return None
+    if m := _UNTIL.search(user):
+        x = m["x"].strip(" 的")
+        rest = (user[:m.start()] + user[m.end():]).strip("，, ")
+        if clock(x) and not span(x, today):                  # 「到晚上八點」說的是時間，不是哪一天
+            return None
+        if d := span(x, today):
+            return rest, d[1], x
+        for e in between(db, today, today + dt.timedelta(days=400)):
+            if not e["every"] and x in e["title"]:
+                return rest, dt.date.fromisoformat(e["day"]), x
+        from . import inside
+        from .letters import no_orders
+        days = []
+        for r in db.q("SELECT p.text FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 60", (inside._phrase(x),)) if len(x) > 1 and inside.ready(db) else ():
+            for ln in no_orders(r["text"])[0].splitlines():
+                if x in ln and (k := re.search(r"(20\d\d)\s*[年/.\-]\s*(\d{1,2})\s*[月/.\-]\s*(\d{1,2})", ln)):
+                    try:
+                        days.append(dt.date(int(k[1]), int(k[2]), int(k[3])))
+                    except ValueError:
+                        pass
+        days = sorted({d for d in days if d >= today})
+        return rest, days[0] if len(days) == 1 else None, x
+    if (m := _DAYS.search(user)) and m.start() > 0 and re.search(r"連續|總共|一共|為期|就好|為止|[吃擦換做]\s*[^，,]{0,2}$|，|,", user[:m.end()][m.start() - 1:]):
+        n = int(_cn(m["n"]) or 0) * (1 if m["u"] == "天" else 30 if "月" in m["u"] else 7)
+        if n > 0:
+            return (user[:m.start()] + user[m.end():]).strip("，, "), n, m[0].strip("，,、 ")
+    return None
 
 
 def between(db, a, b) -> list[dict]:
@@ -360,7 +400,10 @@ class Talk:
             for f in (self._move, self._cancel, self._many):
                 if got := f(user, now or dt.datetime.now()):
                     return got
-        r = parse(user, now)
+        end = until(self.db, user, now) if self.db is not None else None
+        r = parse(end[0], now) if end else None
+        if not r or "ask" in r:
+            end, r = None, parse(user, now)
         if not r:
             self.last = None                                    # 已經聊到別的，之後的「改成」就不是在講這個
             return "", []
@@ -370,6 +413,14 @@ class Talk:
         i = self.last = add(self.db, r, now)
         e = dict(self.db.one("SELECT * FROM events WHERE id=?", (i,)))
         text = f"好，{tell(r, (now or dt.datetime.now()).date())}提醒你「{r['title']}」。"
+        if end and r["every"]:
+            stop = r["at"].date() + dt.timedelta(days=end[1] - 1) if isinstance(end[1], int) else end[1]
+            if stop and stop >= r["at"].date():
+                self.db.run("UPDATE events SET until=?,note=? WHERE id=?", (stop.isoformat(), f"到 {stop.month} 月 {stop.day} 日為止", i))
+                e = dict(self.db.one("SELECT * FROM events WHERE id=?", (i,)))
+                text = text.rstrip("。") + f"，提醒到 {nice(stop, (now or dt.datetime.now()).date())}為止。"
+            else:
+                text += f"\n你說的「到{end[2]}」是哪一天，我找不到，所以會先一直提醒。跟我說不用了，我就停。"
         if r["guess"]:
             text += f"\n{r['guess']}{_say(r['at'].time())}，要改就說「改成幾點」。"
         return text, [{"type": "events", "rows": [{**e, "day": shown(e)}], "added": True}]
