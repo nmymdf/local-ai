@@ -520,7 +520,7 @@ class Main(QMainWindow):
         self.state.setText("正在看這台電腦的顯示卡…")
         base, prefer = self.base, self.db.get("model")
         def look(j):
-            return hardware.detect(base, prefer, Path(self.data_dir)) if base else None
+            return hardware.detect(base, prefer, Path(self.data_dir), models.shared(self.db, hardware.CATALOG, lambda: j.halt)) if base else None
         self.job(look, self._hw_ready, fail=lambda m: self.state.setText("基本功能模式"))
 
     def _hw_ready(self, c):
@@ -567,7 +567,7 @@ class Main(QMainWindow):
 
     def install_card(self, m):
         w = Card("裝上 AI 大腦")
-        w.v.addWidget(lab(f"現在只有基本功能。適合這台電腦的是「{m.title}」，要下載 {human(m.mib << 20)}，只要一次。", wrap=True))
+        w.v.addWidget(lab(f"現在只有基本功能。適合這台電腦的是「{m.title}」，要下載 {human(m.mib << 20)}，只要一次。" + ("這台電腦跑得動，但會比較慢。" if getattr(self.hw, "slow", False) else ""), wrap=True))
         w.v.addWidget(lab("1. 按「打開下載」，瀏覽器會開始下載。\n2. 下載完，回來按「我下載好了」。", wrap=True))
         msg = lab("我自己不上網，所以請瀏覽器下載。", "sub", True)
         w.v.addWidget(msg)
@@ -1479,7 +1479,7 @@ class Main(QMainWindow):
             if self.engine_error:
                 c.v.addWidget(lab("AI 沒有啟動的原因：" + self.engine_error, "bad", True))
             if h.better:
-                c.v.addWidget(lab(f"這台電腦跑得動更聰明的「{h.better.title}」，要下載 {human(h.better.mib << 20)}。", "sub", True))
+                c.v.addWidget(lab(f"這台電腦跑得動更聰明的「{h.better.title}」，要下載 {human(h.better.mib << 20)}。" + ("會比現在慢。" if h.slow else ""), "sub", True))
         else:
             c.v.addWidget(lab("還沒裝 AI 模型，目前用基本功能。", "sub", True))
         self.safe_v.addWidget(c)

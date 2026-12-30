@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import os
 import re
-from . import care, desk, expiry, hands, learn, practice, remind, revise, rules
+from . import care, desk, expiry, hands, hardware, learn, models, practice, remind, revise, rules
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -178,6 +178,7 @@ class Agent:
         self.db, self.engine, self.conv, self.scene, self.aloud = db, engine, None, "", False
         self._hint, self._docs, self._mail, self._proof, self._said, self._sys = "", False, False, [], "", ""
         self._asking, self._tail, self._doubt, self._advice, self._letter, self._before = False, "", False, False, False, ("", "", [])
+        self._facts, self._note = [], ""           # 請我寫信時，他交代要說的事
         self.tools = Toolbox(db)
         self.history: list[dict] = []
         self._names, self._plan_list = "", False
@@ -271,6 +272,9 @@ class Agent:
                 on_text(msg)
                 return self._finish(clean, msg)
         job, want = None, clean
+        if not self.scene and (msg := models.told(self.db, clean, hardware.CATALOG)):       # 「AI 模型在 D:\\模型」：和別的程式共用同一個檔
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and re.fullmatch(r"(小管家)?[，, ]*(早安|早啊|早|早上好|你早)[啊呀喔，, ]*(小管家)?[。！!~～ ]*", clean):
             msg, more = think.morning(self.db, self.name)
             for c in more:
@@ -308,6 +312,12 @@ class Agent:
         if not self.scene and (msg := self._change_plan(clean, on_card)):       # 「只要 2015 年的就好」
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not care.risky(clean) and (f := think.outlay(self.db, clean)):       # 「我一年的固定支出有哪些」
+            for c in f[1]:
+                on_card(c)
+            self.looked = 6
+            on_text(f[0])
+            return self._finish(clean, f[0])
         if not self.scene and (f := think.free(self.db, clean)):       # 「明天兩點還能約牙醫嗎」
             for c in f[1]:
                 on_card(c)
@@ -415,7 +425,7 @@ class Agent:
         name, text, f = got
         on_step("改稿子")
         try:
-            new, note = revise.work(self.engine, text, w["how"], name, stop)
+            new, note = revise.work(self.engine, text, w["how"], name, stop, self.db.get("name"))
         except LLMError as e:
             return self._finish(user, f"改到一半 AI 引擎出了問題，請再說一次。{e}")
         new = scrub(tw(new))[0]
@@ -607,6 +617,15 @@ class Agent:
                     continue
                 if bad:
                     text += f"\n（「{'」「'.join(bad[:4])}」我在資料裡對不到，請自己再核對一次。）"
+                if self._facts:
+                    src = "\n".join([known, *self._proof])
+                    gone, odd = think.unsaid(self._facts, text), think.twisted(text, src)
+                    if (gone or odd) and not fixed and step < self.MAX_STEPS - 2:
+                        fixed = True             # 漏了他要說的事，或換成別的意思：重寫一次
+                        why = (f"他要說的「{'」「'.join(gone[:3])}」沒有寫到。" if gone else "") + (f"「{'」「'.join(odd[:3])}」不是他說的，不要寫。" if odd else "")
+                        msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": f"（系統檢查：{why}請重寫一次，直接給內容，不要提到這次檢查。）"}]
+                        continue
+                    self._note = (f"（你交代的「{'」「'.join(g)}」我好像沒寫清楚，請看一下。）" if (g := think.unsaid(self._facts, text, 0.15)) else "") + (f"（裡面的「{'」「'.join(odd[:3])}」你沒有說過，請看一下對不對。）" if odd else "")
                 if found:
                     text = think.right_week(text, found)
                     text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not think.mixed_up(s, found)).strip()
@@ -618,7 +637,11 @@ class Agent:
                     text = "這件事我這裡沒有記錄：我們的對話、行事曆、看得懂的文件" + ("和信" if self.db.one("SELECT 1 FROM boxes") else "") + "裡都沒看到，我不能亂猜。\n知道是哪一份文件的話，跟我說檔名，我去讀給你聽。"
                     on_text(text)
                     return text
-                return self._check(text, planned, show, last)
+                text = self._check(text, planned, show, last)
+                if self._facts and self._note:
+                    text += "\n\n" + self._note
+                    on_text(text)
+                return text
             msgs.append({"role": "assistant", "content": r["text"] or "", "tool_calls": [
                 {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["raw"] if c["args"] is not None else "{}"}}
                 for c in r["calls"]]})
@@ -668,6 +691,7 @@ class Agent:
         """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
         en = bool(re.search(r"[A-Za-z]{2,}[ ,.!?']+[A-Za-z]|^\W*(hi|hello|hey|yes|no|ok|okay|thanks?|bye|please|sorry|why|what|how|who|when|where)\b", user, re.I)) and not re.search(r"[\u4e00-\u9fff]", user)
         self._names, self._hint, self._docs, self._mail, self._advice, self._letter = "", "", False, False, False, False
+        self._facts, self._note = [], ""
         if self.scene and not worry:
             return practice.HELP if re.search(r"[\u4e00-\u9fff]", user) else ""
         said = [m["content"] for m in self.history if m["role"] == "user"]
@@ -684,6 +708,9 @@ class Agent:
             self._docs, self._mail = False, False
             hint = "\n\n（提示：這是請你幫他想一份清單，不是查行事曆。直接列八到十二項具體的事，一項一行，照先後順序，不要用工具。）"
         if self._letter:
+            self._facts = think.to_say(user)
+            if self._facts:
+                hint += "\n\n（他要說的事：" + "；".join(self._facts) + "。每一件都要寫到，事情和動作照他的話講，不要換成別的，也不要加他沒說的要求。）"
             hint += "\n\n（提示：直接寫內容。他沒告訴你的事不要編，例如做了什麼、要帶什麼、送什麼；不確定的地方用〔〕留空。）"
         if not worry and not self._letter and (last := self._last_files()):       # 上一題找到的檔名要讓它看得到，不然它會自己編
             names = "、".join(dict.fromkeys(no_orders(scrub(r["name"])[0])[0][:40] + (f"（{r['taken'][:4]} 年）" if r.get("taken") else "") for r in last[:6]))

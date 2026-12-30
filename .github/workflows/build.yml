@@ -1,7 +1,7 @@
 name: windows        # 平常只測試，不打包。Archie 12/29：還沒完整以前不要打包。要打包時才手動執行（workflow_dispatch）
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']      # 工作分支也要在 Windows 上測；截圖只有 main 才發布
   workflow_dispatch:
 permissions:
   contents: write
@@ -81,7 +81,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: python tests/win_voice.py dist/LocalButler/LocalButler.exe vmodels/voice shots/voice
       - name: Publish
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         shell: bash
         run: |
           mkdir -p out && cp -r shots out/ 2>/dev/null || echo none > out/none.txt

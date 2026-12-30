@@ -356,8 +356,10 @@ ALL = (2614, 5417, 16163)
 
 
 @pytest.mark.parametrize("who,vram,free,ram,have,want,mode,better", [
-    ("現在的 1050 Ti", 4096, 3500, 32000, ALL, "4B", "全部在顯示卡", None),
-    ("1050 Ti 開著很多視窗", 4096, 2600, 32000, ALL, "4B", "一部分在顯示卡", None),
+    ("現在的 1050 Ti", 4096, 3500, 32000, ALL, "9B", "大部分用處理器", None),       # Archie 12/30 決定：統一用 9B，不自己換小的
+    ("1050 Ti，還沒裝", 4096, 3500, 32000, (), None, "", "9B"),
+    ("1050 Ti，只有舊的 4B", 4096, 3500, 32000, (2614,), "4B", "全部在顯示卡", "9B"),
+    ("1050 Ti 開著很多視窗", 4096, 2600, 32000, ALL, "9B", "大部分用處理器", None),
     ("RTX 2000 Ada / 5060 Ti 16G，只有舊模型", 16380, 15300, 32000, (2614,), "4B", "全部在顯示卡", "26B"),
     ("5060 Ti 16G，都有", 16311, 15300, 32000, ALL, "26B", "一部分在顯示卡", None),
     ("8G 卡", 8192, 7400, 16000, (2614,), "4B", "全部在顯示卡", "9B"),
@@ -428,6 +430,39 @@ def test_only_recommend_smooth_models():
     from butler import hardware as h
     assert "4B" in h.choose([("cpu", "b", [])], 16378, []).better.file
     assert h.choose([("cpu", "b", [])], 5000, []).better is None
+
+
+def test_says_when_the_standard_model_will_be_slow():
+    from butler import hardware as h
+    small, big = h.GPU("CUDA0", "GTX 1050 Ti", 4096, 3500), h.GPU("CUDA0", "RTX", 12288, 11500)
+    c = h.choose([("cuda12", "a", [small])], 32000, []); assert c.better.file == h.STANDARD and c.slow
+    c = h.choose([("cuda12", "a", [big])], 32000, []); assert not c.slow
+    c = h.choose([("cuda12", "a", [small])], 32000, _models(None, 5417)); assert c.speed == "會比較慢" and c.better is None and not c.slow
+
+
+def test_shared_model_is_read_in_place(tmp_path):
+    """和別的程式共用同一個模型檔：只讀、不複製；要核對過是官方的才用。"""
+    from butler import hardware as h, models
+    from butler.agent import Agent
+    from butler.db import DB
+    data = os.urandom(3 << 20); m = _toy(data); cat = [m, m]; db = DB(tmp_path / "x.db")
+    d = tmp_path / "共用 模型"; d.mkdir(); f = d / m.file; f.write_bytes(data); base = tmp_path / "base"; e = base / "engine" / "cpu"; e.mkdir(parents=True); (e / "llama-server").write_text("x")
+    assert models.shared(db, cat[:1]) == [] and "沒有看到" in models.told(db, f"AI 模型放在 {tmp_path}", cat)
+    assert "記住了" in models.told(db, f"AI 模型在 {d}", cat) and db.get("model_at") == str(f)
+    assert "記住了" in models.told(db, f"模型用 {f} 這個", cat)
+    got = models.shared(db, cat[:1]); assert got == [f] and h.detect(base, "", tmp_path / "home", got).model == str(f)
+    n = []; real = models._sum; models._sum = lambda *a: n.append(1) or real(*a)
+    try:
+        models.shared(db, cat[:1]); assert not n                       # 核對過就不用每次重算
+        f.write_bytes(bytes([data[0] ^ 1]) + data[1:]); os.utime(f, (1, 1)); assert models.shared(db, cat[:1]) == [] and n      # 被換掉了就不用
+    finally:
+        models._sum = real
+    assert list(d.iterdir()) == [f] and not (tmp_path / "home").exists()
+    db.set("model_at", ""); f.write_bytes(data)                        # 沒說位置，但掃描硬碟時看過
+    from butler import scan
+    scan.scan(db, d); assert models.shared(db, cat[:1]) == [f]
+    for x in ("這台車是什麼模型", "模型飛機放在哪裡", "幫我找 3D 模型的檔案", "把模型照片放到 旅遊/日本"): assert models.told(db, x, cat) == "", x
+    assert "沒有看到認得的模型檔" in Agent(db).ask(f"AI 模型在 {tmp_path}")
 
 
 def _toy(data):

@@ -370,6 +370,36 @@ def look_up(db, user):
     return res, cards
 
 
+_REGULAR = re.compile(r"(固定|每個?月|每年|一年|一個月|平常|例行)的?.{0,8}(支出|開銷|開支|花費|要繳的錢)")
+_EVERY = (("每年", re.compile(r"年繳|年費|每年|一年.{0,4}(費|元)")), ("每月", re.compile(r"月繳|月費|每個?月|月租|管理費|停車費")), ("單張帳單", re.compile(r"應繳(總?額|金額)|本期.{0,6}(金額|應繳)")))
+
+
+def outlay(db, user) -> tuple[str, list] | None:
+    """「我一年的固定支出有哪些」：把文件裡寫了每年、每月金額的那幾行全部列出來。小模型只會看到第一種就停。"""
+    if not _REGULAR.search(user) or not re.search(r"哪些|什麼|列|多少|整理|算", user) or len(user) > 30 or re.search(r"怎麼|如何|建議|應該|省|記住|平均|一般人|他|她", user) or not inside.ready(db):
+        return None
+    q = " OR ".join(inside._phrase(w) for w in ("年繳", "年費", "每年", "月繳", "月費", "每月", "每個月", "月租", "管理費", "停車費", "應繳金額", "應繳總額", "本期應繳"))
+    got, files, seen = {k: [] for k, _ in _EVERY}, {}, set()
+    for r in db.q("SELECT p.file,p.text FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 2000", (q,)):
+        f = db.one("SELECT * FROM files WHERE id=? AND locked=''", (r["file"],))
+        for s in re.split(r"[\n。；;]", no_orders(r["text"])[0]) if f else ():
+            s = re.sub(r"\s+", " ", s).strip(" ・-，,")
+            if not re.search(r"\d[\d,]*\s*元", s) or (k := next((k for k, rx in _EVERY if rx.search(s)), None)) is None or (f["name"], s) in seen:
+                continue
+            seen.add((f["name"], s))
+            got[k].append((f, s[:50] + ("…" if len(s) > 50 else "")))
+            files[f["id"]] = f
+    if not files:
+        return None
+    out = ["我把文件裡寫到固定金額的地方都列出來了："]
+    for k, rows in got.items():
+        if rows:
+            out.append(f"{k}：\n" + "\n".join(f"・{os.path.splitext(f['name'])[0][:24]}　{s}" for f, s in rows[:12]) + (f"\n・還有 {len(rows) - 12} 筆" if len(rows) > 12 else ""))
+    out.append("租金是你收的還是付的，我分不出來，請自己看一下。沒有存成文件的（例如信用卡自動扣款），我看不到。")
+    fs = list(files.values())
+    return "\n\n".join(out), [{"type": "files", "total": len(fs), "bytes": sum(f["size"] for f in fs), "rows": [dict(f) for f in fs[:50]]}]
+
+
 # ---------------------------------------------------------------- 每個數字都要有依據
 _CN = dict(zip("零〇一二兩三四五六七八九", (0, 0, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9)))
 _N = r"(?:\d[\d,]*(?:\.\d+)?|[零〇一二兩三四五六七八九十百千]+)"
@@ -552,6 +582,54 @@ def no_proof(answer, evidence) -> list[str]:
     near = dt.date.today().year
     years = {y for y in re.findall(r"((?:19|20)\d\d)\s*年", answer) if y not in evidence and abs(int(y) - near) > 0 and int(y) != near + 1}
     return made_up_files(answer, evidence) + [f"{y} 年" for y in sorted(years)] + out + sorted(p for p in a["phones"] - e["phones"] if p not in raw)
+
+
+# ---------------------------------------------------------------- 寫信、改稿：他說的事一件都不能少，也不能換成別的意思
+_STYLE = re.compile(r"^(不要|不用|別|請|要|可以)?(太|再|很)?[^，。]{0,4}(肉麻|正式|客氣|禮貌|口語|簡短|短|長|親切|溫暖|幽默|活潑|白話|字|句)[^，。]{0,3}$|存成|存檔|寫成|用(中|英|日)文|語氣|口氣|^(謝謝|麻煩)(你|了)?$")
+_KIN = ((r"我(的)?(媽媽|母親|媽)|家母", "媽媽"), (r"我(的)?(爸爸|父親|爸)|家父", "爸爸"), (r"我(的)?(太太|老婆|妻子)|內人", "太太"), (r"[他她妳您]", "你"), (r"沒辦法|無法|不能", "不能"), (r"期間|這段時間|的時候", "期間"), (r"\s", ""))
+
+
+def _flat(t) -> str:
+    for a, b in _KIN:
+        t = re.sub(a, b, t)
+    return inside.norm(t)
+
+
+def to_say(user) -> list[str]:
+    """「寫信給管委會，說電梯停用期間我媽媽行動不便，想登記爬梯機」→ 他要說的兩件事。"""
+    m = re.search(r"(?:[，,]|跟(?:他|她)們?|告訴(?:他|她|對方)們?|內容(?:是|要)?)\s*(?:就)?(?:說|寫|告訴(?:他|她|對方)們?|提到|表示|是)?\s*[：:，,]?(.+)$", user, re.S)
+    if not m or not re.search(r"說|告訴|內容|提到|表示", user):
+        return []
+    return [p for x in re.split(r"[，,。；;！!\n]|然後|還有|以及", m[1]) if len(p := re.sub(r"^(說|也|並|並且|而且|另外)", "", x.strip())) >= 4 and not _STYLE.search(p)][:8]
+
+
+def _kept(fact, text) -> float:
+    g = {fact[i:i + 2] for fact in [re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]|我們?|想要?|希望|因為|所以|可以|一下|的|了|會|要|請", " ", _flat(fact))] for i in range(len(fact) - 1)}
+    g = {x for x in g if " " not in x}
+    t = _flat(text)
+    return sum(x in t for x in g) / len(g) if g else 1.0
+
+
+def unsaid(facts, text, least=0.34) -> list[str]:
+    """他要說、信裡卻幾乎找不到的事。換句話說沒關係，整件不見才算。"""
+    return [f for f in facts if _kept(f, text) < least]
+
+
+# 換了這些詞，意思就變了：登記爬梯機 → 登記「安裝」爬梯機
+_ACTS = ("安裝", "拆除", "維修", "修理", "更換", "購買", "租用", "賠償", "補償", "退費", "退款", "檢舉", "投訴", "提告", "解約", "取消", "延期", "改期", "停繳", "付費")
+_STATE = re.compile(r"([\u4e00-\u9fff]{2})(?:也|都|全|已經?|又|就|突然|整個|完全|全部)*(壞|故障|漏水|受傷|生病|過世|遺失|弄丟|不見|倒閉|受損|損壞)")
+
+
+def twisted(text, source) -> list[str]:
+    """寫出來的話裡，他沒說過的動作（安裝、賠償……），或把這件事安到別的東西上（食物壞了 → 冰箱壞了）。"""
+    out = [w for w in _ACTS if w in text and w not in source]
+    broken = lambda s: "壞" if s in ("壞", "故障", "受損", "損壞") else "丟" if s in ("遺失", "弄丟", "不見") else s
+    had = {(m[1], broken(m[2])) for m in _STATE.finditer(source)}
+    kinds = {b for _, b in had}
+    for m in _STATE.finditer(text):
+        if broken(m[2]) in kinds and m[1] in source and (m[1], broken(m[2])) not in had:
+            out.append(m[0])
+    return list(dict.fromkeys(out))
 
 
 # ---------------------------------------------------------------- 做不到的事，不准說做得到

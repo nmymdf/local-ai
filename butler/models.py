@@ -58,3 +58,69 @@ def install(src: Path, m, home: Path, progress=lambda a, b: None, stop=lambda: F
     if not dst.exists():
         os.rename(tmp, dst)
     return dst
+
+
+# ---------------------------------------------------------------- 和別的程式共用同一個模型檔（只讀，不複製、不搬）
+def _sum(p, stop=lambda: False) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        while b := f.read(8 << 20):
+            if stop():
+                return ""
+            h.update(b)
+    return h.hexdigest()
+
+
+def genuine(db, p: Path, m, stop=lambda: False) -> bool:
+    """是不是官方那一個檔。檔案很大，核對過就記住；大小或時間變了才重新核對。"""
+    try:
+        st = p.stat()
+        if abs((st.st_size >> 20) - m.mib) > 1:
+            return False
+        key, mark = "model_ok:" + str(p), f"{st.st_size}|{st.st_mtime_ns}|{m.sha256}"
+        if db.get(key) == mark:
+            return True
+        if _sum(p, stop) != m.sha256:
+            return False
+    except OSError:                                        # 外接硬碟沒插、沒有權限
+        return False
+    db.set(key, mark)
+    return True
+
+
+def shared(db, catalog, stop=lambda: False) -> list[Path]:
+    """他說過的位置，加上掃描硬碟時看到的，找出已經有的模型檔，就不用再下載一次。"""
+    out = []
+    for m in catalog:
+        at = [db.get("model_at")] if os.path.basename(db.get("model_at").replace("\\", "/")).lower() == m.file.lower() else []
+        at += [r["path"] for r in db.q("SELECT path FROM files WHERE name=? COLLATE NOCASE ORDER BY id LIMIT 5", (m.file,))]
+        if p := next((Path(x) for x in at if genuine(db, Path(x), m, stop)), None):
+            out.append(p)
+    return out
+
+
+_AT = re.compile(r"(模型|大腦|gguf)", re.I)
+_PATH = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/][^\n「」\"<>|?*]*|\\\\[^\n「」\"<>|?*]+|(?<![\w/])/[^\n「」\"<>|?*]+")
+
+
+def told(db, user, catalog) -> str:
+    """「AI 模型在 D:\\模型\\Qwen3.5-9B-Q4_K_M.gguf」：記住位置。說資料夾也可以。不是在說這件事就回傳空字串。"""
+    if not _AT.search(user) or not re.search(r"在|用|放|位置|路徑|共用", user) or not (g := _PATH.search(user)):
+        return ""
+    names = {m.file.lower(): m for m in catalog}
+    said = re.sub(r"(這裡|裡面|這個資料夾|資料夾|那裡|裡)?[，。！!、 ]*$", "", g[0]).strip()
+    if m := re.search(r"\.gguf", said, re.I):
+        said = said[:m.end()]
+    p = Path(said)
+    try:
+        found = [x for x in (sorted(p.iterdir()) if p.is_dir() else [p]) if x.name.lower() in names and x.is_file()]
+    except OSError:
+        found = []
+    if not found:
+        return f"我在「{said}」沒有看到認得的模型檔。檔名要是「{catalog[1].file}」，請再看一下位置對不對。"
+    best = max(found, key=lambda x: names[x.name.lower()].smart)
+    m = names[best.name.lower()]
+    if abs((best.stat().st_size >> 20) - m.mib) > 1:
+        return f"「{best.name}」的大小不對，可能沒有下載完，我先不用。"
+    db.set("model_at", str(best))
+    return f"記住了，以後就用這一個：「{best}」。我只會讀它，不會複製、也不會搬動。\n把小管家關掉再打開，核對過是官方的檔案就會開始用；第一次核對要等一下。"

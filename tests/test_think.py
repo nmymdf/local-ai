@@ -509,3 +509,29 @@ def test_table_from_papers_is_looked_up(papers, tmp_path, monkeypatch):
 def test_before_a_trip_is_common_sense(papers):
     from butler.agent import Agent
     e = Script("關瓦斯\n關水"); Agent(papers[0], e).ask("我要出國五天，出門前家裡要檢查什麼？"); assert "八到十二項" in str(e.saw) and "程式已經照他的話" not in str(e.saw)
+
+
+def test_letter_says_what_he_asked_and_nothing_else(tmp_path):
+    """「想登記爬梯機」不可以寫成「登記安裝爬梯機」；他交代的事不可以漏。"""
+    from butler import think as th
+    from butler.agent import Agent
+    from butler.db import DB
+    ask_ = "幫我寫一封信給管委會，說電梯停用期間我媽媽行動不便，想登記爬梯機"
+    f = th.to_say(ask_); assert f == ["電梯停用期間我媽媽行動不便", "想登記爬梯機"] and th.to_say("幫我寫一段話給女兒，說我們很想她，過年等她回來，不要太肉麻") == ["我們很想她", "過年等她回來"]
+    assert not th.to_say("幫我寫一段給老朋友的新年祝福") and not th.unsaid(f, "電梯停用期間，家母行動不便，希望登記使用爬梯機。") and th.unsaid(f, "您好，祝順心。") == f
+    good = "您好：\n電梯停用期間，我媽媽行動不便，想登記爬梯機。\n謝謝。"
+    e = Script("您好：\n電梯停用期間，我媽媽行動不便，想登記安裝爬梯機。", good); r = Agent(DB(tmp_path / "a.db"), e).ask(ask_); assert "安裝" not in r and "登記爬梯機" in r and "你沒有說過" not in r
+    e = Script(good); r = Agent(DB(tmp_path / "b.db"), e).ask(ask_); assert "請看一下" not in r
+    e = Script("您好：\n祝順心。", "您好：\n祝順心。"); r = Agent(DB(tmp_path / "c.db"), e).ask(ask_); assert "好像沒寫清楚" in r        # 寫不好就老實說
+
+
+def test_regular_spending_lists_every_paper(tmp_path):
+    from butler import inside, scan, think as th
+    from butler.agent import Agent
+    from butler.db import DB
+    d = tmp_path / "碟"; d.mkdir(); w = lambda n, t: (d / n).write_text(t, encoding="utf-8")
+    w("車險.txt", "汽車保險單\n年繳保費 13,960 元"); w("醫療險.txt", "住院醫療\n年繳保費 21,500 元"); w("電費.txt", "電費通知\n應繳金額 2,340 元"); w("租約.txt", "承租人：陳小姐\n每月租金 18,000 元\n押金 36,000 元"); w("日記.txt", "今天花 200 元吃飯")
+    db = DB(tmp_path / "x.db"); scan.scan(db, d); inside.build(db); c = []
+    r = Agent(db).ask("我一年的固定支出有哪些？", on_card=c.append)
+    assert all(x in r for x in ("13,960", "21,500", "2,340", "18,000", "分不出來")) and "36,000" not in r and "200 元" not in r and c[0]["total"] == 4
+    for q in ("我想減少每個月的開銷，你有什麼建議", "一般人一年的開銷多少", "這個月花了多少電費"): assert th.outlay(db, q) is None, q

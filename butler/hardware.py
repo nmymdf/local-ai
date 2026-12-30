@@ -30,14 +30,16 @@ class Model:
 
 _HF = "https://huggingface.co/unsloth/{}/resolve/main/{}"
 CATALOG = [
-    Model("Qwen3.5-4B-Q4_K_M.gguf", "標準（Qwen3.5 4B）", 2614, 2, url=_HF.format("Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf"),
+    Model("Qwen3.5-4B-Q4_K_M.gguf", "輕便（Qwen3.5 4B）", 2614, 2, url=_HF.format("Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf"),
           sha256="00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
-    Model("Qwen3.5-9B-Q4_K_M.gguf", "進階（Qwen3.5 9B）", 5417, 3, url=_HF.format("Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf"),
+    Model("Qwen3.5-9B-Q4_K_M.gguf", "標準（Qwen3.5 9B）", 5417, 3, url=_HF.format("Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf"),
           sha256="03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"),
     Model("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", "最聰明（Gemma 4 26B）", 16163, 4, True,
           _HF.format("gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"),
           "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"),
 ]
+# Archie 12/30：統一用這一個，和紫微斗數、影音工坊共用。小顯卡也用它，慢就老實說，不自己換小的
+STANDARD = CATALOG[1].file
 _DEV = re.compile(r"^\s*(\w+): (.+?) \((\d+) MiB, (\d+) MiB free\)", re.M)
 
 
@@ -94,6 +96,7 @@ class Choice:
     mode: str = ""                 # 全部在顯示卡／一部分在顯示卡／只用處理器
     args: list[str] = field(default_factory=list)
     better: Model | None = None    # 這台跑得動、但還沒下載的更聰明模型
+    slow: bool = False             # better 裝了跑得動，但會慢
     speed: str = ""
 
 
@@ -127,10 +130,15 @@ def choose(gpus_by_engine, ram, models: list[Path], prefer="") -> Choice:
     elif gpus_by_engine:
         c.engine, c.exe, _ = gpus_by_engine[-1]
     size = lambda p: p.stat().st_size >> 20
+
+    def fine(name, mib, moe):
+        """幾分順。有顯示卡的電腦，標準模型只要放得下就算「可以」。"""
+        lv = rate(mib, moe, c.gpu, ram)[0]
+        return 2 if lv == 1 and c.gpu and name.lower() == STANDARD.lower() else lv
     known = {m.file.lower(): m for m in CATALOG}
     def score(p):
         m = known.get(p.name.lower())
-        lv, _ = rate(size(p), bool(m and m.moe), c.gpu, ram)
+        lv = fine(p.name, size(p), bool(m and m.moe))
         # 聊天要順：先看順不順（到「可以」就夠），再看聰明
         return (min(lv, 2), (m.smart if m else 2), size(p))
     ok = [p for p in models if score(p)[0] > 0]
@@ -138,22 +146,26 @@ def choose(gpus_by_engine, ram, models: list[Path], prefer="") -> Choice:
     if pick:
         m = known.get(pick.name.lower())
         lv, c.mode = rate(size(pick), bool(m and m.moe), c.gpu, ram)
-        c.speed = {3: "很順", 2: "可以", 1: "很慢，適合晚上慢慢跑"}[lv]
+        c.speed = {3: "很順", 2: "可以", 1: "會比較慢" if pick.name.lower() == STANDARD.lower() else "很慢，適合晚上慢慢跑"}[lv]
         c.model = str(pick)
     have = {p.name.lower() for p in models}
     now = known.get(Path(c.model).name.lower()).smart if c.model and Path(c.model).name.lower() in known else 0
     up = [m for m in CATALOG if m.file.lower() not in have and m.smart > now]
-    up = [m for m in up if rate(m.mib, m.moe, c.gpu, ram)[0] >= 2]          # 只推薦跑得順的
+    up = [m for m in up if fine(m.file, m.mib, m.moe) >= 2]          # 只推薦跑得順的，和標準模型
     c.better = max(up, key=lambda m: m.smart) if up else None
+    c.slow = bool(c.better) and rate(c.better.mib, c.better.moe, c.gpu, ram)[0] < 2
     if c.gpu:
         # 讓引擎自己把顯示卡塞滿，剩下放記憶體；小卡少留一點空間，才不會浪費
         c.args = ["--device", c.gpu.dev, "--fit", "on", "--fit-target", str(512 if c.gpu.total < 6 * GB else 1024)]
     return c
 
 
-def detect(base: Path, prefer="", home: Path | None = None) -> Choice:
+def detect(base: Path, prefer="", home: Path | None = None, shared=()) -> Choice:
+    """shared：放在別的地方、和其他程式共用的模型檔（models.shared 找到並核對過的）。"""
     models = [p for d in (base / "models", *([Path(home) / "models"] if home else [])) if d.is_dir()
               for p in d.glob("*.gguf") if "mmproj" not in p.name.lower()]
+    here = {p.name.lower() for p in models}
+    models += [p for p in map(Path, shared) if p.name.lower() not in here and p.is_file()]
     return choose([(k, e, _ask(e)) for k, e in engines(base)], ram_mib(), models, prefer)
 
 
