@@ -48,3 +48,17 @@ def test_cancel_deadline_can_be_reminded(db):
 
 
 def test_say_it_in_japanese(): assert think.translate_to("用日文跟飯店說我們會晚一點到，大概晚上八點") == "日文" and not think.translate_to("我用英文名字")
+
+
+def test_tax_rules_are_the_checked_ones(db):
+    from butler import care
+    a = Agent(db, None); r = a.ask("報稅是什麼時候？幫我提醒"); e = db.one("SELECT * FROM events"); assert "5 月 1 日到 5 月 31 日" in r and e["day"].endswith("-05-01") and e["day"] > T.isoformat() and "記好了" in r
+    x = care.right_tax("捐款跟醫療費加起來多少？可以抵稅嗎？", "捐款 6,000 元，醫療費 41,300 元，加起來 47,300 元。\n\n醫療費本身不能直接抵稅。建議諮詢會計師。")
+    assert x.startswith("捐款 6,000 元") and "47,300" in x and "不能直接抵稅" not in x and "0800-000-321" in x and "保險已經賠的" in x
+    assert care.right_tax("今天如何", "稅很重。") == "稅很重。" and not care.tax_when("報稅的資料放在哪裡")
+
+
+def test_passport_rule_is_not_overstated():
+    from butler import care
+    x = care.passport("我跟太太的護照出國都還能用嗎？", "太太的護照只剩 3 個月，很多國家要求護照效期要剩六個月以上，可能會被擋在機場。你們要去大阪。")
+    assert "擋在機場" not in x and "日本沒有規定" in x and care.passport("", "護照 2031 年到期。") == "護照 2031 年到期。"

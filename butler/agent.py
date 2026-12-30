@@ -253,6 +253,18 @@ class Agent:
         if care.dose(clean):
             on_text(care.DOSE)
             return self._finish(clean, care.DOSE)
+        if not self.scene and care.tax_when(clean):
+            msg = care.TAX_DAY
+            if re.search(r"提醒|記", clean):
+                t = dt.date.today()
+                day = dt.date(t.year + (t >= dt.date(t.year, 5, 1)), 5, 1).isoformat()
+                if not self.db.one("SELECT 1 FROM events WHERE day=? AND title='報稅（5 月底前）'", (day,)):
+                    self.db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,'','報稅（5 月底前）','','準時','',?)", (day, dt.datetime.now().strftime(remind.F)))
+                on_card({"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE day=? AND title='報稅（5 月底前）'", (day,)))], "added": True})
+                msg += f"\n我記好了，{think.nice(dt.date.fromisoformat(day))}會提醒你報稅。"
+                self.looked = 6
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and care.scam(clean):
             on_text(care.SCAM)
             return self._finish(clean, care.SCAM)
@@ -1131,6 +1143,7 @@ class Agent:
             text = think.cannot(think.right_age(text, self._known()))
             text = think.just_listen(self._said, think.no_inside_names(text))
             text = re.sub(r"[^。！？\n]*系統(提示|檢查|告訴)我[^。！？\n]*[。！？]?\s*", "", text) or text          # 程式跟它說的話，他看不到也不用知道
+            text = care.passport(self._said, care.right_tax(self._said, text))
             text = think.yearly_more(self._said, text) or text
             text = re.sub(r"(?m)^\s*(?:看來|目前)?[^。\n]{0,8}電腦裡沒有(?:這份|這張|相關的?)清單[^。\n]*。\s*(?=\S)", "", text) if self._plan_list else text
             text = re.sub(r"(那(麼)?)?(我)?(先)?(就)?(按照?|依照?|根據)(你|您)?(給|提供)的?(我)?的?提示[，,]\s*(我)?(先)?", "我", text)       # 提示是程式給它的，不是他給的
