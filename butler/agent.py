@@ -960,6 +960,10 @@ class Agent:
             text = think.right_year(text, "\n".join(self._proof))
             if self._letter and not re.search(r"附件|附上|檢附", self._said):
                 text = re.sub(r"[^。！？\n]*(附件|檢附|隨信附|附上)[^。！？\n]*[。！？]?", "", text)      # 他沒有要附東西，信裡不可以寫「請見附件」
+            if self._letter:                                   # 「〔這裡可以加一句…〕」是說明，不是信；留給他選的〔可以／不行〕、〔時間〕不動
+                text = re.sub(r"(?m)^[ 　]*[\[〔【（(](?:這裡|此處|可以|可|請|如果|視情況|例如)[^\]〕】）)\n]{6,}[\]〕】）)][ 　]*\n?", "", text)
+                text = re.sub(r"(?:爸爸?|父親?)\s*[/／或]\s*(?:媽媽?|母親?)(?=\s*(?:敬上|上|筆|字|$))", self.db.get("name") or "爸爸/媽媽", text)
+                text = re.sub(r"\n{3,}", "\n\n", text)
             if self._letter and self.name:
                 text = re.sub(r"[\[〔【（(](你|您)的(名字|姓名|稱呼)[\]〕】）)]", self.name, text)
             if self._letter:                                   # 信尾署名用他的名字：小模型會自己翻譯成別的

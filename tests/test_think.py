@@ -605,3 +605,19 @@ def test_a_notice_in_the_mail_counts_as_something_next_week():
     from butler.agent import Agent
     db = W.world(); r = Agent(db).ask("下週有什麼事？"); assert "停水通知" in r and "管委會的信" in r and "有 5 件事" in r and "國泰" not in r and "三折" not in r
     assert "停水" not in Agent(db).ask("最近有什麼帳單要繳？")
+
+
+def test_letter_has_no_instructions_left_in_it(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    db = DB(tmp_path / "x.db"); db.set("name", "Archie")
+    r = Agent(db, Script("女兒：\n\n過年等你回來。\n\n〔這裡可以加一句你原本想對她說的話，例如：家裡都準備好了。〕\n\n爸爸/媽媽 敬上")).ask("幫我寫一封短短的信給女兒，說過年等她回來")
+    assert "〔" not in r and "爸爸/媽媽" not in r and r.rstrip().endswith("Archie 敬上") and "過年等你回來" in r
+    r = Agent(db, Script("您好：\n那天我〔可以／不行〕到。\n〔時間〕見。")).ask("幫我寫一封信給老王，說聚餐的事"); assert "〔可以／不行〕" in r and "〔時間〕" in r
+
+
+def test_landlord_leads_to_the_lease(tmp_path):
+    from butler import inside, scan
+    from butler.db import DB
+    d = tmp_path / "碟"; d.mkdir(); (d / "租約.txt").write_text("房屋租賃契約\n出租人：林先生 電話 0912-345-678", encoding="utf-8"); (d / "車.txt").write_text("汽車保險單\n客服電話 0800-024-024", encoding="utf-8")
+    db = DB(tmp_path / "x.db"); scan.scan(db, d); inside.build(db); assert "租約.txt" in str(th.look_up(db, "我的房東電話是幾號？")[0]["文件"])

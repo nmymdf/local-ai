@@ -5,7 +5,6 @@ import calendar
 import datetime as dt
 import os
 import re
-from . import guard
 from .letters import no_orders
 from .sensitive import scrub
 
@@ -176,8 +175,8 @@ def hear(db, user, now=None) -> tuple[str, list] | None:
     if not m or len(user) > 200 or re.search(r"怎麼|如何|什麼|為何|可不可以|能不能|不要|別|[嗎？?]", user) or not re.search(r"\.ics|行事曆|日曆", user, re.I) or not re.search(r"\.ics|匯入|導入", user, re.I):
         return None
     path = re.search(r"(?<![A-Za-z])[A-Za-z]:[\\/][^\n\"<>|?*]*?\.ics|(?<![\w/])/[^\n\"<>|?*]*?\.ics", user, re.I)
-    if path:
-        found = [path[0]] if os.path.isfile(path[0]) and not guard.system_reason(path[0]) else []
+    if path:                                                 # 他自己指名的 .ics，只讀不動
+        found = [path[0]] if os.path.isfile(path[0]) else []
     else:
         rows = [r for r in db.q("SELECT path,name FROM files WHERE ext='.ics' AND locked='' ORDER BY mtime DESC") if os.path.isfile(r["path"])]
         name = re.search(r"([^\s「」『』，,\\/]+)\.ics", user, re.I)
