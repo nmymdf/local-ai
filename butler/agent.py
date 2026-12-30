@@ -942,7 +942,7 @@ class Agent:
             self._facts = think.to_say(user)
             if self._facts:
                 hint += "\n\n（他要說的事：" + "；".join(self._facts) + "。每一件都要寫到，事情和動作照他的話講，不要換成別的，也不要加他沒說的要求。）"
-            hint += "\n\n（提示：直接寫內容。他沒告訴你的事不要編，例如做了什麼、要帶什麼、送什麼；不確定的地方用〔〕留空。" + ("這是要站在台上唸的，用講話的口氣，短句。他沒說大家幾歲、是哪一種學校，就不要寫；不要在前面先算給他聽。" if re.search(r"開場白|致詞|講稿", user) else "") + "）"
+            hint += "\n\n（提示：直接寫內容。他沒告訴你的事不要編，寧可寫短一點；不確定的地方用〔〕留空。" + ("這是要站在台上唸的，用講話的口氣，短句。他沒說大家幾歲、是哪一種學校，就不要寫；不要在前面先算給他聽。" if re.search(r"開場白|致詞|講稿", user) else "") + "）"
         if not worry and not self._letter and (last := self._last_files()):       # 上一題找到的檔名要讓它看得到，不然它會自己編
             names = "、".join(dict.fromkeys(no_orders(scrub(r["name"])[0])[0][:40] + (f"（{r['taken'][:4]} 年）" if r.get("taken") else "") for r in last[:6]))
             self._names = names
