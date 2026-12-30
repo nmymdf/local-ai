@@ -692,6 +692,8 @@ def no_proof(answer, evidence) -> list[str]:
     out += [f"{h or 12} 點{f' {n} 分' if n else ''}" for h, n in sorted(a["times"] - e["times"])]
     ns = sorted(e["nums"])[:60]
     fine = set(ns) | {round(x + y, 4) for x in ns for y in ns} | {round(abs(x - y), 4) for x in ns for y in ns} | {round(sum(ns), 4)}
+    if re.search(r"一年|每年|年繳|\*\s*12|12\s*個月", answer):         # 每月的錢乘十二，是算出來的，不是編的
+        fine |= {round(x * 12, 4) for x in list(fine)}
     out += [f"{x:,.10g}" for x in sorted(a["nums"] - fine) if not (1900 < x < 2100) and not any(str(int(x)) in p for p in e["phones"])]
     raw = re.sub(r"\D", "", evidence)
     near = dt.date.today().year
@@ -934,6 +936,7 @@ def no_diagnosis(t) -> str:
 
 def no_inside_names(t) -> str:
     """「我用 suggest_plan 列個計畫」：程式內部的名稱，他看不懂。"""
+    t = re.sub(r"(我)?(會|來|先)?(使?用|呼叫)\s*[`「]?(calculate|date_math)[`」]?\s*(工具|功能)?(來|幫你)?\s*(?=算)", lambda m: m[1] or "", t)
     t = re.sub(r"(然後|再|會|先|來)?(使?用|呼叫|透過)\s*[`「]?(suggest_plan|propose_move)[`」]?\s*(來|幫你|功能|工具)*\s*(?=列)", lambda m: m[1] or "", t)
     return re.sub(r"\s*[`「]?\b(" + "|".join(k for k in _NAMES if "_" in k) + r")\b[`」]?\s*", lambda m: _NAMES[m[1]], t)
 

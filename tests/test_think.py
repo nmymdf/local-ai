@@ -831,3 +831,14 @@ def test_draft_reply_makes_no_excuses():
     assert "估價單已收到" in r and "內部" not in r and "耐心" not in r and "最終決定" not in r and "〔時間〕" in r and r.endswith("Archie")
     r = plain_reply("謝謝你的邀約，週六六點我〔可以／沒辦法〕過去，請你斟酌我的狀況再決定。若我那天無法出席，我會再另外找時間補上。期待能和你相聚。")
     assert r == "謝謝你的邀約，週六六點我〔可以／沒辦法〕過去。期待能和你相聚。"
+
+
+def test_twelve_months_is_arithmetic_not_made_up():
+    assert th.no_proof("一年多付 3,600 元，漲價後一年 21,600 元", "每月 1,800 元，原本 1,500 元") == [] and th.no_proof("總共 21,600 元", "每月 1,800 元") == ["21,600"]
+    assert th.no_inside_names("用 calculate 算一下：") == "算一下："
+
+
+def test_letter_is_signed_with_his_name(db):
+    from butler.agent import Agent
+    a = Agent(db, Script("女兒：\\n\\n過年等你回來。\\n\\n爸爸/媽媽（請你選一個）".replace("\\n", chr(10))))
+    r = a.ask("幫我寫一封短短的信給女兒，說過年等她回來"); assert "媽媽" not in r and "選一個" not in r and "過年等你回來" in r
