@@ -802,6 +802,10 @@ class Agent:
                 checked = True               # 該翻文件卻沒翻，就叫它真的去翻一次
                 msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：你還沒有真的看過。請先用 " + look + " 找，再回答我剛才的問題。）"}]
                 r = self._must(msgs, (look,), stop, 200)
+            if not play and not worry and not r["calls"] and not used and not checked and not self._letter and think.only_promise(tw(r["text"])):
+                checked = True               # 只說「我來幫你找找看」就停了：叫它真的去找
+                msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：你只說要找，還沒有真的找。現在就用工具找，再回答我剛才的問題。）"}]
+                r = self._must(msgs, ("search_files", "search_inside", "mail_list", "calendar_list", "overview", "find_duplicates"), stop, 200)
             if not play and not worry and not r["calls"] and not planned and not asked and "suggest_plan" not in done and self._wants_plan(user):
                 asked = True                 # 他說要整理，就直接列計畫，不要反問
                 msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：對方要你整理，請直接用 suggest_plan 或 propose_move 列計畫，不要反問。列計畫不會動到檔案。）"}]
@@ -1055,6 +1059,15 @@ class Agent:
                 if card:
                     on_card(card)
                     return self._told_plan(card, user)
+        if re.fullmatch(r"(小管家)?[，, ]*(請|麻煩)?(你)?(幫我)?(把|將)?(我)?的?(全部|所有)?的?(舊|老)?的?(照片|相片)(都|全部)?(依照?|按照?|照著?)(年份?|日期|月份?|時間|拍的?(日期|時間|年份))(順序|先後)?(來)?(整理|歸類|分類|排|分)(好|一下|整齊|開)?[。！! ]*", user):
+            on_step("列整理計畫")                     # 「幫我把舊照片照年份整理」：它會講一大段建議，沒說要先打勾
+            res, card = self.tools.run("suggest_plan", {"what": "照片影片"}, False)
+            if card:
+                on_card(card)
+                return self._told_plan(card, user)
+            if "可以搬移" in str(res):
+                return "可以。要先開一個地方讓我搬：到左邊「我的硬碟」，把要整理的那顆打勾「可以搬移」，再跟我說一次。\n建議先用複製出來的備用硬碟試。我會先列出計畫給你看，你按了同意才會動，之後也可以復原。"
+            return "看過了，沒有需要搬的照片。"
         if got := think.photos(self.db, user):
             on_step("看照片的拍攝日期")
             on_card(got[1])

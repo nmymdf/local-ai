@@ -741,6 +741,37 @@ def story_sum(user) -> bool:
     return bool(len(re.findall(r"\d+|[一二兩三四五六七八九十百]+(?=[顆個枝支本元塊人隻條張分倍])", user)) >= 2 and re.search(r"(剩|還有|總共|一共|共有?|平均|各)(下|是)?.{0,4}(幾|多少)", user) and re.search(r"小[明華美英強芳玲莉]|(哥哥|姊姊|妹妹|弟弟|老師|農夫|媽媽|爸爸|爺爺).{0,6}(有|買|分|給)", user) and not re.search(r"我(?!們班)|文件|帳單|收據|保單|存款", user))
 
 
+def only_promise(t) -> bool:
+    """整段只有「我來幫你找找看」「好的，我查一下，請稍等」，沒有別的內容。"""
+    s = re.sub(r"[\s，,。！!…~～.]|好的?|沒問題|請?(稍等|等我)(一下|一會兒)?|馬上|現在|這就", "", t)
+    return bool(0 < len(s) <= 24 and re.fullmatch(r"(我|讓我|那我)(先|會|去|就)*(來|去)?(幫你|替你|為你)?(去|再|先)?(找找?|查查?|看看?|翻翻?|搜尋|確認|檢查)(一下|看看?|看)?(電腦|硬碟|文件|檔案|照片|資料夾?|信箱|信件|行事曆|裡面?|上|的|有沒有|相關|這|那|些|個)*", s) and not re.search(r"[？?]|嗎|到|不", s))
+
+
+def _where_photos(db, t):
+    """「1998 年花蓮的照片在哪裡」「孫子生日的照片在哪」：照年份、資料夾名稱和檔名找，直接說在哪個資料夾。"""
+    m = re.fullmatch(r"[，, ]*(?:請問|那|我們?的?|幫我找)?(?:(?P<y>(?:19|20)\d\d)\s*年)?(?:在|去|的)?(?P<w>[\u4e00-\u9fffA-Za-z0-9]{0,10}?)(?:拍)?的?(?:那些|那幾張)?(?:照片|相片)(?:是|都)?(?:放|存|收)?在(?:電腦)?(?:哪裡?|哪兒|哪個資料夾|哪一?個?地方|什麼地方)(?:呢|啊)?[？?。 ]*", t)
+    if not m or not (m["y"] or len(m["w"]) >= 2) or re.search(r"紙本|洗出來|手機裡", t):
+        return None
+    ws = [w for w in re.split(r"的|和|跟", inside.norm(m["w"])) if len(w) > 1]
+    rows = []
+    for r in db.q("SELECT * FROM files WHERE kind='照片' AND locked='' ORDER BY taken,id"):
+        path = inside.norm((r["folder"] or "")[len(r["root"] or ""):] + " " + os.path.splitext(r["name"])[0])
+        if all(w in path for w in ws) and (not m["y"] or (r["taken"] or "")[:4] == m["y"] or m["y"] in path):
+            rows.append(r)
+    if not rows:
+        return None
+    at, n = lambda r: "最外層" if r["folder"] == r["root"] else os.path.relpath(r["folder"], r["root"]).replace("\\", "/"), {}
+    for r in rows:
+        n[at(r)] = n.get(at(r), 0) + 1
+    top = sorted(n.items(), key=lambda x: -x[1])
+    say = f"在「{top[0][0]}」資料夾，{top[0][1]:,} 張。" if len(top) == 1 else f"總共 {len(rows):,} 張，分在 {len(top)} 個資料夾：\n" + "\n".join(f"・{a}：{k:,} 張" for a, k in top[:10]) + (f"\n・還有 {len(top) - 10} 個資料夾" if len(top) > 10 else "")
+    ds = [r["taken"][:10] for r in rows if r["taken"] and "推測" not in (r["date_source"] or "")]
+    if ds:
+        d = lambda x: f"{int(x[:4])} 年 {int(x[5:7])} 月 {int(x[8:10])} 日"
+        say += f"\n拍的日期是 {d(min(ds))}" + (f"到 {d(max(ds))}" if min(ds) != max(ds) else "") + "。"
+    return say + "\n按卡片上的「打開位置」就會跳到那裡。", {"type": "files", "total": len(rows), "bytes": sum(r["size"] for r in rows), "rows": [dict(r) for r in rows[:200]]}
+
+
 def _old_photos(db, t):
     """「爸爸七十歲生日是哪一年」「未整理的那些照片是什麼時候拍的」「最早的照片是哪一年」：看資料夾名稱和拍攝日期。9B 隨口就說今年。"""
     first = re.search(r"最(早|舊|老|久)", t) and re.search(r"照片|相片", t)
@@ -778,7 +809,7 @@ def _old_photos(db, t):
 def photos(db, t):
     """「我去京都是哪一年？拍了幾張？」「我有多少張照片？哪一年最多？」：數照片和看日期都由程式做。"""
     from .tools import query, human
-    if got := _old_photos(db, t):
+    if got := _where_photos(db, t) or _old_photos(db, t):
         return got
     if len(t) > 30 or re.search(r"整理|搬|刪|記得|建議|怎麼|為什麼|如果|想去|要去|打算|計畫|明年|下(個|次)|後年", t):
         return None

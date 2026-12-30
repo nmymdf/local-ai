@@ -167,3 +167,21 @@ def test_what_children_ask(db):
 
 def test_it_is_the_grandson_who_practises(db):
     d = db; d.set("name", "Archie"); r = Agent(d, Script("沒問題，這五題給 Archie 練：7 乘 8")).ask("幫我出五題九九乘法給他練，不要附答案"); assert "給他練" in r and "Archie" not in r
+
+
+def test_where_the_photos_are(pics):
+    ask = lambda q: Agent(pics, Script("我來幫你找找看。")).ask(q)
+    r = ask("1998 年花蓮的照片在哪裡？"); assert "舊相片/1998 花蓮" in r and "2 張" in r and "1998 年 7 月 12 日" in r
+    assert "爸爸七十歲" in ask("爸爸七十歲的照片在哪？") and think._where_photos(pics, "巴黎的照片在哪裡？") is None and think._where_photos(pics, "照片在哪裡洗比較便宜") is None
+
+
+def test_saying_it_will_look_is_not_looking(db):
+    e = Script("我來幫你找找看。", ("search_files", {"words": ["名單"]}), "找到了，名單在「同學會」資料夾。"); r = Agent(db, e).ask("上次大家報名的那個名單呢")
+    assert "找到了" in r and any("還沒有真的找" in s for s in e.saw)
+    for t in ("我來幫你找找看。", "好的，我查一下，請稍等。", "讓我看看。"): assert think.only_promise(t), t
+    for t in ("我找到了兩張照片。", "我來幫你想三個禮物：積木、圖鑑、跳棋。", "好。", "我看不到這份文件。"): assert not think.only_promise(t), t
+
+
+def test_sort_photos_by_year(pics):
+    q = "幫我把舊照片照年份整理"; r = Agent(pics, Script("整理建議：先把未整理的…")).ask(q); assert "打勾「可以搬移」" in r and "同意" in r
+    pics.run("UPDATE roots SET can_move=1"); a = Agent(pics, Script("不該問我")); r = a.ask(q); assert "還沒有動任何檔案" in r and pics.one("SELECT 1 FROM plans WHERE status='waiting'")
