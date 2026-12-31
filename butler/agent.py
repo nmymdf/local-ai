@@ -631,6 +631,7 @@ class Agent:
             elif re.search(r"這篇|文章|裡面|作者|文中|文裡|它|他(說|講|有沒有|認為|建議)", clean) and re.search(r"[？?嗎呢]|什麼|怎麼|多少|幾|哪|誰|有沒有|是不是|為什麼", clean) and not re.search(r"你覺得|你認為|你看呢|幫我(寫|找)|打開", clean):
                 on_step("翻那篇文章")
                 msg = d.answer(self.engine, clean, stop)
+                d.asked.append((clean, scrub(tw(msg))[0]))
         except LLMError as e:
             msg = f"AI 引擎剛剛出了問題，請再問一次。{e}"
         return done(clean, scrub(tw(msg))[0]) if msg else ""
@@ -749,6 +750,8 @@ class Agent:
         if not rows and self._work and text == self._work["say"]:       # 剛做好的表：存整張，不是只存畫面上看得到的那幾列
             v = self._work["last"]
             rows, text = ([v.cols, *v.rows], "") if isinstance(v, work.T) else (None, v.text if v else text)
+        if self._art and not rows and any(text == a for _, a in self._art.asked):       # 問完那篇文章才說「存起來」：要的是整份摘要，連問過的一起存
+            text = self._art.out + "\n\n問過的：\n" + "\n\n".join(f"問：{q}\n{a}" for q, a in self._art.asked)
         text = hands.body(text)
         if self._art and not rows and self._art.points and self._art.head[:20] in text and self._art.points[0][0] in text:
             text = re.sub(r"\n*想核對的話，跟我說「[^」]*」。", "", text) + "\n\n" + self._art.sources()       # 存成檔案的摘要，附上每一點的原文

@@ -17,6 +17,20 @@ _SOFT = re.compile(r"可能|不一定|未必|除非|尚未|初步|或許|也許|
 _CUE = re.compile(r"結論|總之|總結來說|也就是說|換句話說|重要的是|結果(?=[，：:]|兩|顯示|發現)|研究發現|研究顯示|作者認為|因此建議|最重要|特別注意|請注意|務必|千萬|切勿|不得|禁止|風險|例外|除非|但書|警告|副作用|不適合|不適用|限制|in conclusion|must not|warning|however", re.I)
 
 
+# 「是不是完全不能買？作者認為並非如此。對於…的人，可以當作配置的一部分」：真正的立場在這幾句，漏掉就會把意思講反
+_TURN = re.compile(r"並非如此|並不是這樣|其實不然|不是(完全)?不(能|可以|行|好)|並不(代表|等於|表示)|也不(代表|表示)|也不用急著")
+_FLAT = re.compile(r"不適合|不能|不可以|不該|不應|不建議|不值得|不宜|不要|反對|應避免|無效|沒有?用")
+_SOME = re.compile(r"並非|不是(完全)?不|可以|部分|除非|但|如果|只要|有些|對於")
+
+
+_OPPOSITE = (("贊成|支持", "反對"), ("增加|上升|提高|變多|變高", "減少|下降|降低|變少|變低"), ("安全", "危險"), ("較多|比較多", "較少|比較少"), ("較高|比較高", "較低|比較低"))
+
+
+def _flipped(s, near) -> bool:
+    """重點說「贊成」，原文只有「反對」。"""
+    return any(re.search(x, s) and not re.search(x, near) and re.search(y, near) and not re.search(y, s) for a, b in _OPPOSITE for x, y in ((a, b), (b, a)))
+
+
 def units(text) -> list[tuple[int, str]]:
     """（第幾段, 一句話）。"""
     out, para = [], 0
@@ -76,6 +90,9 @@ def _prove(s, cited, part, us, far):
         b = max(ids, key=lambda i: score[i])                   # 換了很多說法：把原文擺在旁邊給他看
         return f"{s.rstrip('。')}。原文是「{_quote(us, [b])}」", ids, False
     near = "\n".join(us[i][1] for i in ids)
+    if not far and _flipped(s, near):
+        b = max(ids, key=lambda i: score[i])
+        return _quote(us, [b]), [b], True                      # 「反對」寫成「贊成」
     if not far:
         clause = max((c for i in ids for c in re.split(r"[，,；;：:。]", us[i][1]) if c.strip()), key=lambda c: len(g & _grams(c)), default="")
         if bool(_NO.search(s)) != bool(_NO.search(clause)) and bool(_NO.search(s)) != bool(_NO.search(near)) or _SOFT.search(clause) and not (_SOFT.search(s) or _NO.search(s)):
@@ -89,7 +106,7 @@ class Digest:
     def __init__(self, name, text):
         self.name, (self.text, self.odd) = name, no_orders(text)
         self.us, self.points, self.head, self.top, self.rest, self.out = units(self.text), [], "", [], [], ""
-        self.far, self.unread = foreign(self.text), 0
+        self.far, self.unread, self.asked = foreign(self.text), 0, []
 
     def make(self, engine, stop=lambda: False, tell=lambda i, n: None) -> str:
         parts, seen = _parts(self.us, SIZE * 3 if self.far else SIZE), set()
@@ -112,7 +129,7 @@ class Digest:
         from .agent import tw
         s = re.sub(r"^\s*(?:[・•\-*]|\d+[.、)](?!\d))\s*", "", tw(s)).strip()
         cited = []
-        while m := re.search(r"\s*[（(\[〔【]\s*((?:第\s*)?\[?\d+\]?(?:\s*[句]?\s*[,，、\-~～至到和]?\s*\[?\d+\]?)*)\s*句?\s*[）)\]〕】]\s*[。.]?\s*$", s):
+        while m := re.search(r"\s*[（(\[〔【]\s*((?:第\s*)?\[?\d+\]?(?:\s*[句]?\s*[,，、\-~～至到和]?\s*(?:第\s*)?\[?\d+\]?)*)\s*句?\s*[）)\]〕】]\s*[。.]?\s*$", s):
             ns = [int(x) - 1 for x in re.findall(r"\d+", m[1])]
             cited = (list(range(ns[0], ns[1] + 1)) if len(ns) == 2 and re.search(r"[\-~～至到]", m[1]) and 0 < ns[1] - ns[0] < 4 else ns) + cited
             s = s[:m.start()].strip()
@@ -129,14 +146,25 @@ class Digest:
         pts = self.points[:40]
         if len(self.points) >= 2:
             from .agent import tw
-            c = [s for _, s in self.us if re.search(r"也就是說|換句話說|總之|總結來說|結論|因此建議|作者認為|in conclusion", s, re.I)][:3]
+            turn = self._turn()
+            c = turn + [s for _, s in self.us if re.search(r"也就是說|換句話說|總之|總結來說|結論|因此建議|作者認為|in conclusion", s, re.I)][:3]
             t = tw(ask(_ALL.format(name=self.name, t="\n".join("・" + p[0] for p in pts), c="文章自己寫的結論：" + "".join(c) + "\n\n" if c else ""), 120))
             self.head = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", t) if not think.no_proof(s, self.text)).strip()
+            if turn and _FLAT.search(self.head) and not _SOME.search(self.head):
+                self.head = "文章自己是這樣說的：「" + scrub("".join(turn))[0][:160] + "」"            # 作者說「不是完全不能」，不可以講成「不適合」
         self.top = list(range(len(self.points)))
         if len(self.points) > 8 and not stop():
             t = ask(_TOP.format(name=self.name, t="\n".join(f"{i}. {p[0]}" for i, p in enumerate(pts, 1))), 40)
             ns = list(dict.fromkeys(int(x) - 1 for x in re.findall(r"\d+", t) if 0 < int(x) <= len(pts)))[:6]
             self.top = sorted(ns) if len(ns) >= 3 else list(range(6))
+
+    def _turn(self) -> list[str]:
+        """作者把話轉回來的那幾句：前面的問題、轉折、後面一句。"""
+        for i, (_, s) in enumerate(self.us):
+            if re.search(r"並非如此|並不是這樣|其實不然|不是(完全)?不(能|可以|行|好)", s) and not re.search(r"[？?]$", s) and not self.far:
+                a = i - 1 if i and re.search(r"[？?]$", self.us[i - 1][1]) else i
+                return [x[1] for x in self.us[a:i + 2]]
+        return []
 
     def _left(self) -> list[str]:
         """重點裡沒說到的數字、期限，還有寫著「注意、除非、結論」的句子：抄原文。"""
@@ -145,12 +173,16 @@ class Digest:
         near = lambda s: len(_grams(s) & _grams(said)) / max(1, len(_grams(s)))
         out = []
         for i, (_, s) in enumerate(self.us) if not self.far else ():
-            if i in used or not _CUE.search(s) or near(s) >= 0.5:
+            if i in used or not (_CUE.search(s) or _TURN.search(s)) or near(s) >= 0.5:
+                continue
+            if any(s[:15] in o for o in out):
                 continue
             if len(s) < 20 and i + 1 < len(self.us):           # 「研究有它的限制。」：要連下一句才有意思
                 if i + 1 in used:
                     continue
                 s += self.us[i + 1][1]
+                if len(self.us[i + 1][1]) < 20 and i + 2 < len(self.us):
+                    s += self.us[i + 2][1]
             out.append(s)
         out = out[:5]
         k = lambda s: re.sub(r"\W", "", s)
