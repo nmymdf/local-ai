@@ -641,18 +641,26 @@ class Agent:
         last = w.get("last") if w.get("age", 9) <= 2 else None
         if last is not None and not w.get("ask") and not work.REFER.search(clean) and work.named(clean, work.near(self.db, clean)):
             last = None                              # 他又說了檔案的名字：是要看整份，不是剛才挑出來的那幾列
+        if last is None and not w.get("ask") and re.search(r"(這|那)(些|幾)|它們|上面|剛才|剛剛", clean) and re.search(r"(記|排|加|放)(進|到|入).{0,4}行事曆", clean):
+            said = next((m["content"] for m in reversed(self.history[-4:]) if m["role"] == "assistant"), "")          # 「把這些記進行事曆」：這些，是我剛才說的那幾件
+            if not re.search(r"\d\s*[月/]\s*\d", said):
+                return "我手上沒有剛才列出來的日期，不敢亂記。請告訴我是哪幾件、哪一天，或先叫我把檔案裡的期限列出來。"
+            last = work.Text(said, made=True)
         files = work.near(self.db, say, self._last_files() if last is not None or w.get("ask") or not w else ())
         if not w.get("ask") and not work.wants(clean, files, last is not None):
             return ""
-        j = work.Job(self.db, self.engine, say, files, self.name, last, stop, on_step, on_card)
+        big = w.get("whole") if last is not None and re.search(r"平均|總共|一共|加總|合計|最(高|低|多|少)", clean) and not work.REFER.search(clean) else None
+        j = work.Job(self.db, self.engine, say, files, self.name, big or last, stop, on_step, on_card)
         try:
             msg = j.run()
         except LLMError as e:
             return f"做到一半 AI 引擎出了問題，請再說一次。{e}"
         if not msg:
             return ""
+        if big and not j.ask and 0 in j.used:
+            msg += f"\n\n（這是整份 {len(big.rows):,} 筆算的。只要算剛才挑出來的 {len(last.rows):,} 筆，跟我說「這幾筆的平均」這樣就可以。）"
         self.looked = 6
-        self._work = {"last": j.result(), "user": say, "say": msg, "ask": bool(j.ask), "events": j.events, "age": 0}
+        self._work = {"last": j.result(), "whole": j.whole(), "user": say, "say": msg, "ask": bool(j.ask), "events": j.events, "age": 0}
         return msg
 
     def _note_events(self, clean, on_card) -> str:

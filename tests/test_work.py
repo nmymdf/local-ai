@@ -220,3 +220,36 @@ def test_two_people_with_one_surname_are_not_the_same():
 def test_everybody_paid_is_said_not_turned_around(home):
     db, d, _ = home; book(d / "社區" / "已繳名單.xlsx", ["姓名", "繳費日"], ["陳大明", "1/5"], ["王先生", "1/8"], ["林小美", "1/9"], ["外面的人", "1/9"]); q = "對照住戶名單和已繳名單，誰還沒繳？"; n = ids(db, q); rd = lambda x: {"do": "讀表格", "files": [n[x]], "columns": []}
     r, *_ = go(db, q, [rd("住戶名單.xlsx"), rd("已繳名單.xlsx"), {"do": "對照", "from": 1, "other": 2, "column": "姓名", "other_column": "姓名", "keep": "只有前面有"}]); assert r.startswith("一筆都沒有。") and "外面的人" not in r, r
+
+
+def test_a_notice_does_not_give_out_their_own_phone():
+    t = S.T(["姓名", "電話"], [["林小美", "02-2700-2222"]]); x = "林小美您好：\n有疑問歡迎致電 02-2700-2222 與我們聯繫。謝謝。"
+    assert W._not_their_phone(x, [t], "寫催繳通知") == "林小美您好：\n謝謝。" and "2222" in W._not_their_phone(x, [t], "寫上電話")
+    assert W._what("寫一封溫和的催繳通知，語氣客氣，內容包含：金額（需從表格推算，但指令要求寫出）") == "寫一封溫和的催繳通知，語氣客氣，內容包含：金額"
+
+
+def test_mend_reads_the_right_file():
+    f = [{"name": "通知單範本.docx", "ext": ".docx", "score": 3}, {"name": "住戶名單.xlsx", "ext": ".xlsx", "score": 2}]
+    assert W.mend([{"do": "套範本", "template": 1, "from": 0}], f, False, "每戶一份")[0]["files"] == [2]
+    assert W.mend([{"do": "讀文章", "files": [1]}, {"do": "用他說的", "columns": ["人", "期限"], "rows": []}], f, False, "列成表")[1] == {"do": "讀表格", "files": [1], "columns": ["人", "期限"]}
+
+
+def test_junk_in_the_number_box(home):
+    j = W.Job(home[0], None, "血壓紀錄裡收縮壓超過 140 的有哪幾天？", []); f = {"op": "大於", "value": "**注意：JSON 格式中"}; assert j._limit(f)["value"] == "140" and j._limit({"op": "大於等於", "value": "130"})["value"] == "130" and j._limit({"op": "包含", "value": "全聯"})["value"] == "全聯"
+
+
+def test_these_dates_when_there_are_none(home):
+    """前面沒做成，他說「把這些期限記進行事曆」：不可以編幾件出來記。"""
+    db, _, _ = home; r, a, _, e = go(db, "把這些期限記進行事曆", "四項任務都記好了，分別是 12/31、1/5。"); assert "不敢亂記" in r and not e.saw and not db.q("SELECT * FROM events")
+    d = dt.date.today() + dt.timedelta(days=40); a = Agent(db, Plan([{"do": "排進行事曆", "from": 0, "day_column": "日期", "title_column": "事情"}], {"rows": [{"日期": f"{d.year}年{d.month}月{d.day}日", "時間": "", "事情": "電梯報價"}]})); a.history = [{"role": "user", "content": "期限"}, {"role": "assistant", "content": f"王先生要在 {d.year}年{d.month}月{d.day}日前回報電梯報價。"}]
+    r = a.ask("把這些期限記進行事曆"); assert "電梯報價" in r and "要記進去嗎" in r, r
+
+
+def test_average_after_picking_a_few_is_the_whole_file_and_says_so(home):
+    db, _, _ = home; q = "家用帳裡超過 5000 元的有哪幾筆？"; a = Agent(db, e := Plan([{"do": "讀表格", "files": [ids(db, q)["家用帳 2026.xlsx"]], "columns": []}, {"do": "篩選", "from": 1, "column": "金額", "op": "大於", "value": "5000"}])); a.ask(q)
+    g = lambda h: {"do": "統計", "from": 0, "by": "", "value": "金額", "how": h, "unit": ""}
+    e.say = [[g("平均"), g("最大")]]; r = a.ask("平均是多少"); assert "金額平均是 10,000，金額最大是 25,000。" in r and "整份 4 筆" in r, r
+
+
+def test_nothing_is_written_without_reading_the_file(home):
+    db, _, out = home; r, _, _, e = go(db, "把家用帳寫成一頁說明，存成 Word", [{"do": "寫", "from": [], "what": "說明"}, {"do": "存檔", "from": 1, "kind": "word", "title": "說明"}], "一月水電 3,200 元。"); assert "3,200" in e.saw[1] and "一月水電" in "".join(p.text for p in docx.Document(next(out.rglob("說明*.docx"))).paragraphs), r
