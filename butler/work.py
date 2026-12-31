@@ -12,7 +12,7 @@ from .sensitive import scrub
 from .sheet import Stuck, T
 
 DOCS = set(inside.KINDS) - {".mbox"}
-_S, _I, _B = {"type": "string", "maxLength": 60}, {"type": "integer"}, {"type": "boolean"}
+_S, _I = {"type": "string", "maxLength": 60}, {"type": "integer"}
 _A = lambda t, n=12: {"type": "array", "items": t, "maxItems": n}
 _E = lambda *v: {"type": "string", "enum": list(v)}
 # 每一種步驟：說明、要填什麼
@@ -28,7 +28,7 @@ OPS = {
     "加欄": ("用算式加一欄。formula 只能寫欄名、數字和 + - * / ( )，例如 數量*單價，不能用 Excel 函數", {"from": _I, "name": _S, "formula": _S}),
     "分類": ("看某一欄的內容，替每一列貼上類別，成為新的一欄", {"from": _I, "column": _S, "name": _S, "kinds": _A(_S)}),
     "統計": ("依 by 欄分組算 value 欄；by 空白就是全部算在一起；by 是日期時 unit 可填月或年", {"from": _I, "by": _S, "value": _S, "how": _E(*sheet.HOW), "unit": _E("", "月", "年")}),
-    "排序": ("依某一欄排，big=true 從大到小；top 是只留前幾名，0 是全部", {"from": _I, "column": _S, "big": _B, "top": _I}),
+    "排序": ("依某一欄排。order：便宜的、早的、少的在前面是「從小到大」，貴的、多的、最近的在前面是「從大到小」；top 是只留前幾名，0 是全部", {"from": _I, "column": _S, "order": _E("從小到大", "從大到小"), "top": _I}),
     "對照": ("兩張表用同一種資料對起來（誰沒繳、合在一起）", {"from": _I, "other": _I, "column": _S, "other_column": _S, "keep": _E(*sheet.KEEP)}),
     "留欄位": ("只留這幾欄，順序照寫的", {"from": _I, "columns": _A(_S)}),
     "寫": ("根據前面的結果寫文字：信、公告、說明、翻譯、結論。what 寫清楚要寫什麼、給誰、什麼語氣", {"from": _A(_I, 5), "what": {"type": "string", "maxLength": 200}}),
@@ -42,7 +42,7 @@ FORM = {"type": "object", "properties": {"goal": _S, "steps": {"type": "array", 
     {"type": "object", "properties": {"do": {"const": k}, **p}, "required": ["do", *p], "additionalProperties": False} for k, (_, p) in OPS.items()]}}}, "required": ["goal", "steps"], "additionalProperties": False}
 GUIDE = ("你是幫人排工作步驟的助理。你只決定步驟，程式會一步一步真的去做。今天是 {today}。\n能用的步驟：\n" + "\n".join(f"・{k}（{'、'.join(p)}）：{d}" for k, (d, p) in OPS.items()) +
          "\n規則：\n1. 步驟從 1 開始編號，from 填前面第幾步的結果（第 1 步的結果就寫 1）。只有下面列出「第 0 步」時才可以寫 0。\n2. 欄名、檔案編號要用下面列出來的，不要自己編。Excel 的欄名一字不差。\n3. 數字、總計、排名一律用「統計」「加欄」「排序」，不要用「寫」去算。"
-         "\n4. 只做他要的，步驟越少越好，不要多做；他沒說要存檔就不要存。\n5. 他只是聊天、問看法，或下面的檔案都跟這件事無關，steps 就留空。")
+         "\n4. 只做他要的，步驟越少越好，不要多做；他沒說要存檔就不要存。\n5. 他說的種類（吃的、醫療）如果不是表裡原本的字，先用「分類」貼上類別，再統計。\n6. 他問問題，就把答案算出來或用「寫」回答，不要只把檔案讀出來。\n7. 他只是聊天、問看法，或下面的檔案都跟這件事無關，steps 就留空。")
 ACT = re.compile(r"整理(?!一下心情)|彙整|整合|做(成|出)?(一|個|張|份|成)|列(成|出|一)|排(成|序|出|好|進)|弄成|算(一下|出|算|好|看)|加總|統計|分類|歸類|挑(出|選)|篩|找出|選出|對照|核對|對帳|比對|填(好|寫|進|入|上|到|完)?|每(個|一)?(人|戶|家|張|份)|套|轉成|變成|抄(到|成|進|下)|登記到|複製|照著|依照|按照|"
                  r"最(貴|便宜|多|少|高|低|大|小|早|晚|常)|總共|一共|合計|平均|多少(錢|元)|幾(筆|個|張|份|次|人)|誰(還|都)?(沒|未)|哪(個|一|幾|家|些)|翻(成|譯)|寫(成|一|個|封|出)|標(出|示)|合(在一起|併)|分(成|開)|存(成|到)|記(進|到)|幫我|替我")
 _CHAT = re.compile(r"你覺得|你認為|你看呢|怎麼(辦|做|樣|會)|如何|為什麼|教我|該不該|好不好[？?]?$|值得|建議我")
@@ -127,7 +127,7 @@ class Job:
             if r["ext"] in sheet.KINDS:
                 try:
                     self.sheets[i] = sheet.read(r["path"])
-                    what = "；".join(f"表格，{len(t.rows)} 列，欄位：{'、'.join(map(str, t.cols[:14]))}。第一列：{'、'.join(str(c) for c in t.rows[0][:14])[:90]}" for t in self.sheets[i][:3])
+                    what = "；".join(f"表格，{len(t.rows)} 列，欄位：{'、'.join(map(str, t.cols[:14]))}。第一列：{'、'.join(str(c) for c in t.rows[0][:14])[:90]}{_some(t)}" for t in self.sheets[i][:3])
                 except (Stuck, OSError, ValueError, KeyError) as e:
                     what = f"打不開（{type(e).__name__}）"
             elif r["ext"] in DOCS:
@@ -163,7 +163,7 @@ class Job:
     def run(self) -> str | None:
         """回傳要跟他說的話；None 是「這不是要動手做的事」，照一般聊天處理。"""
         self.step("想一下怎麼做")
-        self.plan = self.think()
+        self.plan = mend(self.think(), self.files, 0 in self.vals, self.user)
         if not self.plan or self.stop():
             return None
         for again in (False, True):
@@ -173,7 +173,7 @@ class Job:
             self.step("換個做法")
             done = "；".join(f"{i}. {json.dumps(s, ensure_ascii=False)}" for i, s in enumerate(self.plan, 1))
             have = "；".join(f"第 {i} 步的欄位：{'、'.join(map(str, v.cols))}" for i, v in self.vals.items() if i and isinstance(v, T))
-            new = self.think(f"\n\n上次的步驟是：{done}\n做到第 {len(self.vals) - (0 in self.vals) + 1} 步時卡住：{wrong}\n{have}\n請整份重寫一次，避開這個問題。")
+            new = mend(self.think(f"\n\n上次的步驟是：{done}\n做到第 {len(self.vals) - (0 in self.vals) + 1} 步時卡住：{wrong}\n{have}\n請整份重寫一次，避開這個問題。"), self.files, 0 in self.vals, self.user)
             if not new or new == self.plan:
                 break
             self.plan, self.vals, self.log, self.notes, self.events = new, {k: v for k, v in self.vals.items() if k == 0}, [], [], []
@@ -239,7 +239,7 @@ class Job:
                 continue
             self.step(f"讀「{r['name']}」（{n}／{len(files)}）")
             got.append(self._copy_out(r, want or ["項目", "內容"]))
-        t = sheet.join(got)
+        t = _numbers(sheet.join(got))
         self.log.append(f"讀了{'「' + '」「'.join(r['name'] for _, r in files[:4]) + '」' if len(files) < 5 else f' {len(files)} 個檔案'}，共 {len(t.rows):,} 筆")
         return t
 
@@ -288,7 +288,7 @@ class Job:
             self.notes.append(f"「{name}」沒有寫{'、'.join(gone)}")
         if x.get("seen"):
             self.notes.append(f"「{name}」是從照片認出來的字，請核對一次")
-        return _numbers(T(["檔案", *cols], [[name, *o] for o in out], r["name"]))
+        return T(["檔案", *cols], [[name, *o] for o in out], r["name"])
 
     def _text(self, s):
         out = []
@@ -352,7 +352,21 @@ class Job:
 
     def _where(self, s):
         t = self._of(s["from"], T)
-        r = sheet.where(t, s["column"], s["op"], s["value"])
+        try:
+            r = sheet.where(t, s["column"], s["op"], s["value"])
+        except Stuck:                                               # 「吃的」：表裡寫的是買菜、聚餐，要看意思
+            j = t.col(s["column"])
+            if s["op"] not in ("等於", "包含") or sheet.num(s["value"]) is not None or sheet.month(s["value"]) or not any(isinstance(x[j], str) and x[j] and sheet.num(x[j]) is None for x in t.rows):
+                raise
+            k = self._kinds({"from": s["from"], "column": s["column"], "name": "是不是", "kinds": [s["value"], "其他"]})
+            self.log.pop()
+            ids = [i for i, x in enumerate(k.rows) if x[-1] == s["value"]]
+            if not ids:
+                self.notes.pop()
+                raise
+            r = t.take(ids)
+            self.log.append(f"看意思挑出「{s['value']}」的，{len(t.rows):,} 筆剩 {len(ids):,} 筆：{'、'.join(dict.fromkeys(str(x[j]) for x in r.rows))[:80]}")
+            return r
         self.log.append(f"留下「{r.cols[r.col(s['column'])]}」{s['op']}{s['value']}的，{len(t.rows):,} 筆剩 {len(r.rows):,} 筆")
         return r
 
@@ -395,8 +409,14 @@ class Job:
 
     def _sort(self, s):
         t = self._of(s["from"], T)
-        r = sheet.sort(t, s["column"], s["big"], max(0, s["top"]))
-        self.log.append(f"依「{t.cols[t.col(s['column'])]}」從{'大到小' if s['big'] else '小到大'}排" + (f"，留前 {s['top']} 名" if s["top"] > 0 else ""))
+        big = s["order"] == "從大到小"
+        if len([x for x in self.plan if x["do"] == "排序"]) == 1:              # 他明白說了哪個在前面，就照他的，不看 AI 填什麼
+            if re.search(r"(便宜|低|少|小|早|舊|輕|近)(的|到)?.{0,3}(排)?(在)?(最)?(前|先|上面)|[由從](低|小|少|早|舊|便宜)|最(便宜|少|低|早|小|舊)", self.user):
+                big = False
+            elif re.search(r"(貴|高|多|大|新|重)(的|到)?.{0,3}(排)?(在)?(最)?(前|先|上面)|[由從](高|大|多|新|貴)|最(貴|多|高|大|新|久|長)", self.user):
+                big = True
+        r = sheet.sort(t, s["column"], big, max(0, s["top"]))
+        self.log.append(f"依「{t.cols[t.col(s['column'])]}」從{'大到小' if big else '小到大'}排" + (f"，留前 {s['top']} 名" if s["top"] > 0 else ""))
         return r
 
     def _match(self, s):
@@ -494,10 +514,10 @@ class Job:
     def _save(self, s):
         v = self._of(s["from"])
         kind = {"excel": "xlsx", "word": "docx", "pdf": "pdf", "文字檔": "txt"}[s["kind"]]
-        title = scrub(s["title"])[0].strip() or "整理好的資料"
+        title = re.sub(r"\.(xlsx?|docx?|pdf|txt)$", "", scrub(s["title"])[0].strip(), flags=re.I) or "整理好的資料"
         if isinstance(v, T):
             rows = [v.cols, *v.rows]
-            if kind == "xlsx" and len(v.rows) > 1:                 # 金額的欄位在最下面加一列合計，用真的公式算過的數字
+            if kind == "xlsx" and len(v.rows) > 1 and re.search(r"加總|合計|總計|總共|總和|小計|加起來", self.user):                 # 他要合計才加（三家報價加起來沒有意義）；金額的欄位在最下面加一列合計，用真的公式算過的數字
                 sums = [("合計" if j == 0 else sum(x for r in v.rows if (x := sheet.num(r[j])) is not None) if _money(v, j) else "") for j in range(len(v.cols))]
                 if any(x != "" for x in sums[1:]):
                     rows.append(sums)
@@ -545,6 +565,31 @@ class Job:
         return next((self.vals[k] for k in sorted(self.vals, reverse=True)), None) if not self.ask else None
 
 
+def _some(t) -> str:
+    """表裡常出現的幾種字，讓它知道「吃的」不是表裡原本就有的分類。"""
+    out = []
+    for j, c in enumerate(t.cols):
+        v = list(dict.fromkeys(str(r[j]) for r in t.rows if isinstance(r[j], str) and r[j] and not sheet.day(r[j])))
+        if 1 < len(v) and re.search(r"項|類|別|名目|狀態|科目|品|說明|內容|用途|事", str(c)):
+            out.append(f"「{c}」裡有{'、'.join(v[:14])}"[:110])
+    return "。" + "；".join(out[:2]) if out else ""
+
+
+NEED = {"篩選", "加欄", "分類", "統計", "排序", "對照", "留欄位", "套範本", "排進行事曆", "存檔"}
+
+
+def mend(steps, files, last, user) -> list[dict]:
+    """小模型常漏的兩件事：忘了先把檔案讀進來、讀完就停沒有回答。"""
+    if steps and steps[0]["do"] in NEED and not last and files:
+        first = files[0]
+        same = [i for i, r in enumerate(files, 1) if r["ext"] == first["ext"] and r["score"] > first["score"] * 0.8] if first["ext"] not in sheet.KINDS else [1]
+        up = lambda v: [x + 1 if x else 0 for x in v] if isinstance(v, list) else v + 1 if v else 0
+        steps = [{"do": "讀表格", "files": same, "columns": []}, *({**s, **{k: up(s[k]) for k in ("from", "other") if k in s}} for s in steps)]
+    if steps and steps[-1]["do"] == "讀文章" and len(steps) < 9:
+        steps = [*steps, {"do": "寫", "from": [len(steps)], "what": "照資料回答他的問題，一到三句話"}]
+    return steps
+
+
 def _say(v):
     return f"{v:,.10g}" if isinstance(v, (int, float)) else str(v)
 
@@ -565,6 +610,10 @@ def _money(t, j) -> bool:
 def _numbers(t) -> T:
     """「32,000 元」整欄都是數字的才變成數字，之後才能排、能算。單位寫到欄名去。"""
     for j, c in enumerate(t.cols):
+        for r in t.rows:                                         # 「28,500 元（未稅）」：數字留在格子裡，但書另外說
+            if isinstance(r[j], str) and (m := re.fullmatch(r"(.*\d.*?)\s*[（(]([^（）()\d]{1,12})[）)]", r[j])) and sheet.num(m[1]) is not None:
+                r[j] = m[1]
+                t.notes.append(f"「{r[0]}」的{c}寫著「{m[2]}」")
         v = [r[j] for r in t.rows if r[j] != ""]
         if v and all(sheet.num(x) is not None for x in v) and any(isinstance(x, str) for x in v) and not re.search(r"電話|編號|號碼|代號|統編|帳號|日期|時間|年份|檔案", c):
             u = {m[1] for x in v if (m := re.search(r"\d\s*(元|塊|坪|天|個月|年|公斤|小時|%|％)", str(x)))}

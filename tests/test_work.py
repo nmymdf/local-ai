@@ -61,6 +61,11 @@ def test_top_keeps_ties():
     t = S.T(["人", "分"], [["a", 9], ["b", 8], ["c", 8], ["d", 1]]); assert [r[0] for r in S.sort(t, "分", True, 2).rows] == ["a", "b", "c"]
 
 
+def test_durations_compare_and_small_print_is_told():
+    t = S.T(["店", "保固"], [["a", "1 年"], ["b", "6 個月"], ["c", "2 年"], ["d", ""]]); assert [r[0] for r in S.sort(t, "保固", True).rows] == ["c", "a", "b", "d"]
+    t = W._numbers(S.T(["店", "總價"], [["a", "32,000 元"], ["b", "28,500 元（未稅）"]])); assert t.cols[1] == "總價（元）" and t.rows[1][1] == 28500 and "未稅" in t.notes[0]
+
+
 def test_question_about_the_ledger(home):
     db, _, _ = home; q = "家用帳裡旅遊總共花了多少？"; n = ids(db, q)["家用帳 2026.xlsx"]
     r, *_ = go(db, q, [{"do": "讀表格", "files": [n], "columns": []}, {"do": "篩選", "from": 1, "column": "項目", "op": "包含", "value": "旅遊"}, {"do": "統計", "from": 2, "by": "", "value": "金額", "how": "加總", "unit": ""}])
@@ -70,7 +75,7 @@ def test_question_about_the_ledger(home):
 def test_quotes_into_a_sorted_excel(home):
     db, _, out = home; q = "把三張報價單整理成一張表，便宜的排前面，存成 Excel"; n = ids(db, q); three = [n[f"{x}公司報價單.txt"] for x in "甲乙丙"]
     copy = lambda c: {"rows": [{"總價": next(p for p in ("32,000 元", "28,500 元", "35,000 元") if p in c), "工期": "5 天" if "5 天" in c else "10 天"}]}
-    r, a, cards, e = go(db, q, [{"do": "讀表格", "files": three, "columns": ["總價", "工期"]}, {"do": "排序", "from": 1, "column": "總價", "big": False, "top": 0}, {"do": "存檔", "from": 2, "kind": "excel", "title": "油漆報價比較"}], copy, copy, copy)
+    r, a, cards, e = go(db, q, [{"do": "讀表格", "files": three, "columns": ["總價", "工期"]}, {"do": "排序", "from": 1, "column": "總價", "order": "從大到小", "top": 0}, {"do": "存檔", "from": 2, "kind": "excel", "title": "油漆報價比較"}], copy, copy, copy)
     rows = [[c.value for c in x] for x in openpyxl.load_workbook(next(out.glob("*.xlsx"))).active.iter_rows()]
     assert [x[0] for x in rows[1:4]] == ["乙公司報價單", "甲公司報價單", "丙公司報價單"] and rows[1][1] == 28500, rows
     assert rows[1][2] in (None, "") and "對不上，先留空" in r                                # 乙是 7 天，AI 說 10 天：不可以寫進去
@@ -93,6 +98,13 @@ def test_wrong_column_is_told_to_the_planner_once(home):
     db, _, _ = home; q = "家用帳每個項目總共多少"; n = ids(db, q)["家用帳 2026.xlsx"]; one = lambda c: [{"do": "讀表格", "files": [n], "columns": []}, {"do": "統計", "from": 1, "by": c, "value": "金額", "how": "加總", "unit": ""}]
     r, _, _, e = go(db, q, one("類別欄"), one("項目")); assert "水電｜6,000" in r and "總共 40,000" in r and "只有：日期、項目、金額" in e.saw[1]
     r, *_ = go(db, q, one("類別欄"), one("店家")); assert "沒有做完" in r and "店家" in r and "讀了「家用帳" in r
+
+
+def test_forgets_to_open_the_file_and_kinds_that_are_not_written(home):
+    db, _, _ = home; q = "家用帳裡吃的總共花多少？"
+    r, _, _, e = go(db, q, [{"do": "篩選", "from": 0, "column": "項目", "op": "包含", "value": "吃的"}, {"do": "統計", "from": 1, "by": "", "value": "金額", "how": "加總", "unit": ""}], lambda c: {str(i): "吃的" if "伙食" in x else "其他" for i, x in enumerate([x for x in c.split("\n") if x[:1].isdigit()], 1)})
+    assert "9,000" in r and "分錯" in r, r
+    db, _, _ = home; q = "甲公司報價單的工期幾天？"; r, _, _, e = go(db, q + "幫我算", [{"do": "讀文章", "files": [1]}], "工期 5 天。"); assert r.startswith("工期 5 天"), r
 
 
 def test_events_are_only_added_after_he_says_yes(home, tmp_path):

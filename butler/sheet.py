@@ -288,9 +288,21 @@ def group(t, by, value, how="加總", unit="") -> T:
     return T([f"{t.cols[j]}" if j is not None else "項目", name], rows, t.name, None, [*t.notes, *([f"「{t.cols[k]}」有 {bad} 格不是數字，沒有算進去"] if bad else [])])
 
 
+def lasts(v) -> float | None:
+    """「6 個月」「1 年」「10 天」→ 天數，才能一起比。"""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?|[一二兩三四五六七八九十半]+)\s*(年|個月|週|周|個?星期|天|日|工作天)\s*(半)?\s*", str(v))
+    if not m:
+        return None
+    u = 365 if m[2] == "年" else 30.4 if m[2] == "個月" else 7 if m[2][-1] in "週周期" else 1
+    return (0.5 if m[1] == "半" else float(think._cn(m[1]) or 0)) * u + (u / 2 if m[3] else 0)
+
+
 def sort(t, column, big=True, top=0) -> T:
     j = t.col(column)
     v = [num(r[j]) for r in t.rows]
+    some = [r[j] for r in t.rows if r[j] != ""]
+    if some and all(lasts(x) is not None for x in some):
+        v = [lasts(r[j]) for r in t.rows]
     if sum(x is not None for x in v) >= max(1, sum(r[j] != "" for r in t.rows) * 0.6):
         key = lambda i: v[i]
         have = [i for i in range(len(v)) if v[i] is not None]
