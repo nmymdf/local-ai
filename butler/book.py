@@ -1,4 +1,4 @@
-"""小管家的本子：待辦、購物清單、記帳、量血壓、借錢還錢、東西放哪裡、誰的電話和生日。
+"""小管家的本子：待辦、購物清單、記帳、量血壓、借錢還錢。東西放哪裡、誰的電話和生日記在「記得的事」（記憶與安全那一頁看得到）。
 說一句就記一筆，查、加總、畫掉都由程式做，不經過 AI。沒叫我記的，第一次一定先問；只存在這台電腦。"""
 from __future__ import annotations
 import calendar
@@ -14,7 +14,7 @@ CREATE INDEX IF NOT EXISTS i_nkind ON notes(kind);
 """
 _CN = r"[\d,，.]+\s*[萬千百]?|[一二兩三四五六七八九十百千萬零]+"
 _YUAN = r"(?:元|塊錢?|圓)"
-GROUPS = (("吃的", r"早餐|午餐|晚餐|宵夜|吃|餐|飯|麵|菜|肉|魚|水果|蛋|奶|咖啡|茶|飲料|便當|全聯|超市|點心|麵包|聚餐|米|油$"), ("交通", r"加油|油錢|停車|車票|高鐵|台鐵|火車|捷運|公車|計程車|uber|機票|過路費|修車|保養"),
+GROUPS = (("吃的", r"早餐|午餐|晚餐|宵夜|吃|餐|飯|麵|菜|肉|魚|水果|蛋|奶|咖啡|茶|飲料|便當|全聯|超市|點心|麵包|聚餐|買米|沙拉油|橄欖油"), ("交通", r"加油|油錢|停車|車票|高鐵|台鐵|火車|捷運|公車|計程車|uber|機票|過路費|修車|保養"),
           ("住", r"水電|電費|水費|瓦斯|房租|管理費|網路|電話費|修|家具|燈泡|清潔|衛生紙|房貸"), ("醫療", r"藥|看病|看牙|牙醫|醫院|診所|掛號|健檢|口罩|復健"),
           ("玩", r"電影|旅遊|門票|住宿|飯店|民宿|書$|書籍|KTV|展覽"), ("穿", r"衣|褲|鞋|襪|帽|包包"), ("人情", r"紅包|禮|奠儀|孝親|零用"), ("稅和保險", r"稅|保險|保費|健保|勞保"))
 _BODY = {"血壓": "mmHg", "體重": "公斤", "血糖": "mg/dL", "體溫": "度", "心跳": "下", "脈搏": "下", "步數": "步"}
@@ -89,7 +89,8 @@ def past(t, today=None) -> tuple[dt.date, dt.date, str]:
 
 
 class Book:
-    def __init__(self, db):
+    def __init__(self, db, remember=lambda t: False):
+        self.remember = remember
         self.db, self.ask, self.age, self.wipe = db, [], 0, ""
         self.table = None                     # 剛列出來的表，「存成 Excel」時整張存
 
@@ -144,6 +145,8 @@ class Book:
         if ask:
             if _NO.fullmatch(s):
                 return "好，不記。"
+            if _YES.fullmatch(s) and ask[0]["kind"] == "事實":
+                return f"記好了：{ask[0]['title']}。要改或刪，到「記憶與安全」。" if self.remember(ask[0]["title"]) else "這句我沒有記成功，請再說一次。"
             if _YES.fullmatch(s):
                 return self.put(ask) + "\n以後你直接說，我就會記；不要的話說「取消剛才那筆」。"
         if wipe:
@@ -274,39 +277,42 @@ class Book:
 
     def _people(self, s):
         q = s.rstrip("？?。！!呢啊嗎 ")
-        clear = bool(re.search(r"^(幫我)?記(一下|下來?)?|記下來$", s))
-        t = re.sub(r"^(幫我)?記(一下|下來?|住)?[，,：: ]*|[，,]?(幫我)?記(一下|下來)[。！!]*$", "", s).strip()
+        clear = bool(re.search(r"記(一下|下|住|得)|別忘", s))              # 明白說「記下來」的，走「記得的事」那條路
+        t, know = s, [r["text"] for r in self.db.q("SELECT text FROM memory ORDER BY id")]
+        offer = lambda x: None if clear else self._offer("事實", [{"kind": "事實", "title": x}], False)
         # 東西放哪裡
         if m := re.fullmatch(r"(?:請問)?(?:我|我們|家裡)?(?:的)?(?P<x>[^，,]{1,14}?)(?:我)?(?:是)?(?:放|收|擺|藏|存)?(?:在|到|去)?(?:哪裡?|哪兒|哪邊|什麼地方)(?:去)?(?:了)?", q):
-            r = [r for r in self.rows("位置") if _like(m["x"], r["who"])]
-            return f"「{r[-1]['title']}」（{_md(r[-1]['day'])}記的）。" if r else None
+            k = re.sub(r"\W|我的?|的|那個", "", m["x"])
+            r = [x for x in know if len(k) > 1 and re.search(re.escape(k) + r".{0,6}[放收擺藏在]", x)]
+            return f"你說過：「{r[-1]}」。" if r else None
         if (m := re.fullmatch(r"(?:我)?(?:把)?(?P<x>[^，,。？?]{1,14}?)(?:我)?(?:先)?(?:放|收|擺|藏)(?:在|到|進)(?P<y>[^，,。？?]{2,30})[。！!]*", t)) and not re.search(r"檔案|照片|資料夾|桌面|電腦|硬碟|行事曆|清單|待辦|心|重點|怎麼|[A-Z]槽", t):
             x = re.sub(r"^(我的|那個|這個)", "", m["x"])
-            return self._offer("位置", [{"kind": "位置", "title": f"{x}放在{m['y']}", "who": x}], clear) if (clear or self.used("位置") or len(t) < 24) and len(x) > 1 else None
+            return offer(f"{x}放在{m['y']}") if len(t) < 24 and len(x) > 1 and re.search(r"抽屜|櫃|盒|箱|包|袋|架|書房|房|廳|廚|車|冰箱|保險|床|桌|樓|家|辦公室|銀行|裡|上|下", m["y"]) else None
         # 生日
         if m := re.fullmatch(r"(?P<w>[\u4e00-\u9fffA-Za-z]{1,8}?)的?生日(?:是|在)?\s*(?:農曆)?\s*(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*[月/]\s*(\d{1,2}|[一二三]?十?[一二三四五六七八九十])\s*[日號]?[。！!]*", t):
             a, b = int(think._cn(m[2]) or 0), int(think._cn(m[3]) or 0)
             if "農曆" in t:
                 return None
             if 1 <= a <= 12 and 1 <= b <= 31:
-                return self._offer("生日", [{"kind": "生日", "title": f"{m['w']}的生日是 {a} 月 {b} 日", "who": m["w"], "n": float(a), "n2": float(b)}], clear)
-        if re.search(r"生日", q) and self.used("生日") and re.search(r"誰|什麼時候|哪天|幾號|幾月|有哪些|是哪", q):
-            r = self.rows("生日")
+                return offer(f"{m['w']}的生日是 {a} 月 {b} 日")
+        born = [{"who": m[1], "n": int(think._cn(m[2]) or 0), "n2": int(think._cn(m[3]) or 0), "title": x} for x in know if "農曆" not in x and (m := re.search(r"([\u4e00-\u9fffA-Za-z]{1,8}?)的?生日(?:是|在)?\s*(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*[月/]\s*(\d{1,2}|[一二三]?十?[一二三四五六七八九十])", x))]
+        if re.search(r"生日", q) and born and re.search(r"誰|什麼時候|哪天|幾號|幾月|有哪些|是哪", q):
+            r = born
             mon = dt.date.today().month
             if "誰" in q or "哪些" in q:
                 k = mon % 12 + 1 if re.search(r"下(個)?月", q) else mon if re.search(r"(這|本)(個)?月", q) else int(think._cn(m[1]) or 0) if (m := re.search(r"(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*月", q)) else 0
                 hit = sorted((x for x in r if not k or x["n"] == k), key=lambda x: (x["n"], x["n2"]))
-                return "\n".join(f"・{x['who']}：{x['n']:.0f} 月 {x['n2']:.0f} 日" for x in hit) or f"我記得的人裡，沒有人在 {k} 月生日。"
+                return "\n".join(f"・{x['who']}：{x['n']} 月 {x['n2']} 日" for x in hit) or f"我記得的人裡，沒有人在 {k} 月生日。"
             hit = [x for x in r if x["who"] in q]
             return f"{hit[-1]['title']}。" if hit else None
         # 電話
         if (m := re.search(r"(?<!\d)(0\d{1,3}[- ]?\d{3,4}[- ]?\d{3,4})(?!\d)", t)) and re.search(r"電話|手機|號碼", t) and not re.search(r"[？?]|詐騙|打來|簡訊", t) and len(t) < 60:
             who = re.sub(r"的?(電話|手機|號碼)(是|號碼)*|[：:，,。]", " ", t[:m.start()]).strip()
-            return self._offer("聯絡", [{"kind": "聯絡", "title": t.rstrip("。！!"), "who": who.split()[0] if who else ""}], clear) if who else None
-        if re.search(r"電話|手機號碼", q) and self.used("聯絡") and re.search(r"幾號|多少|是什麼|幾$|號碼|電話$", q):
+            return offer(t.rstrip("。！!")) if who else None
+        if re.search(r"電話|手機號碼", q) and len(q) < 20 and re.search(r"幾號|多少|是什麼|幾$|號碼|電話$", q):
             k = re.sub(r"請問|的?(電話|手機|號碼)+(是)?(幾號|多少|什麼|幾)?|我|那個|給我|查一下", "", q)
-            hit = [r for r in self.rows("聯絡") if _like(k, r["title"])]
-            return "\n".join(f"・{r['title']}" for r in hit[-5:]) if hit and len(k) > 1 else None
+            hit = [x for x in know if len(k) > 1 and re.sub(r"\W", "", k) in re.sub(r"\W", "", x) and re.search(r"0\d{1,3}[- ]?\d{3,4}", x)]
+            return "你跟我說過：\n" + "\n".join("・" + x for x in hit[-5:]) if hit else None
         return None
 
     def _money(self, s):
@@ -341,7 +347,7 @@ class Book:
             x = x.strip()
             if not x:
                 continue
-            m = re.fullmatch(rf"(?:我)?(?:又)?(?:花了?|付了?|繳了?|用了?|刷了?)\s*(?P<n>{_CN})\s*{_YUAN}?\s*(?:買了?|在|付|繳|去|吃)?\s*(?P<x>.{{0,20}})", x) or re.fullmatch(rf"(?:我)?(?P<x>[^\d]{{1,20}}?)\s*(?:花了?|付了?|繳了?|用了?|刷了?|共|是|：|:)*\s*(?P<n>\d[\d,.]*\s*[萬千百]?|[一二兩三四五六七八九十百千萬零]+(?={_YUAN}))\s*{_YUAN}?", x)
+            m = re.fullmatch(rf"(?:我)?(?:又)?(?:花了?|付了?|繳了?|用了?|刷了?)\s*(?P<n>{_CN})\s*{_YUAN}?(?!\s*(?:個|小時|天|次|年|分|趟|週|周|張|杯|份))\s*(?:買了?|在|付|繳|去|吃)?\s*(?P<x>.{{0,20}})", x) or re.fullmatch(rf"(?:我)?(?P<x>[^\d]{{1,20}}?)\s*(?:花了?|付了?|繳了?|用了?|刷了?|共|是|：|:)*\s*(?P<n>\d[\d,.]*\s*[萬千百]?|[一二兩三四五六七八九十百千萬零]+(?={_YUAN}))\s*{_YUAN}?", x)
             n = _n(m["n"]) if m else 0
             what = re.sub(r"^(買|去|吃|在|了)+(?=.{2})", "", (m["x"] if m else "").strip())
             if not n or n > 9e7 or not what and not clear or re.search(r"^第|號$|點$|月$|年$|人$|歲$|個$|公里|公斤|分$|電話|血壓", what):

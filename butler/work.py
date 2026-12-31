@@ -146,7 +146,7 @@ class Job:
 
     def think(self, trouble="") -> list[dict]:
         t = dt.date.today()
-        q = f"電腦裡可能用得到的檔案：\n{self._seen_once()}\n\n他說：{self.user}\n\n請寫出步驟。" + trouble
+        q = f"電腦裡可能用得到的檔案：\n{self._seen_once()}\n\n他說：{self.user}\n\n請寫出步驟，JSON 寫成一行，不要換行。" + trouble
         r = self.engine.chat([{"role": "system", "content": GUIDE.format(today=f"{t.isoformat()} 週{'一二三四五六日'[t.weekday()]}")}, {"role": "user", "content": q}], stop=self.stop, temperature=0.1, max_tokens=900, form=FORM)
         try:
             got = json.loads(r["text"])["steps"]

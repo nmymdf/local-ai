@@ -189,7 +189,7 @@ class Agent:
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
         self._lease, self._cars, self._meet, self.budget = None, False, "", everyday.Budget()
         self._work = None                           # 剛做完的那件事：{"last" 做好的表或文字, "user" 他說的, "say" 我說的, "ask" 在等他補充, "events" 等他說好才記, "age"}
-        self.book = book.Book(db)
+        self.book = book.Book(db, self._keep)
         self._art, self._wait = None, False         # 剛讀完的那篇文章；他說要給我看，還沒貼
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
@@ -202,7 +202,7 @@ class Agent:
         """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
         self.conv, self.history, self.looked, self.scene, self._before = conv, [], 0, "", ("", "", [])
         self._shown, self._found = [], None
-        self._art, self._wait, self._work, self.book = None, False, None, book.Book(self.db)
+        self._art, self._wait, self._work, self.book = None, False, None, book.Book(self.db, self._keep)
         self.reminds, self.dues, self._draft = remind.Talk(self.db), expiry.Dues(self.db), None
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
@@ -482,10 +482,10 @@ class Agent:
                 on_text(text)
             return self._finish(clean, text)
         if not self.scene and not job and (a := post.to_answer(self.db, clean)):       # 幫他回信：程式先找出那封信，AI 只寫內容，沒有工具
-            from .letters_ai import work
+            from .letters_ai import work as letter_work
             on_step("寫回信")
             try:
-                text = work(self.engine, a[0], "reply", self.name, stop, a[1])
+                text = letter_work(self.engine, a[0], "reply", self.name, stop, a[1])
                 text = f"回給{a[0]['name']}（{no_orders(a[0]['subject'])[0]}），這樣寫好嗎？\n\n{text}"
                 self.looked = 6
                 on_text(text)
@@ -580,6 +580,9 @@ class Agent:
         return msg
 
     # ---------- 動手做：都由程式做，AI 碰不到（見 hands.py）
+    def _keep(self, t) -> bool:
+        return "已記住" in self.tools.run("remember", {"text": t})[0]
+
     def _read(self, d):
         self._art = d
 
