@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import care, desk, everyday, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip
+from . import care, desk, everyday, digest, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -188,6 +188,7 @@ class Agent:
         self._names, self._plan_list = "", False
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
         self._lease, self._cars, self._meet, self.budget = None, False, "", everyday.Budget()
+        self._art, self._wait = None, False         # 剛讀完的那篇文章；他說要給我看，還沒貼
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
     @property
@@ -199,12 +200,13 @@ class Agent:
         """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
         self.conv, self.history, self.looked, self.scene, self._before = conv, [], 0, "", ("", "", [])
         self._shown, self._found = [], None
+        self._art, self._wait = None, False
         self.reminds, self.dues, self._draft = remind.Talk(self.db), expiry.Dues(self.db), None
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
             self.scene = r["practice"] if r else ""
             for m in reversed(self.db.q("SELECT role,text FROM chat WHERE conv=? ORDER BY id DESC LIMIT 20", (conv,))):
-                self.history.append({"role": m["role"], "content": m["text"] or "（沒有回答）"})
+                self.history.append({"role": m["role"], "content": (m["text"] if len(m["text"] or "") < 2500 else m["text"][:200] + "……（後面很長）") or "（沒有回答）"})
             while self.history and self.history[0]["role"] != "user" and not self.scene:
                 self.history.pop(0)
         self._ahead()
@@ -256,6 +258,8 @@ class Agent:
             show_card(c)
         self._cards = cards
         self._save("user", clean)
+        if not self.scene and (msg := self._article(clean, on_text, on_step, stop)):       # 貼一篇文章進來，或接著問那一篇
+            return msg
         if care.risky(clean) and not any(care.risky(m["content"]) for m in self.history if m["role"] == "user"):
             on_text(care.FIRST)
             return self._finish(clean, care.FIRST)
@@ -357,7 +361,7 @@ class Agent:
         if not self.scene and not care.risky(clean) and (msg := think.outward(clean)):       # 「同步到雲端」「你會傳出去嗎」
             if (m := re.match(r"(.{4,}?)[，,、。]?\s*(然後|再|並且?|接著|直接)*(幫我)?(寄|傳|發|上傳|分享|轉寄).{0,24}$", clean)) and (d := desk.wants(m[1])):        # 「把會議記錄整理成重點，寄給管委會」：做得到的先做
                 try:
-                    did = desk.do(self.db, self.engine, d, self._last_files(), on_card, on_step, stop)
+                    did = desk.do(self.db, self.engine, d, self._last_files(), on_card, on_step, stop, self._read)
                 except (LLMError, OSError):
                     did = ""
                 if did:
@@ -421,7 +425,7 @@ class Agent:
                 return self._finish(clean, msg)
             if (d := desk.wants(clean)):                           # 合併 PDF、縮小照片、比較文件……由程式做
                 try:
-                    msg = desk.do(self.db, self.engine, d, self._last_files(), on_card, on_step, stop)
+                    msg = desk.do(self.db, self.engine, d, self._last_files(), on_card, on_step, stop, self._read)
                 except LLMError as e:
                     msg = f"讀到一半 AI 引擎出了問題，請再說一次。{e}"
                 except OSError as e:
@@ -559,6 +563,49 @@ class Agent:
         return msg
 
     # ---------- 動手做：都由程式做，AI 碰不到（見 hands.py）
+    def _read(self, d):
+        self._art = d
+
+    def _article(self, clean, on_text, on_step, stop) -> str:
+        """讀文章：貼進來的、說要給我看但還沒貼的、讀完接著問的。"""
+        def done(user, msg):
+            on_text(msg)
+            self.looked = 6
+            return self._finish(user, msg)
+        waiting, self._wait = self._wait, False
+        if self.engine and (got := digest.pasted(clean, waiting)):
+            on_step("讀文章")
+            d = digest.Digest(*got)
+            try:
+                msg = scrub(tw(d.make(self.engine, stop, lambda i, n: on_step(f"讀第 {i} 段，共 {n} 段"))))[0]
+            except LLMError as e:
+                return done(f"（貼了一篇文章：{got[0]}）", f"讀到一半 AI 引擎出了問題，請再貼一次。{e}")
+            self._art = d
+            return done(f"（貼了一篇文章，請我做摘要：{got[0]}）", msg)
+        if self.engine and digest.waits(clean) and not self._last_files():
+            self._wait = True
+            return done(clean, digest.SEND)
+        d = self._art
+        if not d or not self.engine or len(clean) > 120:
+            return ""
+        msg = ""
+        try:
+            if m := re.search(r"第\s*(\d+|[一二兩三四五六七八九十]+)\s*點", clean):
+                if re.search(r"原文|出處|哪裡|怎麼寫|根據|在哪|真的|確定|詳細|多說|解釋", clean):
+                    msg = d.source(int(think._cn(m[1]) or 0))
+            elif re.search(r"全部列|都列出|列全部|(再)?詳細一?點|完整一?點|其他重點", clean) and len(clean) < 16:
+                msg = d.say(full=True)
+            elif re.search(r"(再|能不能|可以)?.{0,4}(短|簡單|精簡|濃縮)一?點|(剩|濃縮|用|只要)?.{0,3}[一兩二三1-3]\s*句話", clean) and len(clean) < 24 and not self._draft:
+                n = re.search(r"([一兩二三1-3])\s*句", clean)
+                on_step("再濃縮")
+                msg = d.shorter(self.engine, int(think._cn(n[1])) if n else 3, stop)
+            elif re.search(r"這篇|文章|裡面|作者|文中|文裡|它|他(說|講|有沒有|認為|建議)", clean) and re.search(r"[？?嗎呢]|什麼|怎麼|多少|幾|哪|誰|有沒有|是不是|為什麼", clean) and not re.search(r"你覺得|你認為|你看呢|幫我(寫|找)|打開", clean):
+                on_step("翻那篇文章")
+                msg = d.answer(self.engine, clean, stop)
+        except LLMError as e:
+            msg = f"AI 引擎剛剛出了問題，請再問一次。{e}"
+        return done(clean, scrub(tw(msg))[0]) if msg else ""
+
     def _last_files(self):
         return next((c["rows"] for c in reversed(self._before[2]) if c["type"] == "files"), [])
 
@@ -622,6 +669,9 @@ class Agent:
                 more = f"（只存了前 {len(rows) - 1:,} 個，全部有 {c['total']:,} 個。）" if c.get("total", 0) > len(rows) - 1 else ""
                 break
         text = hands.body(text)
+        if self._art and not rows and self._art.points and self._art.head[:20] in text and self._art.points[0][0] in text:
+            text = re.sub(r"\n*想核對的話，跟我說「[^」]*」。", "", text) + "\n\n" + self._art.sources()       # 存成檔案的摘要，附上每一點的原文
+            asked = self._art.name + " 摘要"
         if not rows and not text:
             return "還沒有可以存的內容。先跟我說要寫什麼。"
         title = asked if asked.endswith("_改過") else re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|請", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())
