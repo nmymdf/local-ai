@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import care, desk, everyday, digest, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, work
+from . import book, care, desk, everyday, digest, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, work
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -189,6 +189,7 @@ class Agent:
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
         self._lease, self._cars, self._meet, self.budget = None, False, "", everyday.Budget()
         self._work = None                           # 剛做完的那件事：{"last" 做好的表或文字, "user" 他說的, "say" 我說的, "ask" 在等他補充, "events" 等他說好才記, "age"}
+        self.book = book.Book(db)
         self._art, self._wait = None, False         # 剛讀完的那篇文章；他說要給我看，還沒貼
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
@@ -201,7 +202,7 @@ class Agent:
         """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
         self.conv, self.history, self.looked, self.scene, self._before = conv, [], 0, "", ("", "", [])
         self._shown, self._found = [], None
-        self._art, self._wait, self._work = None, False, None
+        self._art, self._wait, self._work, self.book = None, False, None, book.Book(self.db)
         self.reminds, self.dues, self._draft = remind.Talk(self.db), expiry.Dues(self.db), None
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
@@ -300,6 +301,13 @@ class Agent:
             if msg := self._note_events(clean, on_card):
                 on_text(msg)
                 return self._finish(clean, msg)
+        if not self.scene and not hidden and not care.risky(clean) and (msg := self.book.hear(clean)):       # 待辦、購物、記帳、血壓、借錢、東西放哪：說一句就記一筆
+            if self.book.table:
+                self._work = {"last": work.T(self.book.table[0], self.book.table[1:]), "user": clean, "say": msg, "ask": False, "events": [], "age": 0}
+                self.book.table = None
+            self.looked = 6
+            on_text(msg)
+            return self._finish(clean, msg)
         if hidden:
             note = f"我把你打的{'、'.join(hidden)}遮住了，沒有存下來。以後這種號碼不用告訴我。"
             on_text(note)

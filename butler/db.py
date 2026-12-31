@@ -42,8 +42,8 @@ class DB:
         self.path, self.key = str(path), key
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
-        from . import inside, post
-        self.con.executescript(SCHEMA + inside.SCHEMA + post.SCHEMA)
+        from . import book, inside, post
+        self.con.executescript(SCHEMA + inside.SCHEMA + post.SCHEMA + book.SCHEMA)
         self._upgrade()
 
     def _upgrade(self):

@@ -6,31 +6,32 @@ import datetime as dt
 import json
 import os
 import re
-from . import desk, guard, hands, inside, post, reader, remind, sheet, think, tools
+from . import book, desk, guard, hands, inside, post, reader, remind, sheet, think, tools
 from .letters import no_orders
 from .sensitive import scrub
 from .sheet import Stuck, T
 
 DOCS = set(inside.KINDS) - {".mbox"}
-_S, _I, _B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
+_S, _I, _B = {"type": "string", "maxLength": 60}, {"type": "integer"}, {"type": "boolean"}
 _A = lambda t, n=12: {"type": "array", "items": t, "maxItems": n}
 _E = lambda *v: {"type": "string", "enum": list(v)}
 # 每一種步驟：說明、要填什麼
 OPS = {
-    "讀表格": ("把檔案變成一張表。files 填檔案編號；同類的檔案一次全部填。Excel 會照原本的欄位；文件和收據照片會照 columns 抄出來，一份或一項一列", {"files": _A(_I, 40), "columns": _A(_S)}),
+    "讀表格": ("把檔案變成一張表。files 填檔案編號；同類的檔案一次全部填。Excel 會照原本的欄位；文件和收據照片要在 columns 寫想抄出來的欄位名稱（例如 店家、日期、金額），一份或一項一列", {"files": _A(_I, 40), "columns": _A(_S)}),
     "讀文章": ("把檔案的文字拿來用（要寫東西、摘要、翻譯時用）", {"files": _A(_I, 10)}),
     "列檔案": ("把符合的檔案、照片列成表（檔名、資料夾、日期、大小）", {"words": _A(_S, 4), "kind": _E("", *tools.KIND_LIST), "year": _I}),
     "看行事曆": ("把這段日子的行程列成表（日期、時間、事情）", {"start": _S, "end": _S}),
     "看信": ("把符合的信列成表（寄件人、主旨、日期、期限、分類）", {"words": _A(_S, 4)}),
+    "查本子": ("小管家的本子裡記過的：待辦、購物、記帳、血壓、體重、血糖、借還，拿來當一張表", {"kind": _E("待辦", "購物", "記帳", "血壓", "體重", "血糖", "借還")}),
     "用他說的": ("他在話裡直接給的資料，照抄成一張表", {"columns": _A(_S), "rows": _A(_A(_S), 40)}),
     "篩選": ("只留下符合的列", {"from": _I, "column": _S, "op": _E(*sheet.OPS), "value": _S}),
-    "加欄": ("用算式加一欄，算式裡寫欄名，例如 數量*單價", {"from": _I, "name": _S, "formula": _S}),
+    "加欄": ("用算式加一欄。formula 只能寫欄名、數字和 + - * / ( )，例如 數量*單價，不能用 Excel 函數", {"from": _I, "name": _S, "formula": _S}),
     "分類": ("看某一欄的內容，替每一列貼上類別，成為新的一欄", {"from": _I, "column": _S, "name": _S, "kinds": _A(_S)}),
     "統計": ("依 by 欄分組算 value 欄；by 空白就是全部算在一起；by 是日期時 unit 可填月或年", {"from": _I, "by": _S, "value": _S, "how": _E(*sheet.HOW), "unit": _E("", "月", "年")}),
     "排序": ("依某一欄排，big=true 從大到小；top 是只留前幾名，0 是全部", {"from": _I, "column": _S, "big": _B, "top": _I}),
     "對照": ("兩張表用同一種資料對起來（誰沒繳、合在一起）", {"from": _I, "other": _I, "column": _S, "other_column": _S, "keep": _E(*sheet.KEEP)}),
     "留欄位": ("只留這幾欄，順序照寫的", {"from": _I, "columns": _A(_S)}),
-    "寫": ("根據前面的結果寫文字：信、公告、說明、翻譯、結論。what 寫清楚要寫什麼、給誰、什麼語氣", {"from": _A(_I, 5), "what": _S}),
+    "寫": ("根據前面的結果寫文字：信、公告、說明、翻譯、結論。what 寫清楚要寫什麼、給誰、什麼語氣", {"from": _A(_I, 5), "what": {"type": "string", "maxLength": 200}}),
     "套範本": ("把範本檔案裡的空格填好，表裡一列做一份。template 是範本的檔案編號", {"template": _I, "from": _I}),
     "排進行事曆": ("把表裡的日期和事情提議記進行事曆", {"from": _I, "day_column": _S, "title_column": _S}),
     "檔案一起處理": ("把「列檔案」的結果複製到一個新資料夾，或合併成一個 PDF，或縮小", {"from": _I, "how": _E("複製到新資料夾", "合併成一個PDF", "縮小照片"), "title": _S}),
@@ -40,7 +41,7 @@ OPS = {
 FORM = {"type": "object", "properties": {"goal": _S, "steps": {"type": "array", "maxItems": 9, "items": {"anyOf": [
     {"type": "object", "properties": {"do": {"const": k}, **p}, "required": ["do", *p], "additionalProperties": False} for k, (_, p) in OPS.items()]}}}, "required": ["goal", "steps"], "additionalProperties": False}
 GUIDE = ("你是幫人排工作步驟的助理。你只決定步驟，程式會一步一步真的去做。今天是 {today}。\n能用的步驟：\n" + "\n".join(f"・{k}（{'、'.join(p)}）：{d}" for k, (d, p) in OPS.items()) +
-         "\n規則：\n1. 步驟從 1 開始編號，from 填前面第幾步的結果；0 是剛才已經做好的結果。\n2. 欄名、檔案編號要用下面列出來的，不要自己編。Excel 的欄名一字不差。\n3. 數字、總計、排名一律用「統計」「加欄」「排序」，不要用「寫」去算。"
+         "\n規則：\n1. 步驟從 1 開始編號，from 填前面第幾步的結果（第 1 步的結果就寫 1）。只有下面列出「第 0 步」時才可以寫 0。\n2. 欄名、檔案編號要用下面列出來的，不要自己編。Excel 的欄名一字不差。\n3. 數字、總計、排名一律用「統計」「加欄」「排序」，不要用「寫」去算。"
          "\n4. 只做他要的，步驟越少越好，不要多做；他沒說要存檔就不要存。\n5. 他只是聊天、問看法，或下面的檔案都跟這件事無關，steps 就留空。")
 ACT = re.compile(r"整理(?!一下心情)|彙整|整合|做(成|出)?(一|個|張|份|成)|列(成|出|一)|排(成|序|出|好|進)|弄成|算(一下|出|算|好|看)|加總|統計|分類|歸類|挑(出|選)|篩|找出|選出|對照|核對|對帳|比對|填(好|寫|進|入|上|到|完)?|每(個|一)?(人|戶|家|張|份)|套|轉成|變成|抄(到|成|進|下)|登記到|複製|照著|依照|按照|"
                  r"最(貴|便宜|多|少|高|低|大|小|早|晚|常)|總共|一共|合計|平均|多少(錢|元)|幾(筆|個|張|份|次|人)|誰(還|都)?(沒|未)|哪(個|一|幾|家|些)|翻(成|譯)|寫(成|一|個|封|出)|標(出|示)|合(在一起|併)|分(成|開)|存(成|到)|記(進|到)|幫我|替我")
@@ -132,7 +133,7 @@ class Job:
             elif r["ext"] in DOCS:
                 x = reader.read(r["path"], 400)
                 t = no_orders(x["text"])[0] if x["ok"] else ""
-                what = "文件，開頭：" + re.sub(r"\s+", " ", t)[:80] if t else "掃描件"
+                what = "文件（不是表格，要用的欄位自己寫在 columns），開頭：" + re.sub(r"\s+", " ", t)[:80] if t else "掃描件"
                 if re.search(r"[_＿]{2,}|\{\{|〔|（\s*）|[：:]\s*(\n|$)", t):
                     what += "（有空格要填）"
             else:
@@ -219,7 +220,7 @@ class Job:
         return out
 
     def _table(self, s):
-        got, want = [], [c for c in dict.fromkeys(scrub(c)[0].strip() for c in s["columns"]) if c]
+        got, want = [], [c for c in dict.fromkeys(scrub(c)[0].strip() for c in [*s["columns"], *self._later()]) if c and not re.search(r"[$:*?\[\]]|^[A-Z]\d*$", c)]
         files = self._file(s["files"])
         for n, (i, r) in enumerate(files, 1):
             if self.stop():
@@ -241,6 +242,16 @@ class Job:
         t = sheet.join(got)
         self.log.append(f"讀了{'「' + '」「'.join(r['name'] for _, r in files[:4]) + '」' if len(files) < 5 else f' {len(files)} 個檔案'}，共 {len(t.rows):,} 筆")
         return t
+
+    def _later(self) -> list[str]:
+        """後面的步驟會用到、又不是後面才算出來的欄位：讀文件時就要抄出來。"""
+        out, made = [], set()
+        for x in self.plan[len([k for k in self.vals if k]) + 1:]:
+            if x["do"] in ("讀表格", "讀文章", "用他說的", "列檔案", "看信", "看行事曆", "查本子", "統計"):
+                break
+            out += [c for c in [x.get("column"), x.get("day_column"), x.get("title_column"), *(x.get("columns") or [])] if c and c not in made]
+            made |= {x["name"]} if x.get("name") else set()
+        return out
 
     def _copy_out(self, r, cols) -> T:
         """文件、收據 → 照欄位抄出來。抄的每一格都要在原文裡找得到，找不到就留空。"""
@@ -321,6 +332,13 @@ class Job:
             raise Stuck(f"沒有找到跟「{'、'.join(s['words'])}」有關的信")
         self.log.append(f"找到 {len(rows)} 封信")
         return T(["寄件人", "主旨", "日期", "期限", "分類"], [[no_orders(r["name"])[0] or r["addr"], no_orders(r["subject"])[0], r["day"][:10], r["due"] or "", post.group(r)] for r in rows], "信件")
+
+    def _book(self, s):
+        r = book.table(self.db, s["kind"])
+        if not r:
+            raise Stuck(f"本子裡還沒有{s['kind']}的紀錄")
+        self.log.append(f"從本子拿出{s['kind']}，{len(r) - 1} 筆")
+        return T(r[0], r[1:], s["kind"])
 
     def _said(self, s):
         """他話裡的資料：每一格都要真的是他說的。"""
@@ -571,5 +589,5 @@ def _written(v, text) -> bool:
     return bool(g) and sum(x in k(text) for x in g) / len(g) >= 0.75
 
 
-NAMES = {"讀表格": "table", "讀文章": "text", "列檔案": "list", "看行事曆": "calendar", "看信": "mails", "用他說的": "said", "篩選": "where", "加欄": "add", "分類": "kinds", "統計": "group", "排序": "sort", "對照": "match", "留欄位": "pick",
+NAMES = {"讀表格": "table", "讀文章": "text", "列檔案": "list", "看行事曆": "calendar", "看信": "mails", "查本子": "book", "用他說的": "said", "篩選": "where", "加欄": "add", "分類": "kinds", "統計": "group", "排序": "sort", "對照": "match", "留欄位": "pick",
          "寫": "write", "套範本": "fill", "排進行事曆": "events", "檔案一起處理": "together", "存檔": "save", "問他": "ask"}
