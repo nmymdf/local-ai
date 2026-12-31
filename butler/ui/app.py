@@ -9,10 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 from PySide6.QtCore import QEvent, QLibraryInfo, QLockFile, QObject, QStandardPaths, Qt, QThread, QTimer, QTranslator, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QDesktopServices
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import hands, stay, APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, remind, scan, vault, voice
+from .. import hands, stay, APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, remind, scan, tube, vault, voice
 from ..agent import Agent, parse_name
 from ..organize import BASE
 from ..llm import Engine, LLMError
@@ -268,7 +268,7 @@ class EventTable(ExcelTable):
         if k == "remind":
             return self.rows[r]["remind"] or "不提醒"
         if k == "every":
-            return remind.EVERY.get(self.rows[r]["every"], "不重複")
+            return remind.every_name(self.rows[r]["every"]) or "不重複"
         return self.rows[r][k] or ""
 
     def resizeEvent(self, e):
@@ -317,7 +317,7 @@ class EventTable(ExcelTable):
 
     def set_value(self, r, k, text):
         if r < len(self.rows) and k in ("remind", "every"):
-            v = {"不提醒": "", "不重複": ""}.get(text, text if k == "remind" else next((a for a, b in remind.EVERY.items() if b == text), ""))
+            v = {"不提醒": "", "不重複": ""}.get(text, text if k == "remind" else next((a for a, b in remind.EVERY.items() if b == text), self.rows[r][k] if text == remind.every_name(self.rows[r][k]) else ""))
             if v != self.rows[r][k]:
                 self.db.run(f"UPDATE events SET {k}=? WHERE id=?", (v, self.rows[r]["id"]))
                 remind.fresh(self.db, self.rows[r]["id"])
@@ -1130,6 +1130,23 @@ class Main(QMainWindow):
                 w.row(f"{r['who']}　{r['subject']}", f"期限 {r['due']}" if r["due"] else r["grp"])
             w.buttons(btn("到信件頁看", lambda: self.go(5), True))
             return w
+        if c["type"] == "tube":
+            w = Card("在 YouTube 找影片")
+            w.v.addWidget(lab(f"要搜尋的字：{c['words']}", wrap=True))
+            tell = lab("按下去，會用你的瀏覽器打開 YouTube。只有上面這幾個字會送出去，檔案和聊天都不會。", "sub", True)
+            w.v.addWidget(tell)
+            go = btn("用瀏覽器打開 YouTube", lambda: None, True)
+            def start():
+                ok = QDesktopServices.openUrl(QUrl(tube.link(c["words"])))
+                tell.setText("已經用你的瀏覽器打開了。" if ok else "瀏覽器沒有打開。你可以自己開 YouTube，搜尋上面這幾個字。")
+                go.setText("再開一次")
+            go.clicked.connect(start)
+            def change():
+                self.ask.setPlainText(f"YouTube 搜尋：{c['words']}")
+                self.ask.moveCursor(QTextCursor.End)
+                self.ask.setFocus()
+            w.buttons(go, btn("換幾個字", change))
+            return w
         if c["type"] == "standby":
             w = Card("要準時提醒你，小管家要一直開著")
             w.v.addWidget(lab("現在這樣，關掉視窗就不會提醒；下次打開才補說。要讓它在右下角待命嗎？待命時不開 AI，幾乎不占記憶體。", "sub", True))
@@ -1141,7 +1158,7 @@ class Main(QMainWindow):
             return w
         w = Card("已記到行事曆" if c.get("added") else "行程")
         for r in c["rows"][:8]:
-            w.row(r["title"], f"{r['day']}　{r['time'] or '全天'}" + (f"　{remind.EVERY[r['every']]}" if r.get("every") else ""))
+            w.row(r["title"], f"{r['day']}　{r['time'] or '全天'}" + (f"　{remind.every_name(r['every'])}" if r.get("every") else ""))
         return w
 
     # ---------- 我的硬碟

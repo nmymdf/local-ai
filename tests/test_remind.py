@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from butler import remind as R
+from butler.db import DB
 N = dt.datetime(2026, 12, 30, 14, 20)               # 週三下午 2:20
 
 
@@ -169,3 +170,24 @@ def test_close_times_are_mentioned(db): x = talk(db, "明天下午兩點開會�
 
 @pytest.mark.parametrize("q", ["把火車票改成高鐵", "把名字改成小明", "他把時間改到明天了嗎", "把標題改成粗體", "取消訂閱", "這件事記下來", "我們的約定，記下來", "人生的重點要記下來", "幫我記住王師傅的電話"])
 def test_not_calendar_talk(db, q): assert talk(db, q)[0] == "" and rows(db) == []
+
+
+@pytest.mark.parametrize("q,every,day", [("每三個月提醒我換濾心", "month:3", "2027-03-31"), ("每兩週提醒我澆花", "week:2", "2027-01-14"), ("每隔三天提醒我換藥", "day:3", "2027-01-03"), ("明天開始每兩個月提醒我剪頭髮", "month:2", "2027-01-01")])
+def test_every_few_months(tmp_path, q, every, day):
+    db = DB(tmp_path / "x.db"); now = dt.datetime(2026, 12, 31, 10, 0); msg, cards = R.Talk(db).hear(q, now); e = db.one("SELECT * FROM events"); assert e and (e["every"], e["day"]) == (every, day), (msg, e and dict(e))
+    assert R.every_name(every) in msg and "提醒" in msg
+
+
+def test_every_three_months_comes_back_at_month_end():
+    e = {"day": "2026-11-30", "every": "month:3", "until": ""}; assert [d.isoformat() for d in R.occurs(e, dt.date(2026, 11, 1), dt.date(2027, 12, 31))] == ["2026-11-30", "2027-02-28", "2027-05-30", "2027-08-30", "2027-11-30"]
+
+
+def test_plans_a_whole_day(tmp_path):
+    db = DB(tmp_path / "x.db"); now = dt.datetime(2026, 12, 31, 10, 0); t = R.Talk(db); msg, cards = t.hear("幫我排明天的時間：早上運動、去銀行、下午寫報告、五點接孫子", now)
+    rows = [(r["day"], r["time"], r["title"], r["note"]) for r in db.q("SELECT * FROM events ORDER BY id")]; assert rows == [("2027-01-01", "", "運動", "早上"), ("2027-01-01", "", "去銀行", "早上"), ("2027-01-01", "", "寫報告", "下午"), ("2027-01-01", "17:00", "接孫子", "")], rows
+    assert "一共 4 件" in msg and len(cards[0]["rows"]) == 4 and t.hear("幫我排明天的時間，要怎麼排比較好？", now) == ("", [])
+
+
+def test_festivals_and_clock():
+    from butler import everyday as E
+    d = dt.date(2026, 12, 31); assert "2027 年 2 月 6 日" in E.hear("距離過年還有幾天？", d) and "37 天" in E.hear("距離過年還有幾天？", d) and "9 月 15 日" in E.hear("中秋節是哪一天", d) and "5 月 9 日" in E.hear("母親節是幾號", d) and "現在是" in E.hear("現在幾點？") and not E.hear("過年要買什麼時候的車票", d)

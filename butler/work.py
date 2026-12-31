@@ -200,6 +200,13 @@ class Job:
                 self.notes += [n for n in v.notes if n not in self.notes]
         return ""
 
+    def _with(self, n, col) -> T:
+        """小模型常把「從第幾步」寫錯：那張表沒有這一欄，就用最近一張有的。"""
+        t = self._of(n, T)
+        if col and not _has(t, col):
+            t = next((v for k, v in sorted(self.vals.items(), reverse=True) if isinstance(v, T) and _has(v, col)), t)
+        return t
+
     def _of(self, n, kind=None):
         i = len([k for k in self.vals if k])
         n = n if n in self.vals else max(self.vals, default=None)       # 編號寫錯，就用最近的結果
@@ -351,7 +358,7 @@ class Job:
         return _numbers(T(s["columns"], rows, "你說的"))
 
     def _where(self, s):
-        t = self._of(s["from"], T)
+        t = self._with(s["from"], s["column"])
         try:
             r = sheet.where(t, s["column"], s["op"], s["value"])
         except Stuck:                                               # 「吃的」：表裡寫的是買菜、聚餐，要看意思
@@ -401,14 +408,14 @@ class Job:
         return T([*t.cols, name], [[*r, got.get(str(r[j]), "")] for r in t.rows], t.name, t.src, t.notes)
 
     def _group(self, s):
-        r = sheet.group(self._of(s["from"], T), s["by"], s["value"], s["how"], s["unit"])
+        r = sheet.group(self._with(s["from"], s["by"]), s["by"], s["value"], s["how"], s["unit"])
         self.log.append((f"依「{r.cols[0]}」" if s["by"] else "") + f"算{r.cols[1]}")
         if len(r.rows) > 1 and s["how"] in ("加總", "幾筆"):
             self.total = (r, f"{'總共' if s['how'] == '加總' else '一共'} {sum(x[1] for x in r.rows):,.10g}" + (" 筆" if s["how"] == "幾筆" else ""))
         return r
 
     def _sort(self, s):
-        t = self._of(s["from"], T)
+        t = self._with(s["from"], s["column"])
         big = s["order"] == "從大到小"
         if len([x for x in self.plan if x["do"] == "排序"]) == 1:              # 他明白說了哪個在前面，就照他的，不看 AI 填什麼
             if re.search(r"(便宜|低|少|小|早|舊|輕|近)(的|到)?.{0,3}(排)?(在)?(最)?(前|先|上面)|[由從](低|小|少|早|舊|便宜)|最(便宜|少|低|早|小|舊)", self.user):
@@ -544,6 +551,12 @@ class Job:
             t = getattr(self, "total", None)
             one = len(last.rows) == 1 and len(last.cols) <= 2
             out.append(f"{last.rows[0][0]}：{_say(last.rows[0][1])}" if one and len(last.cols) == 2 and last.rows[0][0] != "全部" else f"{last.cols[1]}是 {_say(last.rows[0][1])}。" if one and len(last.cols) == 2 else last.lines())
+            if (m := re.search(r"最(多|少|高|低|貴|便宜|大|小)", self.user)) and 1 < len(last.rows) and (ns := [j for j in range(1, len(last.cols)) if all(sheet.num(r[j]) is not None for r in last.rows)]):
+                big = m[1] in "多高貴大"                        # 問「哪個最多」，第一句就回答哪一個
+                v = [r[ns[-1]] for r in last.rows]
+                top = [str(r[0]) for r in last.rows if r[ns[-1]] == (max if big else min)(v)]
+                if len(top) < 4:
+                    out.insert(0, f"最{m[1]}的是「{'」「'.join(top)}」，{_say((max if big else min)(v))}。")
             if t and t[0].rows and not one:
                 out.append(t[1] + "。")
         elif isinstance(last, Text):

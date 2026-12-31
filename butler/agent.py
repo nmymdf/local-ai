@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import book, care, desk, everyday, digest, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, work
+from . import book, care, desk, everyday, digest, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, tube, work
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -331,6 +331,11 @@ class Agent:
                 on_card(c)
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not hidden and not care.risky(clean) and (got := tube.hear(clean, lambda w: bool(self.db.one("SELECT 1 " + tools_query(self.db, {"words": w.split()[:1], "kind": "影片"})[0], tools_query(self.db, {"words": w.split()[:1], "kind": "影片"})[1])))):       # 「在 YouTube 找太極拳」：只列字，按了才由他的瀏覽器打開
+            for c in got[1]:
+                on_card(c)
+            on_text(got[0])
+            return self._finish(clean, got[0])
         if not self.scene and (got := ics.hear(self.db, clean)):       # 「把 行程.ics 匯入行事曆」
             for c in got[1]:
                 on_card(c)
@@ -364,7 +369,8 @@ class Agent:
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and not hidden:       # 「每天早上八點提醒我吃藥」：時間由程式算，不靠 AI
-            msg, more = self.reminds.hear(clean)
+            timer = re.fullmatch(r"(小管家)?[，, ]*(請)?(幫我)?(計時|倒數)\s*(?P<n>[\d一二兩三四五六七八九十半]+\s*(分鐘|小時|個小時|分))[。！! ]*", clean)
+            msg, more = self.reminds.hear(f"{timer['n']}後提醒我計時的時間到了" if timer else clean)
             if msg:
                 for c in more:
                     on_card(c)

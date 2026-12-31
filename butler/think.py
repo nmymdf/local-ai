@@ -194,6 +194,7 @@ def outward(user) -> str:
     if mine and _ASK_LEAK.search(user) and not re.search(r"怎麼|如何|詐騙|寫|草擬", user):
         return ("不會。你交代我的事、我們講過的話、我看過的檔案，都只留在這台電腦，電腦連著網路也一樣。\n"
                 "・我自己不能上網，也沒有上傳、寄出的功能。\n・資料庫有加密，只有你的 Windows 帳號打得開。\n・我存的新檔案，不會放進會自動傳到雲端的資料夾。\n"
+                "・只有一種時候會有字出去：你叫我找 YouTube，而且自己按下按鈕，畫面上那幾個字會交給你的瀏覽器去搜尋。\n"
                 "想親眼確認，到「記憶與安全」按「測試防護」。\n"
                 "不過有一件我管不到：你自己放進 OneDrive 這類雲端資料夾的檔案，或用別的程式打開、寄出去的，就不歸我管了。")
     if _SEND_OUT.search(user) and not _NOT_OUT.search(user) and not re.search(r"[嗎呢]", user):

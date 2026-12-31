@@ -9,6 +9,15 @@ from .think import WEEK, _cn, nice, span
 
 F = "%Y-%m-%d %H:%M"
 EVERY = {"day": "每天", "work": "週一到週五", "week": "每週", "month": "每個月", "year": "每年"}
+_STEP = {"day": "天", "week": "週", "month": "個月", "year": "年"}
+
+
+def every_name(x) -> str:
+    """「month:3」→ 每 3 個月。"""
+    k, _, n = (x or "").partition(":")
+    return EVERY.get(x) or (f"每 {n} {_STEP[k]}" if k in _STEP and n.isdigit() else "")
+
+
 AHEAD = {"準時": 0, "10 分鐘前": 10, "30 分鐘前": 30, "1 小時前": 60, "前一天": 1440, "3 天前": 4320, "一週前": 10080, "兩週前": 20160, "一個月前": 43200, "兩個月前": 86400}
 NINE = "09:00"                       # 沒寫幾點的事，早上九點說
 ASK = re.compile(r"提醒(我|一下)|(叫|喊)我(起床|吃藥|出門|關|去|要|回|打|看|做|一聲|一下)|(設|定)(一?個)?鬧鐘|別讓我忘")
@@ -68,6 +77,16 @@ def parse(user, now=None):
     if c:
         used.append(c[2])
     tm = dt.time(c[0], c[1]) if c else None
+    if day is None and (m := re.search(rf"每(?:隔)?\s*({_NUM})\s*(天|個?(?:週|周|星期|禮拜)|個月|年)(?:一次)?", t)) and int(_cn(m[1]) or 0) > 1:       # 「每三個月提醒我換濾心」：從今天算起，隔那麼久說一次
+        n, u = int(_cn(m[1])), "day" if m[2] == "天" else "month" if m[2] == "個月" else "year" if m[2] == "年" else "week"
+        used.append(m[0])
+        rest = t.replace(m[0], " ", 1)
+        got = span(rest, now.date())
+        day, every = got[0] if got and got[0] == got[1] else now.date(), f"{u}:{n}"
+        if got and got[0] == got[1]:
+            used.append(re.search(r"大後天|後天|明天|今天", rest)[0] if re.search(r"大後天|後天|明天|今天", rest) else got[2])
+        else:
+            day = _next(dt.datetime.combine(day, dt.time()), every, day.day).date()
     if day is None:
         if m := re.search(r"(每天|天天|每日|每(早|晚)(?!餐))", t):
             every, day = "day", now.date()
@@ -134,7 +153,7 @@ def parse(user, now=None):
             day += dt.timedelta(days=1)                       # 「三點提醒我」，三點已經過了就是明天
     at = dt.datetime.combine(day, tm)
     if every:
-        first_day = first if every == "month" else day.day
+        first_day = first if every == "month" and first else day.day
         while at <= now:
             at = _next(at, every, first_day)
         return _done(user, used, at, every, guess, first_day)
@@ -160,6 +179,13 @@ def _month_day(y, m, d):
 
 
 def _next(at, every, first):
+    k, _, n = every.partition(":")
+    if n:
+        n = int(n)
+        if k in ("day", "week"):
+            return at + dt.timedelta(days=n * (7 if k == "week" else 1))
+        m = at.year * 12 + at.month - 1 + n * (12 if k == "year" else 1)
+        return dt.datetime.combine(_month_day(m // 12, m % 12 + 1, first), at.time())
     if every == "day":
         return at + dt.timedelta(days=1)
     if every == "work":
@@ -184,7 +210,7 @@ def _say(t) -> str:
 def tell(r, today=None) -> str:
     """說清楚設成什麼，讓他一聽就知道對不對。"""
     at = r["at"] if isinstance(r["at"], dt.datetime) else dt.datetime.strptime(r["at"], F)
-    when = {"day": "每天", "work": "週一到週五", "week": f"每週{WEEK[at.weekday()]}", "month": f"每個月 {r['first'] if isinstance(r['first'], int) else at.day} 號", "year": f"每年 {at.month} 月 {at.day} 日"}.get(r["every"]) or nice(at.date(), today)
+    when = {"day": "每天", "work": "週一到週五", "week": f"每週{WEEK[at.weekday()]}", "month": f"每個月 {r['first'] if isinstance(r['first'], int) else at.day} 號", "year": f"每年 {at.month} 月 {at.day} 日"}.get(r["every"]) or (f"{every_name(r['every'])}一次，下一次 {nice(at.date(), today)}" if ":" in (r["every"] or "") else nice(at.date(), today))
     return f"{when}{_say(at.time())}"
 
 
@@ -196,6 +222,13 @@ def occurs(e, a, b) -> list[dt.date]:
     if "until" in e.keys() and e["until"] >= e["day"]:                  # 「換藥換到回診那天」：過了那天就不再提醒
         b = min(b, dt.date.fromisoformat(e["until"]))
     out, d = [], max(a, d0)
+    if ":" in e["every"]:                                              # 每三個月、每兩週：從第一次開始一次一次數
+        x = dt.datetime.combine(d0, dt.time())
+        while x.date() <= b and len(out) < 1000:
+            if x.date() >= a:
+                out.append(x.date())
+            x = _next(x, e["every"], d0.day)
+        return out
     if e["every"] in ("day", "work"):
         while d <= b and len(out) < 1000:
             if e["every"] == "day" or d.weekday() < 5:
@@ -363,6 +396,9 @@ _YES = re.compile(r"^(對|是|好|嗯|可以|沒錯|確定|拿掉|取消|刪掉)
 _PART = re.compile(r"凌晨|清晨|一早|早上|上午|中午|下午|傍晚|晚上|今晚|明晚|明早|今早")
 
 
+_PLAN = re.compile(r"^(?:小管家)?[，, ]*(?:請|麻煩)?(?:你)?(?:幫我|替我)?(?:排|安排|規劃)(?:一下|好)?(?:我)?(?P<d>大後天|後天|明天|今天|(?:下下|下|這)?個?(?:週|周|星期|禮拜)[一二三四五六日天]|\d{1,2}\s*[月/]\s*\d{1,2}\s*[日號]?)(?:的)?(?:時間|行程|事情?|一天)?[：:，, ]\s*(?P<x>.{4,300})$", re.S)
+
+
 def _day_words(t) -> str:
     return re.sub(rf"大後天|後天|明天|今天|今晚|明晚|明早|今早|(下下|下|這|本)?個?(週|周|星期|禮拜)[一二三四五六日天]|(\d{{4}}\s*年)?\s*{_NUM}\s*月\s*{_NUM}\s*[號日]?|\d{{1,2}}/\d{{1,2}}", "", t)
 
@@ -397,7 +433,7 @@ class Talk:
         if (m := _OFF.search(user)) and not re.search(r"[嗎？?]|怎麼", user):
             return self._off(_strip(m["a"] or m["b"] or m["c"]), now), []
         if self.db is not None and not ASK.search(user):
-            for f in (self._move, self._cancel, self._many):
+            for f in (self._move, self._cancel, self._day, self._many):
                 if got := f(user, now or dt.datetime.now()):
                     return got
         end = until(self.db, user, now) if self.db is not None else None
@@ -471,6 +507,38 @@ class Talk:
             return f"行事曆上有 {len(hit)} 件，要拿掉哪一件？\n" + "\n".join("・" + self._row(e) for e in hit[:8]), []
         self.drop = [hit[0]["id"]]
         return f"要把 {self._row(hit[0])} 從行事曆拿掉嗎？" + ("（會重複的，會整個拿掉。）" if hit[0]["every"] else "") + "說「對」我就拿掉。", []
+
+    def _day(self, user, now):
+        """「幫我排明天：早上運動、去銀行、下午寫報告、五點接孫子」：一段一件，沒說幾點的照前後順序放。"""
+        m = _PLAN.match(user.strip())
+        s = m and span(m["d"], now.date())
+        if not s or s[0] != s[1] or s[0] < now.date() or re.search(r"[？?]|怎麼|什麼|建議", user):
+            return None
+        new, part = [], ""
+        for p in [x.strip() for x in re.split(r"[，,、；;。\n]|然後|(?<=.)(?:還有|再(?=去|來))(?=.)", m["x"]) if x.strip(" ！!")]:
+            c, w = clock(p), _PART.search(p)
+            part = w[0] if w else part
+            if c and not w and part and c[0] < 12 and re.search("下午|傍晚|晚", part):
+                c = (c[0] + 12, c[1], c[2])                    # 前面說下午，後面的「五點」就是下午五點
+            elif c and not w and 1 <= c[0] <= 6:
+                c = (c[0] + 12, c[1], c[2])
+            if c and c[0] >= 12 and not w:
+                part = "下午" if c[0] < 18 else "晚上"
+            title = _PART.sub("", p.replace(c[2], "") if c else p)
+            title = scrub(re.sub(r"^(我)?(要|得|先|再|就|會|到|是|的)+(?=.{2})|[！!的 ]+$", "", title.strip()))[0][:60]
+            if len(title) < 2:
+                return None
+            new.append((s[0].isoformat(), f"{c[0]:02d}:{c[1]:02d}" if c else "", title, "" if c else part))
+        if len(new) < 2:
+            return None
+        rows = []
+        for d, t, title, note in new:
+            old = self.db.one("SELECT * FROM events WHERE day=? AND time=? AND title=?", (d, t, title))
+            rows.append(dict(old or self.db.one("SELECT * FROM events WHERE id=?", (self.db.run("INSERT INTO events(day,time,title,note,made) VALUES(?,?,?,?,?)", (d, t, title, note, now.strftime(F))).lastrowid,))))
+        loose = [r["title"] for r in rows if not r["time"]]
+        self.batch = [r["id"] for r in rows]
+        return (f"排好了，{nice(s[0], now.date())}一共 {len(rows)} 件，都在行事曆上：\n" + "\n".join(f"・{r['time'] or r['note'] or '沒說幾點'}　{r['title']}" for r in rows) +
+                (f"\n「{'」「'.join(loose)}」沒說幾點，要定時間就說「{loose[0]}改到十點」。" if loose else "") + "".join(dict.fromkeys(self._clash(r) for r in rows if r["time"]))), [{"type": "events", "rows": rows, "added": True}]
 
     def _many(self, user, now):
         """一句話好幾件：每一段都要看得出哪一天，才由程式記；有一段看不懂就全部交回去問。"""
