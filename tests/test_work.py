@@ -290,3 +290,4 @@ def test_time_after_retiring_is_not_answered_with_money():
 
 def test_question_about_a_named_list_opens_it(home):
     db, _, _ = home; q = "住戶名單裡的人好相處嗎"; assert W.wants(q, W.near(db, q)) and not W.wants("你的朋友裡有人好相處嗎", W.near(db, "你的朋友裡有人好相處嗎"))
+    r, *_ = go(db, q, [], "這份表沒有寫，只有戶別、姓名、坪數。"); assert r.startswith("這份表沒有寫"), r

@@ -101,6 +101,11 @@ def named(user, files) -> bool:
     return any(k[i:i + 3] in u for r in files for k in [inside.norm(os.path.splitext(r["name"])[0])] for i in range(len(k) - 2) if re.fullmatch(r"[\u4e00-\u9fff]{3}", k[i:i + 3]))
 
 
+def asks_table(user, files) -> bool:
+    """「住戶名單裡的人好相處嗎」：問他講了名字的那一張表。"""
+    return bool(files and re.search(r"(裡|裡面|裡頭|中|上面?|內)(的|有|寫|誰|哪|多少|幾|什麼|說|沒)", user) and re.search(r"嗎|呢|[？?]|誰|哪|什麼|多少|幾|有沒有", user) and named(user, files[:1]) and files[0]["ext"] in sheet.KINDS)
+
+
 def wants(user, files, again=False) -> bool:
     if len(user) > 600 or _CHAT.search(user):
         return False
@@ -108,7 +113,7 @@ def wants(user, files, again=False) -> bool:
         return False                                           # 寫一封信另外有一套，會核對署名和有沒有漏說
     if again and len(user) < 80 and AGAIN.search(user):
         return True
-    if files and re.search(r"(裡|裡面|裡頭|中|上面?|內)(的|有|寫|誰|哪|多少|幾|什麼|說|沒)", user) and re.search(r"嗎|呢|[？?]|誰|哪|什麼|多少|幾|有沒有", user) and named(user, files[:1]) and files[0]["ext"] in sheet.KINDS:
+    if asks_table(user, files):
         return True                                            # 問某一張表裡的事：真的打開那張表再答，沒寫就說沒寫
     if not ACT.search(user):
         return False
@@ -188,6 +193,8 @@ class Job:
             self.plan = [{"do": "排進行事曆", "from": 0, "day_column": "日期", "title_column": "事情"}]
         else:
             self.plan = mend(self.think(), self.files, 0 in self.vals, self.user)
+        if not self.plan and asks_table(self.user, self.files):
+            self.plan = [{"do": "讀表格", "files": [1], "columns": []}, {"do": "寫", "from": [1], "what": "用一兩句話回答他的問題。表裡沒有寫到的，就直接說這份表沒有寫，並說表裡有哪些欄位；不要猜人的個性"}]
         if self.plan and all(x["do"] in ("讀文章", "寫") for x in self.plan) and re.search(r"列成|做成|整理成|排成|(一|張|份)(個)?表|表格|excel", self.user, re.I) and not self.stop():
             self.plan = mend(self.think("\n\n他要的是一張表：請用「讀表格」，在 columns 寫好要有哪幾欄。"), self.files, 0 in self.vals, self.user) or self.plan
         if any(x["do"] == "套範本" for x in self.plan) and re.search(r"寫", self.user) and not re.search(r"範本|表單|表格|空格|填|套|每(個|一)?(人|戶|家|位)|各", self.user) and not self.stop():
