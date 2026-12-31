@@ -108,6 +108,8 @@ def wants(user, files, again=False) -> bool:
         return False                                           # 寫一封信另外有一套，會核對署名和有沒有漏說
     if again and len(user) < 80 and AGAIN.search(user):
         return True
+    if files and re.search(r"(裡|裡面|裡頭|中|上面?|內)(的|有|寫|誰|哪|多少|幾|什麼|說|沒)", user) and re.search(r"嗎|呢|[？?]|誰|哪|什麼|多少|幾|有沒有", user) and named(user, files[:1]) and files[0]["ext"] in sheet.KINDS:
+        return True                                            # 問某一張表裡的事：真的打開那張表再答，沒寫就說沒寫
     if not ACT.search(user):
         return False
     given = len(re.findall(r"\d", user)) > 5 and len(re.findall(r"[、,，；;\n]", user)) > 1 and re.search(r"表|excel|word|pdf|算|排|列|整理", user, re.I)       # 資料就在話裡
@@ -517,7 +519,9 @@ class Job:
             if bad := think.no_proof(r, ev + "\n" + self.user):
                 self.notes.append(f"「{'」「'.join(bad[:3])}」我在資料裡對不到，請核對")
         r = scrub(r if re.search(r"日文|日語|韓文|韓語|簡體", self.user + s["what"]) else tw(r))[0]
-        self.log.append("寫好" + (f"：{s['what'][:24]}" if len(s["what"]) < 40 else "內容"))
+        if body and "｜" not in r and re.search(r"說明|報告|紀錄|記錄|整理|一頁", self.user + s["what"]) and (t := next((v for v in src if isinstance(v, T) and 2 < len(v.rows) <= 60), None)):
+            r += "\n\n每一筆紀錄：\n" + t.lines(60)                    # 給醫生看的，光有平均不夠，每天的數字也要在
+        self.log.append("寫好內容")
         return Text(hands.body(r) or r, s["what"][:20], True)
 
     def _fill(self, s):
@@ -647,7 +651,7 @@ class Job:
         if self.notes and not wrong:
             out.append("要注意：\n" + "\n".join("・" + n + "。" for n in self.notes[:8]))
         if not wrong and self.log:
-            out.append("我是這樣做的：" + "；".join(self.log) + "。")
+            out.append("我是這樣做的：" + "；".join(x for i, x in enumerate(self.log) if not any(x.rstrip("0123456789，共 筆") in y for y in self.log[i + 1:])) + "。")
         return "\n\n".join(out)
 
     def whole(self):

@@ -277,3 +277,16 @@ def test_fill_a_form_from_what_he_says(home):
 
 def test_day_inside_a_longer_cell(home):
     j = W.Job(home[0], None, "排進行事曆", [], last=S.T(["日期", "事情"], [["第一天 4 月 3 日", "清水寺"], ["第二天 4 月 4 日", "嵐山"]])); r = j.run(); assert [e["day"][5:] for e in j.events] == ["04-03", "04-04"] and "清水寺" in r, r
+
+
+def test_page_for_the_doctor_has_every_reading(home):
+    db, d, out = home; (d / "血壓紀錄.csv").write_text("日期,收縮壓\n12/1,138\n12/2,142\n12/3,129", encoding="utf-8-sig"); scan.scan(db, d); inside.build(db); q = "把血壓紀錄做成給醫生看的一頁說明，存成 Word"
+    r, *_ = go(db, q, [{"do": "寫", "from": [], "what": "說明"}, {"do": "存檔", "from": 1, "kind": "word", "title": "說明"}], "收縮壓平均 136.3，最高 142。"); x = docx.Document(next(out.rglob("說明*.docx"))); assert len(x.tables[0].rows) == 4 and any("136.3" in p.text for p in x.paragraphs), r
+
+
+def test_time_after_retiring_is_not_answered_with_money():
+    from butler import wisdom; assert wisdom.about("你覺得退休以後該怎麼安排時間")[0] == "退休後的日子" and wisdom.about("你覺得我該不該提早退休")[0] == "退休和工作"
+
+
+def test_question_about_a_named_list_opens_it(home):
+    db, _, _ = home; q = "住戶名單裡的人好相處嗎"; assert W.wants(q, W.near(db, q)) and not W.wants("你的朋友裡有人好相處嗎", W.near(db, "你的朋友裡有人好相處嗎"))
