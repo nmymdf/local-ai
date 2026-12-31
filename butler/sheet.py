@@ -226,7 +226,11 @@ def add(t, name, formula) -> T:
     """「數量*單價」→ 新的一欄。算不出來的格子留空，並且說有幾格。"""
     from .tools import calc
     f, use = str(formula), []
-    f = re.sub(r"[「」『』\[\]{}]", "", f).replace("＊", "*").replace("／", "/").replace("＋", "+").replace("－", "-")
+    f = re.sub(r"[「」『』\[\]{}]", "", f)
+    if f.strip() in t.cols:                       # 只寫一個欄名：照抄那一欄
+        j = t.cols.index(f.strip())
+        return T([*t.cols, name], [[*r, r[j]] for r in t.rows], t.name, t.src, t.notes)
+    f = f.replace("＊", "*").replace("／", "/").replace("＋", "+").replace("－", "-")
     for c in sorted(t.cols, key=lambda c: -len(str(c))):
         if str(c) and str(c) in f:
             f = f.replace(str(c), f"\x00{len(use)}\x01")
@@ -320,10 +324,37 @@ def sort(t, column, big=True, top=0) -> T:
 KEEP = ["兩邊都有", "只有前面有", "只有後面有", "前面全部加上後面的欄位"]
 
 
+def _key(v) -> str:
+    """對照時怎樣算同一個：數字、日期照值；「王大明先生」和「王大明」算同一個，「王先生」「王小姐」不算。"""
+    if (n := num(v)) is not None:
+        return str(n)
+    if d := day(v):
+        return d
+    s = re.sub(r"\W", "", str(v)).lower()
+    t = re.sub(r"(先生|小姐|女士|太太)$", "", s)
+    return t if len(t) > 1 else s
+
+
+def pair(a, b, ca, cb) -> tuple[str, str]:
+    """要用哪兩欄對照。AI 選的對不起來（拿戶別去對姓名），就自己找真的對得起來的那兩欄。"""
+    same = lambda i, j: len({_key(r[i]) for r in a.rows} & {_key(r[j]) for r in b.rows} - {""})
+    try:
+        i, j = a.col(ca), b.col(cb or ca)
+        if same(i, j):
+            return a.cols[i], b.cols[j]
+    except Stuck:
+        pass
+    word = lambda t, j: sum(isinstance(r[j], str) and num(r[j]) is None and not day(r[j]) for r in t.rows) * 2 >= len(t.rows)
+    best = max(((a.cols[i] == b.cols[j], same(i, j), -i, -j) for i in range(len(a.cols)) for j in range(len(b.cols)) if same(i, j) and (a.cols[i] == b.cols[j] or word(a, i) and word(b, j))), default=None)
+    if best:
+        return a.cols[-best[2]], b.cols[-best[3]]
+    raise Stuck(f"「{ca}」和「{cb or ca}」一個都對不起來，兩張表也找不到別的可以對照的欄位")
+
+
 def match(a, b, ca, cb, keep) -> T:
     """兩張表用某一欄對起來：誰沒繳、哪一筆沒入帳。"""
     i, j = a.col(ca), b.col(cb or ca)
-    k = lambda v: str(num(v)) if num(v) is not None else day(v) or re.sub(r"\W|先生|小姐|女士|太太", "", str(v)).lower()
+    k = _key
     ka, kb = [k(r[i]) for r in a.rows], [k(r[j]) for r in b.rows]
     if not set(ka) & set(kb) - {""} and keep != "只有前面有" and keep != "只有後面有":
         raise Stuck(f"「{a.cols[i]}」和「{b.cols[j]}」一個都對不起來")

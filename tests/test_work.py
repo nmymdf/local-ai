@@ -104,6 +104,7 @@ def test_forgets_to_open_the_file_and_kinds_that_are_not_written(home):
     db, _, _ = home; q = "家用帳裡吃的總共花多少？"
     r, _, _, e = go(db, q, [{"do": "篩選", "from": 0, "column": "項目", "op": "包含", "value": "吃的"}, {"do": "統計", "from": 1, "by": "", "value": "金額", "how": "加總", "unit": ""}], lambda c: {str(i): "吃的" if "伙食" in x else "其他" for i, x in enumerate([x for x in c.split("\n") if x[:1].isdigit()], 1)})
     assert "9,000" in r and "分錯" in r, r
+    r, *_ = go(db, "家用帳裡伙食總共花多少？", [{"do": "讀表格", "files": [ids(db, q)["家用帳 2026.xlsx"]], "columns": []}, {"do": "統計", "from": 1, "by": "項目", "value": "金額", "how": "加總", "unit": ""}]); assert r.startswith("「伙食」是 9,000。"), r
     db, _, _ = home; q = "甲公司報價單的工期幾天？"; r, _, _, e = go(db, q + "幫我算", [{"do": "讀文章", "files": [1]}], "工期 5 天。"); assert r.startswith("工期 5 天"), r
 
 
@@ -196,3 +197,26 @@ def test_average_per_person_is_one_number(home):
 def test_a_follow_up_question_stays_on_the_table_just_made(home):
     db, _, _ = home; a = Agent(db, Plan([{"do": "排序", "from": 0, "column": "工期", "order": "從大到小", "top": 0}])); a._work = {"last": S.T(["店家", "工期"], [["甲", 5], ["乙", 7]]), "user": "報價", "say": "", "ask": False, "events": [], "age": 0}
     r = a.ask("哪一家工期最久？"); assert "乙" in r.split("\n")[0] or r.index("乙") < r.index("甲"), r
+
+
+def test_who_has_not_paid_even_when_the_plan_is_wrong(home):
+    """拿戶別去對姓名、又選了「兩邊都有」：程式自己找對得起來的欄位，給的是沒繳的人，不是繳了的。"""
+    db, _, _ = home; q = "對照住戶名單和已繳名單，誰還沒繳？"; n = ids(db, q); rd = lambda x: {"do": "讀表格", "files": [n[x]], "columns": []}
+    for one, two in (("住戶名單.xlsx", "已繳名單.xlsx"), ("已繳名單.xlsx", "住戶名單.xlsx")):
+        r, a, *_ = go(db, q, [rd(one), rd(two), {"do": "對照", "from": 1, "other": 2, "column": "戶別", "other_column": "姓名", "keep": "兩邊都有"}]); assert "林小美" in r and "陳大明" not in r and "王先生" not in r, r
+        assert [x[1] for x in a._work["last"].rows] == ["林小美"]
+
+
+def test_half_done_work_is_not_carried_on(home):
+    db, _, _ = home; q = "對照住戶名單和已繳名單，算每坪多少"; n = ids(db, q); bad = [{"do": "讀表格", "files": [n["已繳名單.xlsx"]], "columns": []}, {"do": "加欄", "from": 1, "name": "x", "formula": "坪數*2"}]
+    r, a, *_ = go(db, q, bad, bad); assert "沒有做完" in r and a._work["last"] is None
+
+
+def test_two_people_with_one_surname_are_not_the_same():
+    a = S.T(["姓名"], [["王先生"], ["王小姐"], ["陳大明先生"]]); b = S.T(["姓名"], [["王先生"], ["陳大明"]]); assert S.match(a, b, "姓名", "姓名", "只有前面有").rows == [["王小姐"]]
+    with pytest.raises(S.Stuck, match="對不起來"): S.pair(S.T(["甲"], [["x"]]), S.T(["乙"], [["y"]]), "甲", "乙")
+
+
+def test_everybody_paid_is_said_not_turned_around(home):
+    db, d, _ = home; book(d / "社區" / "已繳名單.xlsx", ["姓名", "繳費日"], ["陳大明", "1/5"], ["王先生", "1/8"], ["林小美", "1/9"], ["外面的人", "1/9"]); q = "對照住戶名單和已繳名單，誰還沒繳？"; n = ids(db, q); rd = lambda x: {"do": "讀表格", "files": [n[x]], "columns": []}
+    r, *_ = go(db, q, [rd("住戶名單.xlsx"), rd("已繳名單.xlsx"), {"do": "對照", "from": 1, "other": 2, "column": "姓名", "other_column": "姓名", "keep": "只有前面有"}]); assert r.startswith("一筆都沒有。") and "外面的人" not in r, r

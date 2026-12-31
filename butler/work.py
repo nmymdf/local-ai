@@ -176,6 +176,8 @@ class Job:
         self.plan = mend(self.think(), self.files, 0 in self.vals, self.user)
         if self.plan and all(x["do"] in ("讀文章", "寫") for x in self.plan) and re.search(r"列成|做成|整理成|排成|(一|張|份)(個)?表|表格|excel", self.user, re.I) and not self.stop():
             self.plan = mend(self.think("\n\n他要的是一張表：請用「讀表格」，在 columns 寫好要有哪幾欄。"), self.files, 0 in self.vals, self.user) or self.plan
+        if any(x["do"] == "套範本" for x in self.plan) and re.search(r"寫", self.user) and not re.search(r"範本|表單|表格|空格|填|套|每(個|一)?(人|戶|家|位)|各", self.user) and not self.stop():
+            self.plan = mend(self.think("\n\n他要你寫，沒有要套範本：請用「寫」。"), self.files, 0 in self.vals, self.user) or self.plan
         if not self.plan or self.stop():
             return None
         for again in (False, True):
@@ -191,6 +193,7 @@ class Job:
             self.plan, self.vals, self.log, self.notes, self.events = new, {k: v for k, v in self.vals.items() if k == 0}, [], [], []
         if self.ask:
             return self.ask
+        self.wrong = wrong
         return self._told(wrong)
 
     def _go(self) -> str:
@@ -461,8 +464,19 @@ class Job:
         a, b = self._of(s["from"], T), self._of(s["other"], T)
         if a is b:
             raise Stuck("對照要有兩張不同的表")
-        r = sheet.match(a, b, s["column"], s["other_column"], s["keep"])
-        self.log.append(f"用「{s['column']}」對照兩張表，{s['keep']}：{len(r.rows):,} 筆")
+        ca, cb = sheet.pair(a, b, s["column"], s["other_column"])
+        keep, lack = s["keep"], re.search(r"(還沒|沒有|沒|未|缺|少了|漏)[^，。？?]{0,4}(繳|交|付|到|來|報名|簽|寫|回|列|登記|入帳|收|有|的)", self.user)
+        if lack and keep not in ("只有前面有", "只有後面有"):          # 問「誰還沒繳」，兩邊都有的正好是繳了的
+            keep = "只有前面有"
+        r = sheet.match(a, b, ca, cb, keep)
+        done = b if keep == "只有前面有" else a
+        if lack and not r.rows and keep.startswith("只有") and not re.search(r"已|簽到|報到|入帳|回覆|繳", done.name):             # 兩張表的前後拿反了；後面那張真的是「已繳名單」的話，就是大家都繳了
+            flip = "只有後面有" if keep == "只有前面有" else "只有前面有"
+            if (o := sheet.match(a, b, ca, cb, flip)).rows:
+                r, keep = o, flip
+        one, two = (a, b) if keep != "只有後面有" else (b, a)
+        n = lambda t: f"「{t.name}」" if t.name else "那張表"
+        self.log.append(f"用「{ca}」" + (f"和「{cb}」" if cb != ca else "") + "對照兩張表，" + (f"{n(one)}有、{n(two)}沒有的" if keep.startswith("只有") else keep) + f"：{len(r.rows):,} 筆")
         return r
 
     def _pick(self, s):
@@ -588,13 +602,16 @@ class Job:
         elif isinstance(last, T):
             t = getattr(self, "total", None)
             one = len(last.rows) == 1 and len(last.cols) <= 2
-            out.append(f"{last.rows[0][0]}：{_say(last.rows[0][1])}" if one and len(last.cols) == 2 and last.rows[0][0] != "全部" else f"{last.cols[1]}是 {_say(last.rows[0][1])}。" if one and len(last.cols) == 2 else last.lines())
+            out.append("一筆都沒有。" if not last.rows else f"{last.rows[0][0]}：{_say(last.rows[0][1])}" if one and len(last.cols) == 2 and last.rows[0][0] != "全部" else f"{last.cols[1]}是 {_say(last.rows[0][1])}。" if one and len(last.cols) == 2 else last.lines())
             if (m := re.search(r"最(多|少|高|低|貴|便宜|大|小)", self.user)) and 1 < len(last.rows) and (ns := [j for j in range(1, len(last.cols)) if all(sheet.num(r[j]) is not None for r in last.rows)]):
                 big = m[1] in "多高貴大"                        # 問「哪個最多」，第一句就回答哪一個
                 v = [r[ns[-1]] for r in last.rows]
                 top = [str(r[0]) for r in last.rows if r[ns[-1]] == (max if big else min)(v)]
                 if len(top) < 4:
                     out.insert(0, f"最{m[1]}的是「{'」「'.join(top)}」，{_say((max if big else min)(v))}。")
+            hit = [r for r in last.rows if len(last.cols) == 2 and len(str(r[0])) > 1 and str(r[0]) in self.user]
+            if len(hit) == 1 and 1 < len(last.rows) and sheet.num(hit[0][1]) is not None and not m:            # 只問「吃的」，第一句就回答吃的
+                out.insert(0, f"「{hit[0][0]}」是 {_say(hit[0][1])}。")
             if t and t[0].rows and not one:
                 out.append(t[1] + "。")
         elif isinstance(last, Text):
@@ -613,7 +630,7 @@ class Job:
 
     def result(self):
         """接著說「再依金額排」時要用的。"""
-        return next((self.vals[k] for k in sorted(self.vals, reverse=True)), None) if not self.ask else None
+        return next((self.vals[k] for k in sorted(self.vals, reverse=True)), None) if not self.ask and not getattr(self, "wrong", "") else None      # 做到一半卡住的不能留著：會拿已經繳了的人去寫催繳
 
 
 _SUM = re.compile(r"(?P<n>[\u4e00-\u9fff]{2,6}?)(?:是|就是|＝|=|等於|用)\s*(?P<a>[\u4e00-\u9fff]{1,8}?)\s*(?P<op>乘以?|加上?|減掉?|減去|除以)\s*(?P<b>\d[\d,.]*)")
