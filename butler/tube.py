@@ -2,7 +2,6 @@
 小管家不連網；送出去的只有畫面上看得到的那幾個字，全部從他剛才那句話來，不加別的、不帶任何記憶和檔案。"""
 from __future__ import annotations
 import re
-from urllib.parse import quote
 from .sensitive import scrub
 
 SITE = "https://www.youtube.com/results?search_query="
@@ -26,7 +25,7 @@ def words(text) -> str:
 
 
 def link(w) -> str:
-    return SITE + quote(w[:60], safe="")
+    return SITE + "".join(f"%{b:02X}" for b in w[:60].encode())
 
 
 def hear(user, local=lambda w: False) -> tuple[str, list] | None:

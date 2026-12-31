@@ -641,7 +641,7 @@ class Agent:
         last = w.get("last") if w.get("age", 9) <= 2 else None
         if last is not None and not w.get("ask") and not work.REFER.search(clean) and work.named(clean, work.near(self.db, clean)):
             last = None                              # 他又說了檔案的名字：是要看整份，不是剛才挑出來的那幾列
-        if last is None and not w.get("ask") and re.search(r"(這|那)(些|幾)|它們|上面|剛才|剛剛", clean) and re.search(r"(記|排|加|放)(進|到|入).{0,4}行事曆", clean):
+        if last is None and not w.get("ask") and re.search(r"(這|那)(些|幾)|它們|上面|剛才|剛剛", clean) and work.TO_CAL.search(clean):
             said = next((m["content"] for m in reversed(self.history[-4:]) if m["role"] == "assistant"), "")          # 「把這些記進行事曆」：這些，是我剛才說的那幾件
             if not re.search(r"\d\s*[月/]\s*\d", said):
                 return "我手上沒有剛才列出來的日期，不敢亂記。請告訴我是哪幾件、哪一天，或先叫我把檔案裡的期限列出來。"

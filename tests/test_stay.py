@@ -69,13 +69,17 @@ def test_only_these_files_may_touch_the_network():
 
 
 def test_web_pages_opened_are_fixed_and_carry_nothing():
-    """會開瀏覽器的只有下載模型那幾個固定網址，網址裡沒有任何他的資料。"""
-    from butler import hardware, voice
-    n = 0
+    """會開瀏覽器的只有下載模型那幾個固定網址，網址裡沒有任何他的資料。
+    唯一的例外是找 YouTube（Archie 2026-12-31 選「要，每次按一下才開」）：只有一個地方、只有他按按鈕才會跑、只帶畫面上那幾個字。"""
+    from butler import hardware, tube, voice
+    n = yt = 0
     for f in (ROOT / "butler").rglob("*.py"):
         for i, s in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            if "openUrl(QUrl(tube.link(c[\"words\"])))" in s: yt += 1; assert f.name == "app.py"; continue
             if "openUrl(" in s: n += 1; assert "QUrl(m.url)" in s or "QUrl(p.url)" in s, (f.name, i, s)
     assert n == 2 and all("?" not in x.url.replace("?download=true", "") and x.url.startswith("https://") for x in [*hardware.CATALOG, *voice.PACKS])
+    app = (ROOT / "butler/ui/app.py").read_text(encoding="utf-8"); assert yt == 1 and app.count("tube.link(") == 1 and "def start():\n                ok = QDesktopServices.openUrl(QUrl(tube.link(" in app and "go.clicked.connect(start)" in app and app.count("start()") == 1 + app.count(".start()") + app.count("_start()")
+    assert tube.link("a&b=c") == "https://www.youtube.com/results?search_query=%61%26%62%3D%63"
 
 
 def test_mailman_only_understands_four_things():

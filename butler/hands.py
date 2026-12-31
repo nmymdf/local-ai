@@ -109,6 +109,22 @@ def _cell(s):
     return s
 
 
+def blocks(text) -> list:
+    """文章裡夾著表格：一段字、一張表、一段字，照原來的順序。只抓表格的話，前後的說明會整個不見。"""
+    out = []
+    for s in text.strip().split("\n"):
+        r = [x.strip() for x in re.split(r"[｜|\t]", s.strip().strip("｜|"))] if re.search(r"[｜|]", s) else None
+        if r and all(re.fullmatch(r"[-:： ]*", x) for x in r) and any(r):
+            continue
+        if r and len(r) > 1:
+            if not out or out[-1][0] != "table":
+                out.append(("table", []))
+            out[-1][1].append(r)
+        else:
+            out.append(("text", s.rstrip()))
+    return out
+
+
 def save(kind, title, text="", rows=None, where=None) -> Path:
     """先在記憶體裡做好、打開核對過，才寫成新檔案。寫完再讀一次，確定一模一樣。"""
     title, text = scrub(title)[0], scrub(text)[0]
@@ -130,13 +146,14 @@ def _pdf(title, text, rows):
     from PySide6.QtGui import QFont, QGuiApplication, QPageLayout, QPageSize, QPdfWriter, QTextDocument
     if QGuiApplication.instance() is None:
         raise ValueError("要開著小管家的畫面才能做 PDF")
-    rows = rows or (table(text) if re.search(r"[｜|]", text) else None)
     e = lambda s: html.escape(str(s))
-    if rows and len(rows[0]) > 1:
+    def grid(rows):
         n = max(map(len, rows))
-        body = '<table border="1" cellspacing="0" cellpadding="6" width="100%">' + "".join("<tr>" + "".join(f"<{'th' if i == 0 else 'td'}>{e(c)}</{'th' if i == 0 else 'td'}>" for c in [*r, *[""] * (n - len(r))]) + "</tr>" for i, r in enumerate(rows)) + "</table>"
+        return '<table border="1" cellspacing="0" cellpadding="6" width="100%">' + "".join("<tr>" + "".join(f"<{'th' if i == 0 else 'td'}>{e(c)}</{'th' if i == 0 else 'td'}>" for c in [*r, *[""] * (n - len(r))]) + "</tr>" for i, r in enumerate(rows)) + "</table><p></p>"
+    if rows and len(rows[0]) > 1:
+        body = grid(rows)
     else:
-        body = "".join(f"<p style='line-height:160%;margin:0 0 8px 0'>{e(s) or '&nbsp;'}</p>" for s in text.strip().split("\n"))
+        body = "".join(grid(x) if k == "table" else f"<p style='line-height:160%;margin:0 0 8px 0'>{e(x) or '&nbsp;'}</p>" for k, x in blocks(text))
     b = QBuffer()
     b.open(QIODevice.OpenModeFlag.WriteOnly)
     w = QPdfWriter(b)
@@ -166,18 +183,20 @@ def _docx(title, text, rows):
     h = d.add_paragraph()
     r = h.add_run(title)
     r.bold, r.font.size = True, Pt(20)
-    rows = rows or (table(text) if re.search(r"[｜|]", text) else None)
-    if rows and len(rows[0]) > 1:
+    def grid(rows):
         n = max(map(len, rows))
         t = d.add_table(rows=0, cols=n, style="Table Grid")
         for i, x in enumerate(rows):
             for c, v in zip(t.add_row().cells, [*x, *[""] * (n - len(x))]):
                 c.text = str(v)
                 if i == 0:
-                    c.paragraphs[0].runs[0].bold = True
+                    for q in c.paragraphs[0].runs:
+                        q.bold = True
+    if rows and len(rows[0]) > 1:
+        grid(rows)
     else:
-        for s in text.strip().split("\n"):
-            d.add_paragraph(s.rstrip())
+        for k, x in blocks(text):
+            grid(x) if k == "table" else d.add_paragraph(x)
     out = io.BytesIO()
     d.save(out)
     return out.getvalue()

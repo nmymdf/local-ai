@@ -216,7 +216,8 @@ def fill(engine, path, t, stop=lambda: False) -> tuple[list, list[str]]:
         p = hands._put(folder, f"{stem}_{_say(r[who])[:20]}" if len(t.rows) > 1 else f"{stem}_填好", form.ext, data)
         _check(p, want)
         out.append(p)
-    return out, [h for h in sure if h not in where] + sorted(empty)
+    blank = [h for h in maybe if h not in where] if any(h in where for h in maybe) else []       # 同一張表裡別的格子填了，這幾格還空著，要講
+    return out, [h for h in [*sure, *blank] if h not in where] + sorted(empty)
 
 
 def _check(p, want):

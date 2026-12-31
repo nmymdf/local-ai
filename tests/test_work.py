@@ -162,9 +162,9 @@ def test_said_noted_but_nothing_was(home): assert Agent._says_noted("好的，�
 
 
 def test_put_what_was_just_listed_on_the_calendar(home):
-    db, _, _ = home; d = dt.date.today() + dt.timedelta(days=20); a = Agent(db, Plan([{"do": "排進行事曆", "from": 0, "day_column": "期限", "title_column": "事情"}]))
+    db, _, _ = home; d = dt.date.today() + dt.timedelta(days=20); a = Agent(db, Plan())
     a._work = {"last": S.T(["負責人", "事情", "期限"], [["王先生", "電梯報價", d.isoformat()]]), "user": "列表", "say": "", "ask": False, "events": [], "age": 0}
-    r = a.ask("把這些期限記進行事曆"); assert "要記進去嗎" in r and not db.q("SELECT * FROM events"); assert "記好了" in a.ask("好") and db.q("SELECT title FROM events")[0]["title"].endswith("電梯報價")
+    r = a.ask("把這些期限記進行事曆"); assert "要記進去嗎" in r and not db.q("SELECT * FROM events"); assert "記好了" in a.ask("好") and db.q("SELECT title FROM events")[0]["title"] == "王先生：電梯報價" and not a.engine.saw
 
 
 def test_saves_what_was_written_and_does_not_forget_to_save():
@@ -241,15 +241,39 @@ def test_junk_in_the_number_box(home):
 def test_these_dates_when_there_are_none(home):
     """前面沒做成，他說「把這些期限記進行事曆」：不可以編幾件出來記。"""
     db, _, _ = home; r, a, _, e = go(db, "把這些期限記進行事曆", "四項任務都記好了，分別是 12/31、1/5。"); assert "不敢亂記" in r and not e.saw and not db.q("SELECT * FROM events")
-    d = dt.date.today() + dt.timedelta(days=40); a = Agent(db, Plan([{"do": "排進行事曆", "from": 0, "day_column": "日期", "title_column": "事情"}], {"rows": [{"日期": f"{d.year}年{d.month}月{d.day}日", "時間": "", "事情": "電梯報價"}]})); a.history = [{"role": "user", "content": "期限"}, {"role": "assistant", "content": f"王先生要在 {d.year}年{d.month}月{d.day}日前回報電梯報價。"}]
+    d = dt.date.today() + dt.timedelta(days=40); a = Agent(db, Plan({"rows": [{"日期": f"{d.year}年{d.month}月{d.day}日", "時間": "", "事情": "電梯報價"}]})); a.history = [{"role": "user", "content": "期限"}, {"role": "assistant", "content": f"王先生要在 {d.year}年{d.month}月{d.day}日前回報電梯報價。"}]
     r = a.ask("把這些期限記進行事曆"); assert "電梯報價" in r and "要記進去嗎" in r, r
 
 
 def test_average_after_picking_a_few_is_the_whole_file_and_says_so(home):
-    db, _, _ = home; q = "家用帳裡超過 5000 元的有哪幾筆？"; a = Agent(db, e := Plan([{"do": "讀表格", "files": [ids(db, q)["家用帳 2026.xlsx"]], "columns": []}, {"do": "篩選", "from": 1, "column": "金額", "op": "大於", "value": "5000"}])); a.ask(q)
+    db, _, _ = home; q = "家用帳裡超過 5000 元的有哪幾筆？"; a = Agent(db, e := Plan([{"do": "讀表格", "files": [ids(db, q)["家用帳 2026.xlsx"]], "columns": []}, {"do": "篩選", "from": 2, "column": "金額", "op": "大於", "value": "5000"}])); a.ask(q)
     g = lambda h: {"do": "統計", "from": 0, "by": "", "value": "金額", "how": h, "unit": ""}
     e.say = [[g("平均"), g("最大")]]; r = a.ask("平均是多少"); assert "金額平均是 10,000，金額最大是 25,000。" in r and "整份 4 筆" in r, r
 
 
 def test_nothing_is_written_without_reading_the_file(home):
     db, _, out = home; r, _, _, e = go(db, "把家用帳寫成一頁說明，存成 Word", [{"do": "寫", "from": [], "what": "說明"}, {"do": "存檔", "from": 1, "kind": "word", "title": "說明"}], "一月水電 3,200 元。"); assert "3,200" in e.saw[1] and "一月水電" in "".join(p.text for p in docx.Document(next(out.rglob("說明*.docx"))).paragraphs), r
+
+
+def test_a_letter_with_a_table_inside_keeps_all_its_words(home):
+    db, _, out = home; t = "致醫生：\n以下是紀錄。\n日期｜收縮壓\n---｜---\n12/1｜138\n12/2｜142\n最高 142。"; assert [k for k, _ in hands.blocks(t)] == ["text", "text", "table", "text"]
+    d = docx.Document(hands.save("docx", "說明", t)); assert "最高 142。" in [p.text for p in d.paragraphs] and "致醫生：" in [p.text for p in d.paragraphs] and [c.text for c in d.tables[0].rows[2].cells] == ["12/2", "142"] and len(d.tables[0].rows) == 3
+
+
+def test_health_notes_give_numbers_not_verdicts():
+    x = "致醫生：\n12/4 收縮壓 151，是六天裡最高的。\n特別是 12/4 出現高血壓急診風險值。\n\n結論與建議：\n建議進一步評估用藥順從性，並考慮調整治療方案。\n\n此致"
+    r = W._no_verdict(x, "日期｜收縮壓"); assert "151，是六天裡最高的" in r and "急診" not in r and "結論" not in r and "治療" not in r and r.endswith("此致"), r
+    assert "偏高" in W._no_verdict("醫生說偏高。", "醫生說偏高")
+    f = W._facts(S.T(["日期", "收縮壓"], [["12/1", 138], ["12/2", 142], ["12/3", 129]])); assert "平均 136.3" in f and "最高 142" in f and "最低 129" in f and "加總" not in f and "日期：" not in f
+
+
+def test_fill_a_form_from_what_he_says(home):
+    db, d, out = home; x = docx.Document(); t = x.add_table(rows=4, cols=2)
+    for i, c in enumerate(("姓名", "聯絡電話", "參加人數", "緊急聯絡人")): t.cell(i, 0).text = c
+    x.save(d / "社區" / "活動報名表.docx"); scan.scan(db, d); inside.build(db)
+    r, *_ = go(db, "幫我填活動報名表，姓名王大明，電話 02-2700-5555，三個人參加", [{"do": "用他說的", "columns": ["姓名", "聯絡電話", "參加人數"], "rows": [["王大明", "02-2700-5555", "3"]]}])
+    c = [[x.text for x in w.cells] for w in docx.Document(next(out.rglob("活動報名表*.docx"))).tables[0].rows]; assert c == [["姓名", "王大明"], ["聯絡電話", "02-2700-5555"], ["參加人數", "3"], ["緊急聯絡人", ""]] and "緊急聯絡人" in r, r
+
+
+def test_day_inside_a_longer_cell(home):
+    j = W.Job(home[0], None, "排進行事曆", [], last=S.T(["日期", "事情"], [["第一天 4 月 3 日", "清水寺"], ["第二天 4 月 4 日", "嵐山"]])); r = j.run(); assert [e["day"][5:] for e in j.events] == ["04-03", "04-04"] and "清水寺" in r, r
