@@ -291,3 +291,15 @@ def test_time_after_retiring_is_not_answered_with_money():
 def test_question_about_a_named_list_opens_it(home):
     db, _, _ = home; q = "住戶名單裡的人好相處嗎"; assert W.wants(q, W.near(db, q)) and not W.wants("你的朋友裡有人好相處嗎", W.near(db, "你的朋友裡有人好相處嗎"))
     r, *_ = go(db, q, [], "這份表沒有寫，只有戶別、姓名、坪數。"); assert r.startswith("這份表沒有寫"), r
+
+
+@pytest.mark.parametrize("q,want", [("哪一家保固最久？", "最久的是「明亮」，保固 2 年。"), ("哪一家最便宜？", "最便宜的是「信義」，總價（元） 28,500。"), ("哪一家工期最短", "最短的是「明亮」，工期（天） 4。")])
+def test_which_is_the_most_is_decided_by_the_program(home, q, want):
+    db, _, _ = home; a = Agent(db, e := Plan()); a._work = {"last": S.T(["檔案", "店家", "總價（元）", "工期（天）", "保固"], [["a", "信義", 28500, 7, "6 個月"], ["b", "大安", 32000, 5, "1 年"], ["c", "明亮", 35000, 4, "2 年"]]), "user": "報價", "say": "", "ask": False, "events": [], "age": 0}
+    r = a.ask(q); assert r.startswith(want) and not e.saw, r
+
+
+def test_a_letter_for_each_name_on_the_list(home):
+    t = S.T(["戶別", "姓名"], [["A2", "林小美"], ["B2", "張太太"]]); r = W._each("親愛的 [姓名]（[戶別]）您好：\n管理費 [金額] 元。\n[落款]", [t])
+    assert "親愛的 林小美（A2）您好" in r and "親愛的 張太太（B2）您好" in r and "[" not in r and r.count("＿＿＿＿ 元") == 2 and W._each("沒有空格", [t]) == "沒有空格"
+    a = Agent(home[0], Plan([{"do": "寫", "from": [0], "what": "催繳"}], "親愛的 [姓名] 您好：請繳 ＿＿＿＿ 元。")); a._work = {"last": t, "user": "誰沒繳", "say": "", "ask": False, "events": [], "age": 0}; r = a.ask("幫我列出來，寫一張催繳通知給他們"); assert "林小美" in r and "張太太" in r and "＿＿＿＿" in r, r

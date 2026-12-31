@@ -134,7 +134,7 @@ def tw(text):
     text = re.sub(r"(?<=[計規企策])划", "畫", text)
     text = re.sub(r"重[复復](?=的|檔|照|了|出|過|性|內|項|組|，|、|。|$)", "重複", text)
     text = re.sub(r"准(?=備)|(?<=[標水基])准", "準", text)
-    text = re.sub(r"\*\*|__|`", "", text)                    # 畫面是純文字，不要 Markdown 符號
+    text = re.sub(r"\*\*|(?<!_)__(?!_)|`", "", text)                    # 畫面是純文字，不要 Markdown 符號
     text = re.sub(r"(?m)^\s*(?:[*\-•]|#{1,4})\s+", "・", text)
     text = re.sub(r"(?m)^\s*\|[\s\-:|]+\|\s*(\n|$)", "", text)         # 表格的分隔線
     text = re.sub(r"(?m)^\s*\|(.+)\|\s*$", lambda m: "｜".join(x.strip() for x in m[1].split("|")), text)
