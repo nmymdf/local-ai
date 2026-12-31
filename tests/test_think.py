@@ -505,7 +505,7 @@ def test_useless_answer_is_not_saved(papers, tmp_path, monkeypatch):
 def test_table_from_papers_is_looked_up(papers, tmp_path, monkeypatch):
     from butler import hands
     from butler.agent import Agent
-    monkeypatch.setattr(hands, "folder", lambda: tmp_path / "出"); e = Script("項目｜金額\n租金｜18,000\n停車費｜1,800"); r = Agent(papers[0], e).ask("把租約的租金和會議記錄的停車費做成表格存成 Excel"); assert "存好了" in r and "18,000 元" in str(e.saw)
+    monkeypatch.setattr(hands, "folder", lambda: tmp_path / "出"); e = Script('{"goal":"","steps":[]}', "項目｜金額\n租金｜18,000\n停車費｜1,800"); r = Agent(papers[0], e).ask("把租約的租金和會議記錄的停車費做成表格存成 Excel"); assert "存好了" in r and "18,000 元" in str(e.saw)
 
 
 def test_before_a_trip_is_common_sense(papers):
@@ -549,9 +549,9 @@ def test_table_from_papers_is_not_the_file_list(tmp_path, monkeypatch):
     db = DB(tmp_path / "x.db"); scan.scan(db, d); inside.build(db); q = "把兩份電費單的金額做成表格存成 Excel"
     for i, say in enumerate((["月份｜金額\n9 月｜4,120\n11 月｜2,340"], ["9月是 4,120 元，11月是 2,340 元。", "月份｜金額\n9 月｜4,120\n11 月｜2,340"])):
         home = tmp_path / f"文件{i}"; monkeypatch.setattr(hands, "_documents", lambda h=home: h)
-        r = Agent(db, Script(*say)).ask(q); assert "存好了" in r
+        r = Agent(db, Script('{"goal":"","steps":[]}', *say)).ask(q); assert "存好了" in r
         s = openpyxl.load_workbook(next(home.rglob("*.xlsx"))).active; assert [c.value for c in s[1]] == ["月份", "金額"] and {s["B2"].value, s["B3"].value} == {4120, 2340}
-    e = Script("9月是 4,120 元，11月是 2,340 元。", "月份｜金額\n9 月｜9,999"); r = Agent(db, e).ask(q); assert "9,999" not in r
+    e = Script('{"goal":"","steps":[]}', "9月是 4,120 元，11月是 2,340 元。", "月份｜金額\n9 月｜9,999"); r = Agent(db, e).ask(q); assert "9,999" not in r
 
 
 def test_a_year_is_twelve_months_and_no_backstage_talk(tmp_path):

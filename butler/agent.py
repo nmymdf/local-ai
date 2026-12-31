@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import care, desk, everyday, digest, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip
+from . import care, desk, everyday, digest, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, work
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -188,6 +188,7 @@ class Agent:
         self._names, self._plan_list = "", False
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
         self._lease, self._cars, self._meet, self.budget = None, False, "", everyday.Budget()
+        self._work = None                           # 剛做完的那件事：{"last" 做好的表或文字, "user" 他說的, "say" 我說的, "ask" 在等他補充, "events" 等他說好才記, "age"}
         self._art, self._wait = None, False         # 剛讀完的那篇文章；他說要給我看，還沒貼
         self.looked = 0            # 最近幾輪有沒有真的用過工具
 
@@ -200,7 +201,7 @@ class Agent:
         """切換對話；None 代表新的對話（說第一句話時才真的建立）。"""
         self.conv, self.history, self.looked, self.scene, self._before = conv, [], 0, "", ("", "", [])
         self._shown, self._found = [], None
-        self._art, self._wait = None, False
+        self._art, self._wait, self._work = None, False, None
         self.reminds, self.dues, self._draft = remind.Talk(self.db), expiry.Dues(self.db), None
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
@@ -294,6 +295,11 @@ class Agent:
         hint = learn.from_message(self.db, clean)
         if hint:
             on_card(hint)
+        if self._work:
+            self._work["age"] += 1
+            if msg := self._note_events(clean, on_card):
+                on_text(msg)
+                return self._finish(clean, msg)
         if hidden:
             note = f"我把你打的{'、'.join(hidden)}遮住了，沒有存下來。以後這種號碼不用告訴我。"
             on_text(note)
@@ -451,6 +457,9 @@ class Agent:
                     on_text(msg)
                     return self._finish(clean, msg)
                 want = job[1]
+        if self.engine and not self.scene and not hidden and not care.risky(clean) and (msg := self._do_work(clean, on_card, on_step, stop)):       # 沒有事先寫好的事：拆步驟，一步一步做完
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.engine and not job and not self.scene and (when := think.asks_ahead(clean)) and think.only_agenda(clean):       # 沒裝 AI 也答得出「後天有什麼事」
             found, more = think.look_around(self.db, *when[:2])
             for c in more:
@@ -606,6 +615,45 @@ class Agent:
             msg = f"AI 引擎剛剛出了問題，請再問一次。{e}"
         return done(clean, scrub(tw(msg))[0]) if msg else ""
 
+    def _do_work(self, clean, on_card, on_step, stop) -> str:
+        w = self._work or {}
+        say = w["user"] + "。補充：" + clean if w.get("ask") and w["age"] <= 1 and len(clean) < 200 else clean
+        last = w.get("last") if w.get("age", 9) <= 2 else None
+        files = work.near(self.db, say, self._last_files())
+        if not w.get("ask") and not work.wants(clean, files, last is not None):
+            return ""
+        j = work.Job(self.db, self.engine, say, files, self.name, last, stop, on_step, on_card)
+        try:
+            msg = j.run()
+        except LLMError as e:
+            return f"做到一半 AI 引擎出了問題，請再說一次。{e}"
+        if not msg:
+            return ""
+        self.looked = 6
+        self._work = {"last": j.result(), "user": say, "say": msg, "ask": bool(j.ask), "events": j.events, "age": 0}
+        return msg
+
+    def _note_events(self, clean, on_card) -> str:
+        """剛才列出來的那幾件，他說好才記進行事曆。"""
+        w = self._work
+        if not w or not w["events"] or w["age"] > 1:
+            return ""
+        if re.fullmatch(r"(不用|不要|先不要|不必|算了|不好)了?[，,。！! ]*(謝謝)?[。！! ]*", clean):
+            w["events"] = []
+            return "好，不記。"
+        if not re.fullmatch(r"(好|可以|要|對|記|OK|ok|嗯|是|麻煩|幫我|請|都|全部|進去|吧|啊|的|了|你|行事曆|到|謝謝|[，,。！! ])+", clean):
+            return ""
+        ids = []
+        for e in w["events"]:
+            res, card = self.tools.run("calendar_add", e)
+            if card:
+                ids.append(card["rows"][0]["id"])
+        n, w["events"] = len(w["events"]), []
+        if not ids:
+            return "這幾件之前都記過了，沒有重複記。"
+        on_card({"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE id=?", (i,))) for i in ids], "added": True})
+        return f"記好了，{len(ids)} 件都在行事曆上。" + (f"另外 {n - len(ids)} 件之前就記過了。" if n > len(ids) else "") + "要提醒的話，跟我說「前一天提醒我」。"
+
     def _last_files(self):
         return next((c["rows"] for c in reversed(self._before[2]) if c["type"] == "files"), [])
 
@@ -668,6 +716,9 @@ class Agent:
             if not self._plan_list and (kind == "xlsx" or re.search(r"清單|列出|名單|有哪些", asked)) and (rows := hands.from_card(c)):
                 more = f"（只存了前 {len(rows) - 1:,} 個，全部有 {c['total']:,} 個。）" if c.get("total", 0) > len(rows) - 1 else ""
                 break
+        if not rows and self._work and text == self._work["say"]:       # 剛做好的表：存整張，不是只存畫面上看得到的那幾列
+            v = self._work["last"]
+            rows, text = ([v.cols, *v.rows], "") if isinstance(v, work.T) else (None, v.text if v else text)
         text = hands.body(text)
         if self._art and not rows and self._art.points and self._art.head[:20] in text and self._art.points[0][0] in text:
             text = re.sub(r"\n*想核對的話，跟我說「[^」]*」。", "", text) + "\n\n" + self._art.sources()       # 存成檔案的摘要，附上每一點的原文

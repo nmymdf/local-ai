@@ -180,10 +180,10 @@ class Engine:
             except OSError:
                 pass
 
-    def chat(self, messages, tools=None, on_text=lambda t: None, stop=lambda: False, max_tokens=700, must=False, temperature=0.3):
+    def chat(self, messages, tools=None, on_text=lambda t: None, stop=lambda: False, max_tokens=700, must=False, temperature=0.3, form=None):
         """引擎斷了就自己重開一次再問；短時間內又斷，就不再重開，老實說原因。"""
         self.hush()
-        ask = lambda: self._chat(messages, tools, on_text, stop, max_tokens, must, temperature)
+        ask = lambda: self._chat(messages, tools, on_text, stop, max_tokens, must, temperature, form)
         try:
             return ask()
         except Gone:
@@ -197,7 +197,7 @@ class Engine:
             self.start(stop=stop)
             return ask()
 
-    def _chat(self, messages, tools=None, on_text=lambda t: None, stop=lambda: False, max_tokens=700, must=False, temperature=0.3):
+    def _chat(self, messages, tools=None, on_text=lambda t: None, stop=lambda: False, max_tokens=700, must=False, temperature=0.3, form=None):
         """回傳 {"text":..., "calls":[{"id","name","args"}]}。on_text 會一直收到目前為止的整段文字。"""
         body = {"model": "local", "messages": messages, "stream": True, "temperature": temperature, "top_p": 0.9,
                 "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}}
@@ -205,6 +205,8 @@ class Engine:
             body["tools"] = tools
             if must:
                 body["tool_choice"] = "required"
+        if form:                                                # 只准照這個格式寫（JSON），由引擎把關
+            body["response_format"] = {"type": "json_schema", "json_schema": {"name": "form", "strict": True, "schema": form}}
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
         text, calls, cut = "", {}, False
         try:
@@ -229,7 +231,7 @@ class Engine:
                 cut |= ch[0].get("finish_reason") == "length"
                 if d.get("content"):
                     text += d["content"]
-                    if len(text) > 60 and (n := going_round(text)) >= 0:
+                    if not form and len(text) > 60 and (n := going_round(text)) >= 0:
                         text = text[:n].rstrip()
                         on_text(text)
                         break                              # 斷線，引擎就會停下來
@@ -251,6 +253,6 @@ class Engine:
             except ValueError:
                 a = None
             out.append({"id": x["id"] or f"c{i}", "name": x["name"], "args": a, "raw": x["args"] or "{}"})
-        if cut and not out and (n := max(text.rfind(x) for x in "。！？\n")) > len(text) * 0.5:
+        if cut and not form and not out and (n := max(text.rfind(x) for x in "。！？\n")) > len(text) * 0.5:
             text = text[:n + 1].rstrip()                   # 太長被切斷：收在最後一個完整的句子或整行
         return {"text": text, "calls": out, "cut": cut}
