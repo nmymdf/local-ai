@@ -162,6 +162,10 @@ def _which(engine, holes, t, stop) -> dict[str, int]:
         hit = [i for i, c in enumerate(t.cols) if _k(c) == _k(h)] or [i for i, c in enumerate(t.cols) if len(_k(h)) > 1 and len(_k(c)) > 1 and (_k(h) in _k(c) or _k(c) in _k(h))]
         if hit:
             out[h] = hit[0]
+    money = lambda x: re.search(r"金額|費用?$|款$|價|應繳", str(x))
+    a, b = [h for h in holes if money(h)], [i for i, c in enumerate(t.cols) if money(c)]
+    if len(a) == len(b) == 1 and a[0] not in out:                             # 「本期管理費 ____ 元」就是「金額」那一欄
+        out[a[0]] = b[0]
     left = [h for h in holes if h not in out]
     free = [str(c) for i, c in enumerate(t.cols)]
     if left and free and engine:

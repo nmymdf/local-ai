@@ -131,3 +131,63 @@ def test_blanks(t, want): assert [x[2] for x in blank.spots(t)] == want
 def test_masked_numbers_are_left_for_him(home, tmp_path):
     p = tmp_path / "申請書.txt"; p.write_text("姓名：____\n身分證字號：____\n緊急聯絡人：____", encoding="utf-8")
     out, left = blank.fill(None, str(p), S.T(["姓名", "身分證字號"], [["王小明", "〔身分證字號已遮住〕"]])); t = out[0].read_text(encoding="utf-8-sig"); assert "姓名：王小明" in t and "身分證字號：____" in t and set(left) == {"身分證字號", "緊急聯絡人"}
+
+
+def test_names_the_file_again_means_the_whole_file(home):
+    """剛才那張小表只有兩種，他又說「家用帳」：要回頭看整份檔案。"""
+    db, _, _ = home; q = "家用帳哪個月花最多"; a = Agent(db, e := Plan([{"do": "讀表格", "files": [ids(db, q)["家用帳 2026.xlsx"]], "columns": []}, {"do": "統計", "from": 1, "by": "日期", "value": "金額", "how": "加總", "unit": "月"}]))
+    a._work = {"last": S.T(["類別", "金額加總"], [["水電", 1], ["吃的", 2]]), "user": "分類", "say": "", "ask": False, "events": [], "age": 0}
+    r = a.ask(q); assert "2026-02" in r.split("\n")[0] and "第 0 步的" not in e.saw[0], r
+
+
+def test_letters_work_out_the_missing_column_first(home):
+    db, _, out = home; q = "住戶名單每一戶照通知單範本各做一份，金額是坪數乘 50"; n = ids(db, q)
+    r, *_ = go(db, q, [{"do": "讀表格", "files": [n["住戶名單.xlsx"]], "columns": []}, {"do": "套範本", "template": n["通知單範本.docx"], "from": 1}])
+    assert "3 個檔案" in r and "1,400" in "".join(p.text for p in docx.Document(next(out.rglob("*林小美*.docx"))).paragraphs), r
+    t = S.T(["姓名", "金額"], [["a", 5]]); assert blank._which(None, ["姓名", "本期管理費", "日期"], t, lambda: False) == {"姓名": 0, "本期管理費": 1}
+
+
+def test_the_mess_a_small_model_leaves_in_its_steps(home):
+    db, _, _ = home; j = W.Job(db, Plan([{"do": "篩選", "from": 1, "column": "金額", "op": "大於", "value": "]}2900"}]), "家用帳超過 2900 的", W.near(db, "家用帳")); assert j.think()[0]["value"] == "2900"
+
+
+def test_writing_sees_every_result_before_it(home):
+    db, _, _ = home; q = "幫我算家用帳平均和最高，寫成一句話"; n = ids(db, q)["家用帳 2026.xlsx"]; g = lambda h: {"do": "統計", "from": 1, "by": "", "value": "金額", "how": h, "unit": ""}
+    r, _, _, e = go(db, q, [{"do": "讀表格", "files": [n], "columns": []}, g("平均"), g("最大"), {"do": "寫", "from": [], "what": "平均是 [步驟1結果]"}], "平均 10,000 元，最高 25,000 元。")
+    assert "10,000" in e.saw[1] and "25,000" in e.saw[1] and "[步驟1結果]" not in e.saw[1] and r.startswith("平均 10,000"), r
+
+
+def test_said_noted_but_nothing_was(home): assert Agent._says_noted("好的，我已經把三個期限記進行事曆了：") and not Agent._says_noted("要我幫你記進行事曆嗎？")
+
+
+def test_put_what_was_just_listed_on_the_calendar(home):
+    db, _, _ = home; d = dt.date.today() + dt.timedelta(days=20); a = Agent(db, Plan([{"do": "排進行事曆", "from": 0, "day_column": "期限", "title_column": "事情"}]))
+    a._work = {"last": S.T(["負責人", "事情", "期限"], [["王先生", "電梯報價", d.isoformat()]]), "user": "列表", "say": "", "ask": False, "events": [], "age": 0}
+    r = a.ask("把這些期限記進行事曆"); assert "要記進去嗎" in r and not db.q("SELECT * FROM events"); assert "記好了" in a.ask("好") and db.q("SELECT title FROM events")[0]["title"].endswith("電梯報價")
+
+
+def test_saves_what_was_written_and_does_not_forget_to_save():
+    w = {"do": "寫", "from": [1], "what": "說明"}; t = {"do": "讀表格", "files": [1], "columns": []}; f = [{"name": "血壓.csv", "ext": "csv", "score": 2}]
+    assert W.mend([t, w, {"do": "存檔", "from": 1, "kind": "word", "title": "x"}], f, False, "存成 Word")[-1]["from"] == 2
+    assert W.mend([t, w], f, False, "翻成日文，存成 Word")[-1] == {"do": "存檔", "from": 2, "kind": "word", "title": "血壓_整理"} and len(W.mend([t, w], f, False, "寫一段說明")) == 2
+
+
+def test_text_is_copied_into_a_table_before_it_goes_on_the_calendar(home, tmp_path):
+    db, d, _ = home; x = dt.date.today() + dt.timedelta(days=30); (d / "旅遊").mkdir(); (d / "旅遊" / "京都行程.txt").write_text(f"京都\n{x.year} 年 {x.month} 月 {x.day} 日：清水寺", encoding="utf-8"); scan.scan(db, d); inside.build(db); q = "京都行程幫我排進行事曆"
+    r, *_ = go(db, q, [{"do": "讀文章", "files": [ids(db, q)["京都行程.txt"]]}, {"do": "排進行事曆", "from": 1, "day_column": "日期", "title_column": "事情"}], {"rows": [{"日期": f"{x.year} 年 {x.month} 月 {x.day} 日", "時間": "", "事情": "清水寺"}]}); assert "清水寺" in r and "要記進去嗎" in r, r
+
+
+def test_filling_a_form_is_not_a_note(home):
+    r, *_ = go(home[0], "幫我填通知單範本，姓名王大明，電話 02-2700-5555"); assert "要我記下來嗎" not in r
+
+
+def test_copied_file_names_become_the_word_he_said(home):
+    from PIL import Image
+    db, d, out = home; (d / "發票").mkdir()
+    for n in ("發票_冰箱", "發票_電視", "發票_冷氣", "IMG_1"): Image.new("RGB", (9, 9)).save(d / "發票" / f"{n}.jpg")
+    scan.scan(db, d); r, *_ = go(db, "把發票的照片複製到一個新資料夾", [{"do": "列檔案", "words": ["發票_冰箱.jpg", "發票_電視.jpg"], "kind": "照片", "year": 0}, {"do": "檔案一起處理", "from": 1, "how": "複製到新資料夾", "title": "發票照片"}])
+    assert len([p for p in out.rglob("發票_*.jpg")]) == 3 and (d / "發票" / "發票_冰箱.jpg").exists(), r
+
+
+def test_average_per_person_is_one_number(home):
+    db, _, _ = home; r, *_ = go(db, "幫我列成表格算平均一個人多少：小明 1200 元，小華 850 元，阿美 2300 元", [{"do": "用他說的", "columns": ["姓名", "金額"], "rows": [["小明", "1200"], ["小華", "850"], ["阿美", "2300"]]}, {"do": "統計", "from": 1, "by": "姓名", "value": "金額", "how": "平均", "unit": ""}]); assert "1,450" in r, r

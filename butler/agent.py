@@ -301,7 +301,7 @@ class Agent:
             if msg := self._note_events(clean, on_card):
                 on_text(msg)
                 return self._finish(clean, msg)
-        if not self.scene and not hidden and not care.risky(clean) and (msg := self.book.hear(clean)):       # 待辦、購物、記帳、血壓、借錢、東西放哪：說一句就記一筆
+        if not self.scene and not hidden and not care.risky(clean) and not work.DOC.search(clean) and (msg := self.book.hear(clean)):       # 待辦、購物、記帳、血壓、借錢、東西放哪：說一句就記一筆
             if self.book.table:
                 self._work = {"last": work.T(self.book.table[0], self.book.table[1:]), "user": clean, "say": msg, "ask": False, "events": [], "age": 0}
                 self.book.table = None
@@ -636,7 +636,9 @@ class Agent:
         w = self._work or {}
         say = w["user"] + "。補充：" + clean if w.get("ask") and w["age"] <= 1 and len(clean) < 200 else clean
         last = w.get("last") if w.get("age", 9) <= 2 else None
-        files = work.near(self.db, say, self._last_files())
+        if last is not None and not w.get("ask") and not work.REFER.search(clean) and (own := work.near(self.db, clean)) and own[0]["score"] >= 1.2:
+            last = None                              # 他又說了檔案的名字：是要看整份，不是剛才挑出來的那幾列
+        files = work.near(self.db, say, self._last_files() if last is not None or w.get("ask") or not w else ())
         if not w.get("ask") and not work.wants(clean, files, last is not None):
             return ""
         j = work.Job(self.db, self.engine, say, files, self.name, last, stop, on_step, on_card)
@@ -1302,7 +1304,7 @@ class Agent:
             return True
         if re.search(r"\bI(?:'ve| have|'ll| will)?\s+(?:already |just )*(?:added|noted|scheduled|saved|put|recorded|remember(?:ed)?)\b[^.!?]{0,60}\b(?:calendar|schedule|that down|it down|reminder|appointment|for you)", text, re.I):
             return True
-        return bool(re.search(r"(記下|記好|記住|記到|記在|寫進|加到|加進|加入|排進|排好|安排好|設好|設定好)", tw(text))
+        return bool(re.search(r"(記下|記好|記住|記到|記在|記進|記入|登記|放進行事曆|寫進|加到|加進|加入|排進|排好|安排好|設好|設定好)", tw(text))
                     and re.search(r"已|好的|好了|下來?了|了[。！，]|沒問題", tw(text)) and not re.search(r"(沒有|沒辦法|沒能|不能|無法|還沒|要不要|要我|需要我|可以幫你|是否)[^。！？]{0,8}(記|加|排|設)", tw(text)))
 
     def _no_made_up(self, text):
