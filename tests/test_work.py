@@ -191,3 +191,8 @@ def test_copied_file_names_become_the_word_he_said(home):
 
 def test_average_per_person_is_one_number(home):
     db, _, _ = home; r, *_ = go(db, "幫我列成表格算平均一個人多少：小明 1200 元，小華 850 元，阿美 2300 元", [{"do": "用他說的", "columns": ["姓名", "金額"], "rows": [["小明", "1200"], ["小華", "850"], ["阿美", "2300"]]}, {"do": "統計", "from": 1, "by": "姓名", "value": "金額", "how": "平均", "unit": ""}]); assert "1,450" in r, r
+
+
+def test_a_follow_up_question_stays_on_the_table_just_made(home):
+    db, _, _ = home; a = Agent(db, Plan([{"do": "排序", "from": 0, "column": "工期", "order": "從大到小", "top": 0}])); a._work = {"last": S.T(["店家", "工期"], [["甲", 5], ["乙", 7]]), "user": "報價", "say": "", "ask": False, "events": [], "age": 0}
+    r = a.ask("哪一家工期最久？"); assert "乙" in r.split("\n")[0] or r.index("乙") < r.index("甲"), r

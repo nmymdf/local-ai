@@ -94,6 +94,12 @@ def near(db, user, last=(), top=14) -> list[dict]:
     return [r for r in rows if r["score"] > best * 0.3][:top]
 
 
+def named(user, files) -> bool:
+    """他這句話裡有沒有講出檔案的名字（檔名裡連續三個字以上）。"""
+    u = inside.norm(user)
+    return any(k[i:i + 3] in u for r in files for k in [inside.norm(os.path.splitext(r["name"])[0])] for i in range(len(k) - 2) if re.fullmatch(r"[\u4e00-\u9fff]{3}", k[i:i + 3]))
+
+
 def wants(user, files, again=False) -> bool:
     if len(user) > 600 or _CHAT.search(user):
         return False
@@ -103,7 +109,7 @@ def wants(user, files, again=False) -> bool:
         return True
     if not ACT.search(user):
         return False
-    given = len(re.findall(r"\d", user)) > 5 and len(re.findall(r"[、,，；;\n]", user)) > 2 and re.search(r"表|excel|word|pdf|算|排|列|整理", user, re.I)       # 資料就在話裡
+    given = len(re.findall(r"\d", user)) > 5 and len(re.findall(r"[、,，；;\n]", user)) > 1 and re.search(r"表|excel|word|pdf|算|排|列|整理", user, re.I)       # 資料就在話裡
     about = re.search(r"行事曆|行程|的信|信箱|郵件|照片|檔案", user) and re.search(r"表|excel|word|pdf|列出|清單|複製|統計|每(個|一)?(人|月|年)", user, re.I)
     return bool(files and files[0]["score"] >= 1.2 or given or about)
 

@@ -636,7 +636,7 @@ class Agent:
         w = self._work or {}
         say = w["user"] + "。補充：" + clean if w.get("ask") and w["age"] <= 1 and len(clean) < 200 else clean
         last = w.get("last") if w.get("age", 9) <= 2 else None
-        if last is not None and not w.get("ask") and not work.REFER.search(clean) and (own := work.near(self.db, clean)) and own[0]["score"] >= 1.2:
+        if last is not None and not w.get("ask") and not work.REFER.search(clean) and work.named(clean, work.near(self.db, clean)):
             last = None                              # 他又說了檔案的名字：是要看整份，不是剛才挑出來的那幾列
         files = work.near(self.db, say, self._last_files() if last is not None or w.get("ask") or not w else ())
         if not w.get("ask") and not work.wants(clean, files, last is not None):
