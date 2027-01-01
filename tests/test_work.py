@@ -362,3 +362,69 @@ def test_average_and_the_highest_month(home):
 
 def test_four_bills_into_one_table_is_work(home):
     db, d, _ = home; (d / "帳單").mkdir(); [(d / "帳單" / f"電費_{m}月.txt").write_text(f"電費通知單\n{m} 月\n應繳金額 {m}00 元", encoding="utf-8") for m in (9, 10, 11, 12)]; scan.scan(db, d); inside.build(db); q = "把四張電費單整理成一張表，從九月排到十二月"; f = W.near(db, q); assert W.wants(q, f) and len(f) >= 4, [(r["name"], r["score"]) for r in f]
+
+
+def test_gifts_not_returned_and_each_total(home):
+    db, d, _ = home; h = d / "禮金"; book(h / "收到的禮金.xlsx", ["姓名", "事由", "金額"], ["林小美", "結婚", 3600], ["周美玉", "生日", 2000], ["陳大同", "結婚", 6000]); book(h / "送出的禮金.xlsx", ["姓名", "事由", "金額"], ["陳大同", "喬遷", 3000]); scan.scan(db, d); inside.build(db)
+    read = lambda *f: {"do": "讀表格", "files": list(f), "columns": []}
+    q = "收到的禮金裡，哪些人我還沒有回送過？"; r = Agent(db, Plan([read(1), read(2), {"do": "對照", "from": 1, "other": 2, "column": "姓名", "other_column": "姓名", "keep": "前面全部加上後面的欄位"}, {"do": "篩選", "from": 3, "column": "事由", "op": "包含", "value": "結婚"}])).ask(q); assert "林小美" in r and "周美玉" in r and "陳大同" not in r, r
+    r = Agent(db, Plan([read(1, 2), {"do": "統計", "from": 1, "by": "", "value": "金額", "how": "加總", "unit": ""}])).ask("收到的禮金和送出的禮金各是多少"); assert "11,600" in r and "3,000" in r, r
+
+
+def test_medicine_table_is_big_and_keeps_the_warning(home):
+    db, d, out = home; (d / "藥").mkdir(); (d / "藥" / "藥袋_心臟內科.txt").write_text("仁愛醫院 藥袋\n脈優錠 5mg　每日一次，早餐後服用　28 天\n注意：不可自行停藥。服藥期間避免葡萄柚。", encoding="utf-8"); scan.scan(db, d); inside.build(db)
+    e = Plan([{"do": "讀表格", "files": [1], "columns": ["日期", "藥名", "注意事項"]}, {"do": "寫", "from": [-1], "what": "請用「讀表格」，在 columns 寫好要有哪幾欄。"}], {"rows": [{"藥名": "脈優錠 5mg", "什麼時候吃": "每日一次，早餐後服用", "吃幾天": "28 天"}]})
+    r = Agent(db, e).ask("藥袋上的藥怎麼吃，幫我排成一張大字的吃藥表存成 Word"); x = docx.Document(next(out.glob("*.docx"))); c = [[q.text for q in w.cells] for w in x.tables[0].rows]
+    assert c[1] == ["脈優錠 5mg", "每日一次，早餐後服用", "28"] and "不可自行停藥" in c[2][1] and "葡萄柚" in c[2][1] and x.styles["Normal"].font.size.pt == 22 and "讀表格" not in r, (r, c)
+
+
+def test_the_paper_next_to_it_is_read_and_a_repeated_question_is_dropped(home):
+    db, d, _ = home; (d / "保險").mkdir(); (d / "保險" / "醫療險條款.txt").write_text("住院日額每日 2,000 元。應於 2 年內提出申請。", encoding="utf-8"); (d / "保險" / "住院證明.txt").write_text("住院天數：5 天", encoding="utf-8"); scan.scan(db, d); inside.build(db)
+    assert {"醫療險條款.txt", "住院證明.txt"} <= {r["name"] for r in W.near(db, "我上次住院，照醫療險條款可以賠多少錢？")}
+    got = W.mend([{"do": "問他", "question": "根據安心醫療險條款，申請理賠最晚什麼時候要申請？"}], [dict(name="醫療險條款.txt", ext=".txt", score=4)], False, "最晚什麼時候要申請？"); assert [x["do"] for x in got] == ["讀文章", "寫"]
+
+
+def test_ordering_dinner_for_the_people_just_counted(home):
+    db, d, _ = home; (d / "過年").mkdir(); (d / "過年" / "年菜訂購單.txt").write_text("A 套餐 六人份 4,980 元\nB 套餐 十人份 7,680 元\nC 素食套餐 四人份 2,880 元", encoding="utf-8"); scan.scan(db, d); inside.build(db)
+    a = Agent(db, Plan({"rows": [{"品名": x, "幾人份": n, "價錢": m} for x, n, m in (("A 套餐", "六人份", "4,980 元"), ("B 套餐", "十人份", "7,680 元"), ("C 素食套餐", "四人份", "2,880 元"))]})); a._work = {"last": S.T(["項目", "大人加總", "小孩加總"], [["全部", 8, 4]]), "user": "x", "say": "", "ask": False, "events": [], "age": 0}
+    r = a.ask("照這個人數，年菜訂購單要訂哪幾套比較剛好，總共多少錢？"); assert "A 套餐 × 2｜12｜9,960" in r and "8＋4＝12" in r and "有人吃素要另外加：C 素食套餐" in r, r
+
+
+def test_class_reunion(home):
+    db, d, out = home; h = d / "同學會"; book(h / "同學會通訊錄.xlsx", ["姓名", "電話", "生日"], ["林小美", "0912-000-111", "1958/3/12"], ["李志強", "0922-000-222", "1957/1/25"], ["周美玉", "0933-000-333", "1958/11/2"], ["吳文雄", "0955-000-444", "1957/1/8"]); book(h / "同學會報名.xlsx", ["姓名", "參加", "人數"], ["林小美", "是", 2], ["李志強", "否", 0], ["吳文雄", "是", 1]); scan.scan(db, d); inside.build(db)
+    n = ids(db, q := "對照通訊錄和報名，誰還沒有回覆？"); a = Agent(db, e := Plan([{"do": "讀表格", "files": [n["同學會通訊錄.xlsx"]], "columns": []}, {"do": "讀表格", "files": [n["同學會報名.xlsx"]], "columns": []}, {"do": "對照", "from": 1, "other": 2, "column": "姓名", "other_column": "姓名", "keep": "只有前面有"}])); r = a.ask(q); assert "周美玉" in r and "李志強" not in r, r
+    def sums(said): import re; i = (re.search(r"(\d+)[^\n\w]{1,3}同學會報名", said) or [0, "2"])[1]; return [{"do": "讀表格", "files": [int(i)], "columns": []}, {"do": "統計", "from": 1, "by": "", "value": "姓名", "how": "加總", "unit": ""}]
+    e.say = [lambda m: json.dumps({"goal": "", "steps": sums(e.saw[-1])}, ensure_ascii=False)]; r = a.ask("要來的總共幾個人"); assert "3" in r and "沒有做完" not in r and "要參加的 2 筆" in r, r
+    q = "把參加的人的姓名和電話列成一張表存成 Excel"; a = Agent(db, Plan([{"do": "列檔案", "words": ["同學會報名.xlsx", "同學會通訊錄.xlsx"], "kind": "", "year": 2027}, {"do": "對照", "from": 1, "other": 2, "column": "姓名", "other_column": "姓名", "keep": "兩邊都有"}, {"do": "留欄位", "from": 2, "columns": ["姓名", "電話"]}, {"do": "存檔", "from": 2, "kind": "excel", "title": "參加名單"}])); r = a.ask("同學會，" + q); x = [list(v) for v in openpyxl.load_workbook(next(out.glob("*.xlsx"))).active.values]; assert x[0] == ["姓名", "電話"] and {v[0] for v in x[1:]} == {"林小美", "吳文雄"}, (r, x)
+
+
+def test_birthdays_are_by_month_not_by_year(home):
+    t = S.T(["姓名", "生日"], [["小美", "1958/3/12"], ["志強", "1957/1/25"], ["美玉", "1950/11/2"], ["文雄", "1959/1/8"]]); assert [r[0] for r in S.sort(t, "生日", False, 0, True).rows] == ["文雄", "志強", "小美", "美玉"]
+    j = W.Job(home[0], Plan("親愛的 文雄：\n祝你 1957/1/8 生日快樂！"), "幫他寫一句生日祝福", [], last=t); assert "1957" not in (r := j._write({"from": [0], "what": "生日祝福"}).text) and "生日快樂" in r, r
+
+
+def test_named_classes_come_from_the_timetable_not_the_last_answer(home):
+    db, d, _ = home; book(d / "社區大學課表.xlsx", ["課程", "星期", "時間"], ["電腦入門", "五", "10:00"], ["歌唱班", "二", "14:00"], ["水彩", "三", "09:30"]); scan.scan(db, d); inside.build(db); a = Agent(db, Plan()); a._work = {"last": S.T(["課程", "星期", "時間"], [["水彩", "三", "09:30"]]), "user": "x", "say": "", "ask": False, "events": [], "age": 0}; r = a.ask("把電腦入門和歌唱班排進行事曆，每週提醒我"); assert "電腦入門（每週）" in r and "歌唱班（每週）" in r and "水彩" not in r, r
+
+
+def test_just_save_what_you_just_made(home):
+    db, _, out = home; a = Agent(db, e := Plan()); a._work = {"last": S.T(["姓名", "電話"], [["林小美", "0912-000-111"]], "通訊錄"), "user": "x", "say": "", "ask": False, "events": [], "age": 0}; r = a.ask("存成 Excel，檔名叫台北同學"); assert (out / "台北同學.xlsx").exists() and not e.saw, r
+    for w in ("存成 Excel", "把它存成 Word，檔名叫名單", "幫我存成PDF"): assert W._SAVE.fullmatch(w), w
+    for w in ("挑出台北的存成 Excel", "存成 Excel，檔名叫名單，再加一欄", "存錢的方法"): assert not W._SAVE.fullmatch(w), w
+
+
+def test_spoken_amounts_keep_their_numbers(home):
+    db, _, _ = home; a = Agent(db, e := Plan([{"do": "用他說的", "columns": ["項目", "金額"], "rows": [["買菜", ","], ["坐車", ","], ["總計", ","]]}])); r = a.ask("我買菜 350、坐車 120、吃飯 1,480，幫我列成表算總共"); assert "買菜｜350" in r and "吃飯｜1,480" in r and "總共 1,950" in r and "總計" not in r, r
+    e.saw.clear(); r = a.ask("剛才那張表再加一筆 看電影 320"); assert "買菜｜350" in r and "看電影｜320" in r and "總共 2,270" in r and not e.saw, r
+
+
+def test_three_things_in_one_day(home):
+    from butler import remind
+    db, _, _ = home; now = dt.datetime(2027, 1, 1, 12); q = "下禮拜三早上九點看牙、下午兩點去銀行、晚上六點跟女兒吃飯，幫我排一下，順便看有沒有太趕"
+    db.run("INSERT INTO events(day,time,title,note) VALUES('2027-01-06','10:00','社區開會','')"); r, ev = remind.several(db, q, now); assert [(x["day"], x["time"], x["title"]) for x in ev] == [("2027-01-06", "09:00", "看牙"), ("2027-01-06", "14:00", "去銀行"), ("2027-01-06", "18:00", "跟女兒吃飯")] and "「看牙」到「社區開會」只隔 1 小時" in r, (r, ev)
+    a = Agent(db, e := Plan()); assert "說「好」我就記" in a.ask(q) and "記好了，3 件" in a.ask("好") and not e.saw
+    for w in ("我早上八點起床，晚上十點睡覺，這樣排好嗎", "明天早上九點看牙，幫我記一下", "昨天早上九點看牙、下午兩點去銀行，排得好滿"): assert not remind.several(db, w, now)[0], w
+
+
+def test_asked_to_go_online(home):
+    db, _, _ = home; a = Agent(db, e := Plan()); assert "我不上網" in a.ask("上網查一下台電的電費怎麼算") and not e.saw

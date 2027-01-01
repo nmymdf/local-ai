@@ -125,10 +125,10 @@ def blocks(text) -> list:
     return out
 
 
-def save(kind, title, text="", rows=None, where=None) -> Path:
+def save(kind, title, text="", rows=None, where=None, big=False) -> Path:
     """先在記憶體裡做好、打開核對過，才寫成新檔案。寫完再讀一次，確定一模一樣。"""
     title, text = scrub(title)[0], scrub(text)[0]
-    data = {"xlsx": _xlsx, "docx": _docx, "txt": _txt, "pdf": _pdf}[kind](title, text, rows)
+    data = {"xlsx": _xlsx, "docx": _docx, "txt": _txt, "pdf": _pdf}[kind](title, text, rows, *([big] if kind in ("docx", "pdf") else []))
     _look(data, kind)
     return _put(Path(where) if where else folder(), title, kind, data)
 
@@ -139,7 +139,7 @@ def _txt(title, text, rows):
     return b"\xef\xbb\xbf" + (text.strip().replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n").encode()
 
 
-def _pdf(title, text, rows):
+def _pdf(title, text, rows, big=False):
     """用 Qt 內建的排版做 PDF，字型用電腦裡的正黑體。"""
     import html
     from PySide6.QtCore import QBuffer, QIODevice, QMarginsF
@@ -163,7 +163,7 @@ def _pdf(title, text, rows):
     d = QTextDocument()
     f = QFont()
     f.setFamilies(["Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC"])
-    f.setPointSize(13)
+    f.setPointSize(21 if big else 13)
     d.setDefaultFont(f)
     d.setHtml(f"<h2>{e(title)}</h2>{body}")
     d.print_(w)
@@ -171,18 +171,18 @@ def _pdf(title, text, rows):
     return bytes(b.data())
 
 
-def _docx(title, text, rows):
+def _docx(title, text, rows, big=False):
     import docx
     from docx.oxml.ns import qn
     from docx.shared import Pt
     d = docx.Document()
     st = d.styles["Normal"]
-    st.font.name, st.font.size = "Microsoft JhengHei", Pt(14)
+    st.font.name, st.font.size = "Microsoft JhengHei", Pt(22 if big else 14)
     st.element.rPr.rFonts.set(qn("w:eastAsia"), "Microsoft JhengHei")
     st.paragraph_format.space_after = Pt(8)
     h = d.add_paragraph()
     r = h.add_run(title)
-    r.bold, r.font.size = True, Pt(20)
+    r.bold, r.font.size = True, Pt(30 if big else 20)
     def grid(rows):
         n = max(map(len, rows))
         t = d.add_table(rows=0, cols=n, style="Table Grid")

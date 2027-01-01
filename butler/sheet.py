@@ -335,7 +335,8 @@ def lasts(v) -> float | None:
     return (0.5 if m[1] == "半" else float(think._cn(m[1]) or 0)) * u + (u / 2 if m[3] else 0)
 
 
-def sort(t, column, big=True, top=0) -> T:
+def sort(t, column, big=True, top=0, md=False) -> T:
+    """md：只看幾月幾號（生日）。"""
     j = t.col(column)
     v = [num(r[j]) for r in t.rows]
     some = [r[j] for r in t.rows if r[j] != ""]
@@ -345,7 +346,7 @@ def sort(t, column, big=True, top=0) -> T:
         key = lambda i: v[i]
         have = [i for i in range(len(v)) if v[i] is not None]
     else:
-        key = lambda i: day(t.rows[i][j]) or month(t.rows[i][j]) or str(t.rows[i][j])
+        key = lambda i: day(t.rows[i][j])[5 if md else 0:] or month(t.rows[i][j]) or str(t.rows[i][j])
         have = [i for i in range(len(v)) if t.rows[i][j] != ""]
     ids = sorted(have, key=key, reverse=bool(big))
     if top and len(ids) > top:

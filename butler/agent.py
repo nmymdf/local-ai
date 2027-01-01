@@ -371,6 +371,10 @@ class Agent:
                 on_card({"type": "standby"})
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not hidden and not care.risky(clean) and (got := remind.several(self.db, clean))[0]:       # 一句話好幾個行程：時間由程式排
+            self._work = {"last": None, "user": clean, "say": got[0], "ask": False, "events": got[1], "age": 0}
+            on_text(got[0])
+            return self._finish(clean, got[0])
         listed = bool(self.engine) and not self.scene and work.from_list(clean, work.near(self.db, clean)) if work.TO_CAL.search(clean) else False
         if not self.scene and not care.risky(clean) and not hidden and not listed:       # 「每天早上八點提醒我吃藥」：時間由程式算，不靠 AI
             timer = re.fullmatch(r"(小管家)?[，, ]*(請)?(幫我)?(計時|倒數)\s*(?P<n>[\d一二兩三四五六七八九十半]+\s*(分鐘|小時|個小時|分))[。！! ]*", clean)
@@ -645,13 +649,16 @@ class Agent:
         last = w.get("last") if w.get("age", 9) <= 2 else None
         if last is not None and not w.get("ask") and not work.REFER.search(clean) and work.named(clean, work.near(self.db, clean)):
             last = None                              # 他又說了檔案的名字：是要看整份，不是剛才挑出來的那幾列
+        kept = last is not None
+        if kept and work.LACK.search(w["user"]) and re.search(r"(要|會|有)來|參加|出席|已經?(繳|付|回)|(繳|付)了", clean) and not work.LACK.search(clean) and not work.REFER.search(clean):
+            last = None                              # 剛才列的是「還沒回的」，現在問「要來的」：回去看原來的表
         if last is None and not w.get("ask") and re.search(r"(這|那)(些|幾)|它們|上面|剛才|剛剛", clean) and work.TO_CAL.search(clean):
             said = next((m["content"] for m in reversed(self.history[-4:]) if m["role"] == "assistant"), "")          # 「把這些記進行事曆」：這些，是我剛才說的那幾件
             if not re.search(r"\d\s*[月/]\s*\d", said):
                 return "我手上沒有剛才列出來的日期，不敢亂記。請告訴我是哪幾件、哪一天，或先叫我把檔案裡的期限列出來。"
             last = work.Text(said, made=True)
-        files = work.near(self.db, say, self._last_files() if last is not None or w.get("ask") or not w else ())
-        if not w.get("ask") and not work.wants(clean, files, last is not None):
+        files = work.near(self.db, say, [*self._last_files(), *(w.get("files", ()) if kept and last is None else ())] if last is not None or kept or w.get("ask") or not w else ())
+        if not w.get("ask") and not work.wants(clean, files, last is not None or kept):
             return ""
         big = w.get("whole") if last is not None and re.search(r"平均|總共|一共|加總|合計|最(高|低|多|少)", clean) and not work.REFER.search(clean) else None
         j = work.Job(self.db, self.engine, say, files, self.name, big or last, stop, on_step, on_card)
@@ -664,7 +671,7 @@ class Agent:
         if big and not j.ask and 0 in j.used:
             msg += f"\n\n（這是整份 {len(big.rows):,} 筆算的。只要算剛才挑出來的 {len(last.rows):,} 筆，跟我說「這幾筆的平均」這樣就可以。）"
         self.looked = 6
-        self._work = {"last": j.result(), "whole": j.whole(), "user": say, "say": msg, "ask": bool(j.ask), "events": j.events, "age": 0}
+        self._work = {"last": j.result(), "whole": j.whole(), "user": say, "say": msg, "ask": bool(j.ask), "events": j.events, "age": 0, "files": j.read_files() or w.get("files", [])}
         return msg
 
     def _note_events(self, clean, on_card) -> str:

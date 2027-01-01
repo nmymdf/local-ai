@@ -44,15 +44,15 @@ FORM = {"type": "object", "properties": {"goal": _S, "steps": {"type": "array", 
 GUIDE = ("你是幫人排工作步驟的助理。你只決定步驟，程式會一步一步真的去做。今天是 {today}。\n能用的步驟：\n" + "\n".join(f"・{k}（{'、'.join(p)}）：{d}" for k, (d, p) in OPS.items()) +
          "\n規則：\n1. 步驟從 1 開始編號，from 填前面第幾步的結果（第 1 步的結果就寫 1）。只有下面列出「第 0 步」時才可以寫 0。\n2. 欄名、檔案編號要用下面列出來的，不要自己編。Excel 的欄名一字不差。\n3. 數字、總計、排名一律用「統計」「加欄」「排序」，不要用「寫」去算。"
          "\n4. 只做他要的，步驟越少越好，不要多做；他沒說要存檔就不要存。\n5. 他說的種類（吃的、醫療）如果不是表裡原本的字，先用「分類」貼上類別，再統計。\n6. 他說「寫一張、寫一封」就用「寫」；他提到範本、表單、空格，才用「套範本」。\n7. 他問問題，就把答案算出來或用「寫」回答，不要只把檔案讀出來。\n8. 他只是聊天、問看法，或下面的檔案都跟這件事無關，steps 就留空。")
-ACT = re.compile(r"各(自|別)?(是|有|花了?|要)?(多少|幾)|整理(?!一下心情)|彙整|整合|做(成|出)?(一|個|張|份|成)|列(成|出|一)|排(成|序|出|好|進)|弄成|算(一下|出|算|好|看)|加總|統計|分類|歸類|挑(出|選)|篩|找出|選出|對照|核對|對帳|比對|填(好|寫|進|入|上|到|完)?|每(個|一)?(人|戶|家|張|份)|套|轉成|變成|抄(到|成|進|下)|登記到|複製|照著|依照|按照|"
+ACT = re.compile(r"各(自|別)?(是|有|花了?|要)?(多少|幾)|整理(?!一下心情)|彙整|整合|做(成|出)?(一|個|張|份|成)|列(成|出|一)|排(成|序|出|好|進)|弄成|算(一下|出|算|好|看)|加總|統計|分類|歸類|挑(出|選)|篩|找出|選出|對照|核對|對帳|比對|填(好|寫|進|入|上|到|完)?|每(個|一)?(人|戶|家|張|份)|套|轉成|變成|抄(到|成|進|下)|登記到|複製|照著|依照|按照|照[^，。？?]{1,8}排|"
                  r"最(貴|便宜|多|少|高|低|大|小|早|晚|常)|總共|一共|合計|平均|多少(錢|元)|幾(筆|個|張|份|次|人)|誰(還|都)?(沒|未)|哪(個|一|幾|家|些)|翻(成|譯)|寫(成|一|個|封|出)|標(出|示)|合(在一起|併)|分(成|開)|存(成|到)|記(進|到)|幫我|替我")
 _CHAT = re.compile(r"你覺得|你認為|你看呢|怎麼(辦|做|樣|會)|如何|為什麼|教我|該不該|好不好[？?]?$|值得|建議我")
 DOC = re.compile(r"填.{0,12}(表|單|範本|申請書)|(存|做|列|整理|轉|輸出)成.{0,12}(表格|excel|word|pdf|文字檔)", re.I)      # 是要一份檔案，不是要記一筆
 _KEEP = re.compile(r"(存|做|轉|輸出|匯出|弄|整理)成?[^，。,]{0,14}?(excel|word|pdf|文字檔)", re.I)
 MOST = re.compile(r"(?:哪|誰|那|什麼).{0,14}最(久|長|短|快|慢|貴|便宜|多|少|高|低|大|小|早|晚|新|舊)|最(久|長|短|快|慢|貴|便宜|多|少|高|低|大|小|早|晚|新|舊)的?是(哪|誰|什麼)")
 TO_CAL = re.compile(r"(記|排|加|放|寫)(進|到|入|在).{0,4}行事曆")
-REFER = re.compile(r"其中|他們|她們|它們?|這(些|幾|張|份|個表|樣)|那(些|幾|張|份)|剛才|剛剛|上面|前面|再|也(要|算|加|列)|結果")
-AGAIN = re.compile(r"(記|排|加|放)(進|到|入).{0,4}行事曆|行事曆.{0,3}(記|排|加)|排序|順序|加(上|一)?(個|一)?欄|多一欄|拿掉|去掉|不要|只留|只要|篩|改成|改為|再(加|算|分|列|排|統計|做)|也(算|加|列)|分(開|成|月|類)|依|照|平均|總共|加起來|最(貴|便宜|多|少|高|低|大|小)|存成|翻成|前[一二三四五六七八九十\d]+(名|個|筆)|哪(個|一|家|筆|些)|換成|標")
+REFER = re.compile(r"這個?(人數|數字|金額|數量|結果)|其中|他們|她們|它們?|這(些|幾|張|份|個表|樣)|那(些|幾|張|份)|剛才|剛剛|上面|前面|再|也(要|算|加|列)|結果")
+AGAIN = re.compile(r"寫[^，。]{0,6}(句話|段話|訊息|簡訊)|(記|排|加|放)(進|到|入).{0,4}行事曆|行事曆.{0,3}(記|排|加)|排序|順序|加(上|一)?(個|一)?欄|多一欄|拿掉|去掉|不要|只留|只要|篩|改成|改為|再(加|算|分|列|排|統計|做)|也(算|加|列)|分(開|成|月|類)|依|照|平均|總共|加起來|最(貴|便宜|多|少|高|低|大|小)|存成|翻成|前[一二三四五六七八九十\d]+(名|個|筆)|哪(個|一|家|筆|些)|換成|標")
 
 
 def _doc_rows(db, sql="", v=(), n=100000):
@@ -94,7 +94,8 @@ def near(db, user, last=(), top=14) -> list[dict]:
             seen.add(r.get("full") or r["path"])
             rows.append({**r, "score": s})
     best = rows[0]["score"] if rows else 0
-    out = [r for r in rows if r["score"] > best * 0.3][:top]
+    out = [r for r in rows if r["score"] > best * 0.3 or r["score"] > 0.9 and r["folder"] == rows[0]["folder"]][:top]        # 「住院可以賠多少」：條款旁邊的「住院證明」也要看
+    out = [{**r, "score": max(r["score"], best * 0.45)} if r["folder"] == rows[0]["folder"] else r for r in out]
     if out and out[0]["ext"] in sheet.KINDS and sum(r["ext"] in sheet.KINDS for r in out) == 1:              # 「收到的禮金」旁邊的「送出的禮金」：同一個資料夾、名字有一樣的字，可能要一起看
         a, seen = _stem(out[0]), {r["path"] for r in out}
         kin = [dict(r) for r in _doc_rows(db, "AND folder=?", (out[0]["folder"],)) if r["ext"] in sheet.KINDS and r["path"] not in seen and {a[i:i + 2] for i in range(len(a) - 1)} & {b[i:i + 2] for b in [_stem(r)] for i in range(len(b) - 1)}]
@@ -112,6 +113,20 @@ def named(user, files) -> bool:
     return any(k[i:i + 3] in u for r in files for k in [inside.norm(os.path.splitext(r["name"])[0])] for i in range(len(k) - 2) if re.fullmatch(r"[\u4e00-\u9fff]{3}", k[i:i + 3]))
 
 
+def _pairs(user) -> list[tuple[str, float]]:
+    """「我買菜 350、坐車 120、吃飯 480」→ [("買菜", 350), …]。"""
+    out = []
+    for x in re.split(r"[、，,；;。\n](?!\d{3}(?!\d))|和(?=[^\d]{1,8}\d)", re.sub(r"^.{0,12}?(再|還要|也)?(加|補)(上|進)?(去)?(一|兩|二|三|幾)?(筆|列|項|個)[：: ]*", "", user)):
+        if m := re.fullmatch(r"\s*(?:我|今天|昨天|還有|花了?|付了?|買了)*\s*([^\d\s][^\d]{0,14}?)\s*(?:是|要|花了?|[:：$])?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:元|塊錢?)?\s*", x):
+            out.append((m[1].strip(), sheet.num(m[2])))
+    return out
+
+
+_SAVE = re.compile(r"(好)?[，, ]*(請|幫我|麻煩)*(把)?(它|這(個|些|份|張)?(表|結果|資料)?|剛才(的|那份)?|結果|上面的)?(幫我)?(存|做|轉|匯出)(成|到|為)? ?(一份|一個)?(?P<k>excel|word|pdf|試算表|文字檔) ?(檔案?)?([，,、 ]*(檔名|名字|檔案名稱|名稱)?(叫做?|是|用|取名|命名為|：|:)+ ?(?P<t>[^，。,]{1,40}))?[。！! ]*(謝謝)?[。！! ]*", re.I)
+_YES = re.compile(r"是|要|會|參加|會參加|出席|來|會來|有|好|可以|[YyVvOo✓✔]|yes", re.I)
+_NO = re.compile(r"否|不|不要|不會|不參加|不出席|不來|無|沒有|未定|未回|不行|[NnXx✗✘]|no|", re.I)
+
+
 def from_list(user, files) -> bool:
     """「把電腦入門和歌唱班排進行事曆，每週提醒我」：時間寫在課表裡，不是他現在要說。"""
     return bool(TO_CAL.search(user) and files and files[0]["ext"] in sheet.KINDS and files[0]["score"] >= 1 and not re.search(r"\d\s*[月/:：點]|[一二兩三四五六七八九十]\s*[點月]|今天|明天|後天|(下|這)?(個)?(週|星期|禮拜)[一二三四五六日天]", user))
@@ -122,6 +137,9 @@ def asks_table(user, files) -> bool:
     return bool(files and re.search(r"(裡|裡面|裡頭|中|上面?|內)(的|有|寫|誰|哪|多少|幾|什麼|說|沒)", user) and re.search(r"嗎|呢|[？?]|誰|哪|什麼|多少|幾|有沒有", user) and named(user, files[:1]) and files[0]["ext"] in sheet.KINDS)
 
 
+SETS = re.compile(r"(訂|買|點|叫)[^，。？?]{0,6}(哪|幾)(幾|些)?(套|份|盒|桶|包|箱)")
+
+
 def wants(user, files, again=False) -> bool:
     if len(user) > 600 or _CHAT.search(user):
         return False
@@ -129,7 +147,7 @@ def wants(user, files, again=False) -> bool:
         return False                                           # 寫一封信另外有一套，會核對署名和有沒有漏說
     if again and len(user) < 80 and AGAIN.search(user):
         return True
-    if from_list(user, files):
+    if from_list(user, files) or files and files[0]["score"] >= 1 and SETS.search(user) and re.search(r"人", user):
         return True
     if sum(r["score"] >= 0.7 and r["score"] >= files[0]["score"] * 0.8 for r in files) > 1 and re.search(r"([二兩三四五六七八九十幾\d]+|這些|所有|全部)的?(張|份|個)?", user) and re.search(r"(整理|列|做|排)成|表|統計|加總", user):
         return True                                            # 「把四張電費單整理成一張表」
@@ -227,15 +245,24 @@ class Job:
     def run(self) -> str | None:
         """回傳要跟他說的話；None 是「這不是要動手做的事」，照一般聊天處理。"""
         self.step("想一下怎麼做")
-        if 0 in self.vals and TO_CAL.search(self.user) and len(self.user) < 40:            # 「把這些記進行事曆」：不用想，直接做
+        if from_list(self.user, self.files) and not REFER.search(self.user):                # 「把電腦入門和歌唱班排進行事曆」：去課表拿，不是剛才那張
+            self.plan = [{"do": "讀表格", "files": [1], "columns": []}, {"do": "排進行事曆", "from": 1, "day_column": "日期", "title_column": "事情"}]
+        elif 0 in self.vals and TO_CAL.search(self.user) and len(self.user) < 40:            # 「把這些記進行事曆」：不用想，直接做
             self.plan = [{"do": "排進行事曆", "from": 0, "day_column": "日期", "title_column": "事情"}]
+        elif isinstance(self.vals.get(0), T) and re.search(r"(再|還|多|幫我)?(加|補|多)(上|進)?(去)?(一|兩|二|三|幾)?(筆|列|項|個)|(再|還要|也)(加|補)上?", self.user) and _pairs(self.user) and not re.search(r"欄|乘|除|減", self.user):
+            self.plan = [{"do": "加列", "from": 0}]
         elif best := self._best():
             self.plan = best
+        elif 0 in self.vals and (m := _SAVE.fullmatch(self.user.strip())):             # 「存成 Excel，檔名叫台北同學」：就是剛才那份，不用想
+            kind = {"試算表": "excel", "文字": "文字檔"}.get(m["k"].lower(), m["k"].lower())
+            self.plan = [{"do": "存檔", "from": 0, "kind": kind, "title": (m["t"] or "").strip(" 「」。") or os.path.splitext(getattr(self.vals[0], "name", "") or "整理好的資料")[0]}]
+        elif plan := self._sets():
+            self.plan = plan
         else:
             self.plan = mend(self.think(), self.files, 0 in self.vals, self.user)
         if not self.plan and asks_table(self.user, self.files):
             self.plan = [{"do": "讀表格", "files": [1], "columns": []}, {"do": "寫", "from": [1], "what": "用一兩句話回答他的問題。表裡沒有寫到的，就直接說這份表沒有寫，並說表裡有哪些欄位；不要猜人的個性"}]
-        if self.plan and all(x["do"] in ("讀文章", "寫", "存檔") for x in self.plan) and re.search(r"張[^，。]{0,8}表|列成|做成|整理成|排成|(一|張|份)(個)?表|表格|excel", self.user, re.I) and not self.stop():
+        if self.plan and all(x["do"] in ("讀文章", "寫", "存檔") for x in self.plan) and any(x["do"] != "存檔" for x in self.plan) and re.search(r"張[^，。]{0,8}表|列成|做成|整理成|排成|(一|張|份)(個)?表|表格|excel", self.user, re.I) and not self.stop():
             self.plan = mend(self.think("\n\n他要的是一張表：請用「讀表格」，在 columns 寫好要有哪幾欄。"), self.files, 0 in self.vals, self.user) or self.plan
         if any(x["do"] == "套範本" for x in self.plan) and re.search(r"寫", self.user) and not re.search(r"範本|表單|表格|空格|填|套|每(個|一)?(人|戶|家|位)|各", self.user) and not self.stop():
             self.plan = mend(self.think("\n\n他要你寫，沒有要套範本：請用「寫」。"), self.files, 0 in self.vals, self.user) or self.plan
@@ -329,7 +356,14 @@ class Job:
             self.step(f"讀「{r['name']}」（{n}／{len(files)}）")
             got.append(self._copy_out(r, want or ["項目", "內容"]))
         t = _numbers(sheet.join(got))
-        self.log.append(f"讀了{'「' + '」「'.join(r['name'] for _, r in files[:4]) + '」' if len(files) < 5 else f' {len(files)} 個檔案'}，共 {len(t.rows):,} 筆")
+        if len(files) == 1 and len(t.cols) > 1 and t.cols[0] == "檔案":                # 只有一份，不用每一列都寫是哪一份
+            t.cols, t.rows = t.cols[1:], [r[1:] for r in t.rows]
+        said = len(t.rows)
+        if not LACK.search(self.user) and re.search(r"(?<![不沒未])(?<!沒有)(參加|要來|會來|有來|出席|會到)的", self.user):                # 「參加的人」：寫「否」的不算
+            j = next((j for j, c in enumerate(t.cols) if re.search(r"參加|出席|來不來|會不會|回覆|要不要", str(c)) and all(_YES.fullmatch(str(r[j]).strip()) or _NO.fullmatch(str(r[j]).strip()) for r in t.rows)), None)
+            if j is not None:
+                t.rows = [r for r in t.rows if _YES.fullmatch(str(r[j]).strip())]
+        self.log.append(f"讀了{'「' + '」「'.join(r['name'] for _, r in files[:4]) + '」' if len(files) < 5 else f' {len(files)} 個檔案'}，共 {said:,} 筆" + (f"，要參加的 {len(t.rows):,} 筆" if len(t.rows) != said else ""))
         return t
 
     def _later(self) -> list[str]:
@@ -350,6 +384,9 @@ class Job:
         text = no_orders(x["text"])[0]
         cols = [c for c in cols if c not in ("檔案", "檔名")] or ["內容"]
         t = self._rows_from(text, r["name"], cols)
+        if cols[0] == "藥名":                                       # 「不可自行停藥」不能抄漏，由程式照原文放最下面
+            warn = [m.strip() for m in re.findall(r"[^\n。]*(?:注意|不可|不要|避免|禁止|警語|副作用)[^\n。]*", text)]
+            t.rows = [o for o in t.rows if not re.search(r"注意|警語", str(o[0]))] + [["注意", re.sub(r"^注意[：:] *", "", "。".join(warn)) + "。", ""] for _ in warn[:1]]
         name = os.path.splitext(r["name"])[0]
         if x.get("seen"):
             self.notes.append(f"「{name}」是從照片認出來的字，請核對一次")
@@ -439,8 +476,27 @@ class Job:
         self.log.append(f"從本子拿出{s['kind']}，{len(r) - 1} 筆")
         return T(r[0], r[1:], s["kind"])
 
+    def _more(self, s):
+        """「再加一筆 看電影 320」：加在剛才那張表最下面。"""
+        t = self._of(s["from"], T)
+        j = next((j for j in range(len(t.cols)) if _money(t, j)), None)
+        k = next((i for i, c in enumerate(t.cols) if i != j and not re.search(r"日期|編號|時間", str(c))), None)
+        if j is None or k is None:
+            raise Stuck("剛才那張表看不出哪一欄是金額，不知道加在哪裡")
+        new = [["" if i not in (j, k) else a if i == k else b for i in range(len(t.cols))] for a, b in _pairs(self.user)]
+        self.log.append(f"加了 {len(new)} 筆：" + "、".join(f"{a} {_say(b)}" for a, b in _pairs(self.user)))
+        r = T(t.cols, [*[list(x) for x in t.rows], *new], t.name)
+        self.total = (r, f"總共 {_say(sum(sheet.num(x[j]) or 0 for x in r.rows))}")
+        return r
+
     def _said(self, s):
         """他話裡的資料：每一格都要真的是他說的。"""
+        if len(s["columns"]) == 2 and len(p := _pairs(self.user)) > 1 and len(p) == len(re.findall(r"\d[\d,.]*", self.user)):            # 「買菜 350、坐車 120」：由程式抄，小模型會把數字弄丟
+            r = T([str(c) for c in s["columns"]], [list(x) for x in p], "你說的")
+            self.log.append(f"把你說的列成 {len(p)} 筆")
+            if re.search(r"總共|加總|合計|總計|一共|加起來", self.user):
+                self.total = (r, f"總共 {_say(sum(b for _, b in p))}")
+            return r
         n = len(s["columns"])
         rows = [[c if _written(c, self.user) else "" for c in (scrub(str(x))[0].strip() for x in [*r, *[""] * n][:n])] for r in s["rows"]]
         rows = [r for r in rows if any(r)]
@@ -502,6 +558,9 @@ class Job:
 
     def _group(self, s):
         t = self._with(s["from"], s["by"])
+        if s["how"] == "加總" and _has(t, s["value"]) and not any(sheet.num(r[t.col(s["value"])]) is not None for r in t.rows) and re.search(r"幾(個|位)?人|幾(個|位|筆|項|張|家)|多少(個|位)?人", self.user):
+            n = next((c for j, c in enumerate(t.cols) if re.search(r"人數|幾人", str(c)) and any(sheet.num(r[j]) is not None for r in t.rows)), None)          # 一個人報名兩位，要照人數加
+            s = {**s, "value": str(n)} if n else {**s, "how": "幾筆"}
         r = sheet.group(t, s["by"], s["value"], s["how"], s["unit"])
         if s["by"] and s["how"] == "平均" and len(r.rows) == len(t.rows) > 1:              # 一人只有一筆，「一個人平均」是要全部平均
             s = {**s, "by": ""}
@@ -512,7 +571,7 @@ class Job:
                 if len(k) > 1 and k in self.user and f"{c}{s['how']}" not in r.cols and sum(sheet.num(x[t.col(c)]) is not None for x in t.rows) * 2 > len(t.rows):
                     o = sheet.group(t, "", str(c), s["how"], "")
                     r = T([*r.cols, o.cols[1]], [[*r.rows[0], o.rows[0][1]]], r.name, None, r.notes)
-        self.log.append((f"依「{r.cols[0]}」" if s["by"] else "") + f"算{r.cols[1]}")
+        self.log.append((f"依「{r.cols[0]}」" if s["by"] else "") + f"算{'、'.join(map(str, r.cols[1:3]))}")
         if len(r.rows) > 1 and s["how"] in ("加總", "幾筆"):
             self.total = (r, f"{'總共' if s['how'] == '加總' else '一共'} {sum(x[1] for x in r.rows):,.10g}" + (" 筆" if s["how"] == "幾筆" else ""))
         return r
@@ -525,8 +584,10 @@ class Job:
                 big = False
             elif re.search(r"(貴|高|多|大|新|重)(的|到)?.{0,3}(排)?(在)?(最)?(前|先|上面)|[由從](高|大|多|新|貴)|最(貴|多|高|大|新|久|長)", self.user):
                 big = True
-        r = sheet.sort(t, s["column"], big, max(0, s["top"]))
-        self.log.append(f"依「{t.cols[t.col(s['column'])]}」從{'大到小' if big else '小到大'}排" + (f"，留前 {s['top']} 名" if s["top"] > 0 else ""))
+        md = bool(re.search(r"月份|幾月|月日|生日", self.user)) and bool(re.search("生日|出生", str(t.cols[t.col(s["column"])]))) and not re.search(r"年紀|年齡|年次|老|歲", self.user)          # 照生日排，是看幾月幾號，不是看哪一年生
+        big = big and not md
+        r = sheet.sort(t, s["column"], big, max(0, s["top"]), md)
+        self.log.append(f"依「{t.cols[t.col(s['column'])]}」{'的月份日期' if md else ''}從{'大到小' if big else '小到大'}排" + (f"，留前 {s['top']} 名" if s["top"] > 0 else ""))
         return r
 
     def _match(self, s):
@@ -548,16 +609,29 @@ class Job:
         self.log.append(f"用「{ca}」" + (f"和「{cb}」" if cb != ca else "") + "對照兩張表，" + (f"{n(one)}有、{n(two)}沒有的" if keep.startswith("只有") else keep) + f"：{len(r.rows):,} 筆")
         return r
 
+    def _sets(self) -> list[dict]:
+        """「照這個人數，年菜要訂哪幾套」：抄出每套幾人份、多少錢，再由程式湊。"""
+        if not self.files or not SETS.search(self.user) or not re.search(r"人數|人|剛好|夠", self.user):
+            return []
+        m = re.search(r"(\d+|[一二兩三四五六七八九十]+)\s*(個|位)?\s*(大)?人", self.user)
+        if not m and 0 not in self.vals:
+            return []
+        return [{"do": "讀表格", "files": [1], "columns": ["品名", "幾人份", "價錢"]}, {"do": "湊數", "from": 1, "size": "幾人份", "price": "價錢", "need": int(think._cn(m[1]) or 0) if m else 0}]
+
     def _cover(self, s):
         t, need = self._with(s["from"], s["size"]), s["need"]
         last = self.vals.get(0)
         known = [sheet.num(x) for r in last.rows for x in r if sheet.num(x) is not None] if isinstance(last, T) and len(last.rows) == 1 else []
-        if str(need) not in self.user and known and need not in known and need != sum(known):
+        if (not need or str(need) not in self.user) and known and need not in known and need != sum(known):
             need = int(sum(known))                                    # 要湊多少，照剛才算出來的，不看 AI 填的
         elif str(need) not in self.user and not known and not _written(str(need), self.user):
             raise Stuck("不知道要湊到多少，請告訴我人數或數量")
-        got = sheet.cover(t, s["size"], s["price"], need)
         who = next((i for i, c in enumerate(t.cols) if re.search(r"品|名|套餐|項目|規格", str(c))), 0)
+        veg = [r for r in t.rows if re.search("素", str(r[who]))]
+        if veg and len(veg) < len(t.rows) and "素" not in self.user:                    # 最便宜的剛好是素的，也不可以讓大家都吃素
+            t.rows = [r for r in t.rows if r not in veg]
+            self.notes.append("素食的沒有算進去，有人吃素要另外加：" + "、".join(f"{r[who]}（{r[t.col(s['size'])]}，{_say(r[t.col(s['price'])])} 元）" for r in veg[:3]))
+        got = sheet.cover(t, s["size"], s["price"], need)
         self.log.append(f"算出湊到 {need} 的最省搭配" + (f"（{'＋'.join(map(_say, known))}＝{need}）" if len(known) > 1 and sum(known) == need else ""))
         return T(["搭配", "夠幾份", "總價"], [["＋".join(f"{t.rows[i][who]} × {n}" for i, n in g[0].items()), g[1], g[2]] for g in got], "搭配")
 
@@ -589,6 +663,8 @@ class Job:
             if bad := think.no_proof(r, ev + "\n" + self.user):
                 self.notes.append(f"「{'」「'.join(bad[:3])}」我在資料裡對不到，請核對")
         r = _each(r, src)
+        if re.search(r"生日", self.user) and re.search(r"祝", self.user):                # 祝福裡不要寫人家是哪一年生的
+            r = re.sub(r"(?:在|於)?\s*\d{4}\s*[/年.\-]\s*\d{1,2}\s*[/月.\-]\s*\d{1,2}\s*日?\s*(的)?(?=[^\n]{0,4}生日)", "", r)
         r = scrub(r if re.search(r"日文|日語|韓文|韓語|簡體", self.user + s["what"]) else tw(r))[0]
         if body and "｜" not in r and re.search(r"說明|報告|紀錄|記錄|整理|一頁", self.user + s["what"]) and (t := next((v for v in src if isinstance(v, T) and 2 < len(v.rows) <= 60), None)):
             r += "\n\n每一筆紀錄：\n" + t.lines(60)                    # 給醫生看的，光有平均不夠，每天的數字也要在
@@ -621,6 +697,8 @@ class Job:
             t.col(s["title_column"])
         c = next((i for i, x in enumerate(t.cols) if re.search(r"時間|幾點", str(x)) and i not in (a, b)), None)
         who = next((i for i, x in enumerate(t.cols) if re.search(r"負責|姓名|誰|人員", str(x)) and i not in (a, b, c)), None)
+        if said := [r for r in t.rows if len(str(r[b]).strip()) > 1 and str(r[b]).strip() in self.user]:          # 他點名的那幾件
+            t = T(t.cols, said, t.name)
         name = lambda r: (f"{r[who]}：" if who is not None and str(r[who]).strip() and str(r[who]) not in str(r[b]) else "") + str(r[b])
         old, week = 0, next((i for i, x in enumerate(t.cols) if re.search(r"星期|禮拜|週", str(x))), None) if not dayish else None
         for r in t.rows if week is not None else ():                        # 課表：只寫星期幾，就是每週一次，從下一次開始
@@ -677,6 +755,7 @@ class Job:
     def _save(self, s):
         v = self._of(s["from"])
         kind = {"excel": "xlsx", "word": "docx", "pdf": "pdf", "文字檔": "txt"}[s["kind"]]
+        big = bool(re.search(r"大字|字(要|放|弄|做|寫)?(大|大一點)|看得清楚|老花", self.user))
         title = re.sub(r"\.(xlsx?|docx?|pdf|txt)$", "", scrub(s["title"])[0].strip(), flags=re.I) or "整理好的資料"
         if isinstance(v, T):
             rows = [v.cols, *v.rows]
@@ -685,11 +764,11 @@ class Job:
                 if any(x != "" for x in sums[1:]):
                     rows.append(sums)
                     self.log.append("最下面加了合計：" + "、".join(f"{c} {_say(x)}" for c, x in zip(v.cols[1:], sums[1:]) if x != ""))
-            p = hands.save(kind, title, "", rows)
+            p = hands.save(kind, title, "", rows, big=big)
         elif kind == "xlsx":
             p = hands.save(kind, title, v.text)
         else:
-            p = hands.save(kind, title, v.text)
+            p = hands.save(kind, title, re.sub(r"(?m)^[・\-* ]*\[ ?\] *", "□ ", v.text), big=big)
         self.made.append(p)
         self.saved = p
         return v
@@ -740,6 +819,10 @@ class Job:
         if not wrong and self.log:
             out.append("我是這樣做的：" + "；".join(x for i, x in enumerate(self.log) if not any(x.rstrip("0123456789，共 筆") in y for y in self.log[i + 1:])) + "。")
         return "\n\n".join(out)
+
+    def read_files(self) -> list[dict]:
+        """這次真的讀過哪幾個檔案；接著問同一份資料的別的事，就知道去哪裡看。"""
+        return [self.files[i - 1] for i in dict.fromkeys(n for x in self.plan for n in x.get("files", [])) if 1 <= i <= len(self.files)]
 
     def whole(self):
         """最後那張表如果是挑出來的幾列，挑之前的那一整張。接著問「平均多少」時，通常是問整份。"""
@@ -876,7 +959,7 @@ def two_tables(user, files) -> list[dict]:
 def _same_words(a, b) -> bool:
     """它「問他」的，其實就是他剛剛問的那一句。"""
     g = lambda s: {s[i:i + 2] for s in [re.sub(r"\W", "", s)] for i in range(len(s) - 1)}
-    return bool(g(a)) and len(g(a) & g(b)) / len(g(a)) > 0.6
+    return bool(g(a)) and (len(g(a) & g(b)) / len(g(a)) > 0.6 or len(g(b)) > 5 and len(g(a) & g(b)) / len(g(b)) > 0.75)
 
 
 def _drop(steps, i) -> list[dict]:
@@ -888,7 +971,13 @@ def _drop(steps, i) -> list[dict]:
 
 def mend(steps, files, last, user) -> list[dict]:
     """小模型常漏的兩件事：忘了先把檔案讀進來、讀完就停沒有回答。"""
+    only = len(steps) == 1
     steps = [s for s in steps if s["do"] != "問他" or not _same_words(s["question"], user)]
+    steps = [s for s in steps if s["do"] != "寫" or "讀表格" not in s["what"]]                # 把我提醒它的話當成要寫的內容
+    if only and not steps and not last and files and not two_tables(user, files) and re.search(r"[？?]|什麼|多少|幾|哪|誰|嗎", user):               # 只會把問題問回來：答案在檔案裡，先看再答
+        steps = [{"do": "讀文章", "files": [i for i, r in enumerate(files[:5], 1) if r["ext"] not in desk.IMG]}, {"do": "寫", "from": [1], "what": "照資料回答他的問題，一到三句話；有期限或算式的寫清楚怎麼來的"}]
+    if re.search(r"(吃|用|服)藥|藥袋|藥單", user) and re.search(r"表", user):                       # 藥的用法一格一格放對，不要把天數放到注意事項
+        steps = [{**s, "columns": ["藥名", "什麼時候吃", "吃幾天"]} if s["do"] == "讀表格" and files and s["files"] and all(0 < n <= len(files) and files[n - 1]["ext"] not in sheet.KINDS for n in s["files"]) else s for s in steps]
     q = next((i for i, x in enumerate(steps) if x["do"] == "問他"), 0)
     if q and len(steps) < 9 and any(x["do"] in ("讀文章", "讀表格") for x in steps[:q]):                 # 看了一份就來問他；答案可能在旁邊那幾份（住院證明），先全部看過
         read = {n for x in steps for n in x.get("files", [])}
@@ -898,6 +987,24 @@ def mend(steps, files, last, user) -> list[dict]:
             steps = [*steps, {"do": "寫", "from": [], "what": "照資料回答他的問題，一到四句話；資料裡真的沒有、要他補的，最後用一句話問"}]
     if not last and LACK.search(user) and not any(s["do"] == "對照" for s in steps) and (two := two_tables(user, files)) and re.search(r"誰|哪|什麼人|名單|對照|找出|列出", user):
         steps = [*({"do": "讀表格", "files": [i], "columns": []} for i in two), {"do": "對照", "from": 1, "other": 2, "column": "", "other_column": "", "keep": "只有前面有"}]
+    at = next((i for i, x in enumerate(steps, 1) if x["do"] == "對照"), 0)
+    while at and LACK.search(user) and (i := next((i for i, x in enumerate(steps, 1) if i > at and x["do"] == "篩選" and str(x["value"]) not in user), 0)):
+        steps = _drop(steps, i)                                      # 「誰還沒回送」：對照完就是答案，它自己再加的「事由要包含結婚」會把人漏掉
+    if re.search(r"各(自|別)?(是|有|花|付|收|要)?了?多少|分別(是|有|花)?多少", user):                 # 「收到和送出的各是多少」：兩張表讀在一起，要一張一張算
+        for i, x in enumerate(steps):
+            src = steps[x["from"] - 1] if x["do"] == "統計" and x["from"] else None
+            if src and not x["by"] and src["do"] == "讀表格" and len(src["files"]) > 1:
+                steps = [*steps[:i], {**x, "by": "檔案"}, *steps[i + 1:]]
+    if steps and steps[0]["do"] == "列檔案" and steps[0]["words"] and not last:                        # 要讀那兩個檔案的內容，不是要列檔名
+        have = [next((i for i, r in enumerate(files, 1) if inside.norm(os.path.splitext(w)[0]) == _stem(r) and r["ext"] in sheet.KINDS), 0) for w in steps[0]["words"]]
+        if all(have) and len(steps) > 1 and len(have) + len(steps) < 11:
+            k = len(have) - 1
+            rest = [{**x, **{f: x[f] + k if x[f] > (1 if f == "from" else 0) and not (f == "other" and x[f] == 2) else x[f] for f in ("from", "other") if isinstance(x.get(f), int)}} for x in steps[1:]]
+            steps = [*({"do": "讀表格", "files": [i], "columns": []} for i in have), *rest]
+    for i, x in enumerate(steps[:-1], 1):                                 # 挑好欄位卻存了前面那張：剛做好、沒有別人用的，就是要存的
+        n = steps[i]
+        if x["do"] in ("留欄位", "排序", "篩選", "加欄") and n["do"] == "存檔" and n["from"] != i and not any(y.get("from") == i or y.get("other") == i for y in steps[i:] if isinstance(y.get("from"), int)):
+            steps = [*steps[:i], {**n, "from": i}, *steps[i + 1:]]
     up = lambda v, n=1: [x + n if x else 0 for x in v] if isinstance(v, list) else v + n if v else 0
     seen = next((s["files"] for s in steps if s["do"] in ("讀文章", "讀表格")), None)
     if seen:                                                          # 說要抄成表，卻一列都沒寫：資料在檔案裡，去檔案抄
@@ -961,7 +1068,7 @@ def _numbers(t) -> T:
                 continue                                     # 有的寫天、有的寫月，不可以直接比
             for r in t.rows:
                 r[j] = sheet.num(r[j]) if r[j] != "" else ""
-            if u and not re.search(r"[（(]", c):
+            if u and not re.search(r"[（(]", c) and next(iter(u)) not in c:
                 t.cols[j] = f"{c}（{u.pop()}）"
     return t
 
@@ -980,5 +1087,5 @@ def _written(v, text) -> bool:
     return bool(g) and sum(x in k(text) for x in g) / len(g) >= 0.75
 
 
-NAMES = {"讀表格": "table", "讀文章": "text", "列檔案": "list", "看行事曆": "calendar", "看信": "mails", "查本子": "book", "用他說的": "said", "篩選": "where", "加欄": "add", "分類": "kinds", "統計": "group", "排序": "sort", "對照": "match", "湊數": "cover", "留欄位": "pick",
+NAMES = {"讀表格": "table", "讀文章": "text", "列檔案": "list", "看行事曆": "calendar", "看信": "mails", "查本子": "book", "用他說的": "said", "加列": "more", "篩選": "where", "加欄": "add", "分類": "kinds", "統計": "group", "排序": "sort", "對照": "match", "湊數": "cover", "留欄位": "pick",
          "寫": "write", "套範本": "fill", "排進行事曆": "events", "檔案一起處理": "together", "存檔": "save", "問他": "ask"}

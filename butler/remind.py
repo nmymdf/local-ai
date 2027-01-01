@@ -292,6 +292,45 @@ def between(db, a, b) -> list[dict]:
     return sorted(out, key=lambda r: (r["day"], r["time"] or "", r["id"]))
 
 
+def several(db, user, now=None) -> tuple[str, list]:
+    """「下禮拜三早上九點看牙、下午兩點去銀行、晚上六點跟女兒吃飯，幫我排一下，有沒有太趕」
+    → 照時間排好、算出中間隔多久、和行事曆上原來的事有沒有撞到；要不要記，等他說好。"""
+    now = now or dt.datetime.now()
+    if re.search(r"提醒|[？?].{6,}|如果|昨天|上(個)?(週|禮拜|星期)", user) or not re.search(r"排|記|安排|行程|太趕|來得及|行事曆", user):
+        return "", []
+    got, day = [], None
+    for part in re.split(r"[、，,；;。\n]|然後|接著", user):
+        if not (c := clock(part)) or re.fullmatch(r"中午|半夜", c[2].strip()):
+            continue
+        own = _day_words(part) != part
+        if not own and day is None:
+            return "", []                                            # 不知道哪一天，不猜
+        r = parse(("" if own else f"{day.month}月{day.day}日") + part.strip() + "，提醒我", now)
+        if not r or "ask" in r or r["every"] or not _strip(r["title"]):
+            return "", []
+        day = r["at"].date()
+        got.append((r["at"], r["title"]))
+    if len(got) < 2:
+        return "", []
+    got.sort(key=lambda x: x[0])
+    from .think import nice
+    days = sorted({a.date() for a, _ in got})
+    out, near = [], []
+    for d in days:
+        mine = [(a, t, "") for a, t in got if a.date() == d]
+        old = [(dt.datetime.combine(d, dt.time(*map(int, e["time"].split(":")))), e["title"], "（行事曆上原本就有）") for e in between(db, d, d) if e["time"] and e["title"] not in {t for _, t, _ in mine}]
+        line = sorted([*mine, *old], key=lambda x: x[0])
+        out.append(nice(d) + "：\n" + "\n".join(f"・{a:%H:%M} {t}{w}" for a, t, w in line))
+        near += [(a, b, int((b[0] - a[0]).total_seconds() // 60)) for a, b in zip(line, line[1:])]
+    long = lambda m: f"{m // 60} 小時" + (f" {m % 60} 分" if m % 60 else "") if m >= 60 else f"{m} 分鐘"
+    tight = [x for x in near if x[2] < 90]
+    if tight:
+        say = "比較趕的是：" + "、".join(f"「{a[1]}」到「{b[1]}」只隔 {long(m)}" for a, b, m in tight) + "。"
+    else:
+        say = "不會太趕，" + "、".join(f"「{a[1]}」到「{b[1]}」隔 {long(m)}" for a, b, m in near) + "。" if near else "每天只有一件，不會太趕。"
+    return "\n".join(out) + f"\n\n{say}每件事要花多久、路上要多久我不知道，這是從開始的時間算的。\n\n要記進行事曆嗎？說「好」我就記。", [{"day": a.date().isoformat(), "time": f"{a:%H:%M}", "title": t[:60]} for a, t in got]
+
+
 def shown(e, today=None) -> str:
     """畫面上的日期：會重複的顯示下一次。"""
     if not e["every"]:
