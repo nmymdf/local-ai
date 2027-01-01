@@ -527,7 +527,7 @@ def test_file_names_and_photo_questions_are_left_alone():
 
 def test_one_question_about_one_paper_is_just_answered():
     f = [dict(name="健檢報告 2025.txt", ext=".txt", score=3)]; assert not W.wants("幫我找去年的健檢報告，血糖多少？", f)
-    g = [dict(name="社區公告.txt", ext=".txt", score=3)]; assert not W.wants("社區公告說每戶要繳多少？什麼時候以前？", g) and W.wants("社區公告的費用，10 戶總共要多少錢？", g)
+    g = [dict(name="社區公告.txt", ext=".txt", score=3)]; assert not W.wants("社區公告說每戶要繳多少？什麼時候以前？", g) and not W.wants("飯店還可以取消嗎？最晚哪一天？", [dict(name="飯店 大阪.txt", ext=".txt", score=2)]) and W.wants("社區公告的費用，10 戶總共要多少錢？", g)
     assert W.wants("幫我找兩年的健檢報告，把血糖列成表", f) and W.wants("幫我查一下禮金簿，誰最多？", [dict(name="禮金簿.xlsx", ext=".xlsx", score=3)])
 
 
