@@ -711,6 +711,8 @@ class Job:
     def _only_listed(self, base, r, ev) -> str:
         """「要準備哪些文件」：清單上每一項都要在原文裡找得到。多編一項，他就白跑一趟。"""
         item = re.compile(r"(?m)^\s*(?:[・\-*•□]|\d+[.、])\s*(?:\[ ?\]\s*|□\s*)?(.+)$")
+        if re.search(r"(?m)^\s*[・\-*•□]", r):                        # 有打勾的項目時，底下「備註 1. 2.」不是要準備的東西
+            item = re.compile(r"(?m)^\s*[・\-*•□]\s*(?:\[ ?\]\s*|□\s*)?(.+)$")
         bad = lambda t: [m for m in item.findall(t) if not all(_written(x, ev) for x in re.split(r"[（(）)：:、，,]", m) if x.strip())]
         if (b := bad(r)) and not self.stop():
             r2 = self.engine.chat([*base, {"role": "assistant", "content": r}, {"role": "user", "content": f"「{'」「'.join(b[:5])}」資料裡沒有這幾項。請照資料裡寫的項目一項一項照抄，不要加、不要改名字、不要漏。直接給內容。"}], stop=self.stop, temperature=0, max_tokens=900)["text"].strip()
@@ -961,6 +963,9 @@ def _each(text, src) -> str:
     if not t:
         return hole.sub(blank, text)
     cols = [str(c) for c in t.cols]
+    who = [str(r[cols.index(n)]) for n in names if n in cols for r in t.rows]
+    if sum(len(w) > 1 and w in text for w in dict.fromkeys(who)) > 1 or len(t.rows) == 1 and any(len(w) > 1 and w in text for w in who):       # 每個人都已經寫好了，只是多留了空格：拿掉空格，不要再一人抄一份
+        return re.sub(r"(?m)^[ \t]+", "", hole.sub("", text))
     return "\n\n－－－－－\n\n".join(hole.sub(lambda m: _say(r[cols.index(m[1])]) if m[1] in cols else blank(m), text) for r in t.rows)
 
 

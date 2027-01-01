@@ -475,3 +475,9 @@ def test_phone_comes_from_the_other_sheet_and_only_the_chosen_get_a_card(home):
     db, d, _ = home; h = d / "同學會"; book(h / "同學會通訊錄.xlsx", ["姓名", "電話", "生日"], ["林小美", "0912-000-111", "1958/3/12"], ["李志強", "0922-000-222", "1957/1/25"]); book(h / "同學會報名.xlsx", ["姓名", "參加"], ["林小美", "是"], ["李志強", "否"]); scan.scan(db, d); inside.build(db); rd = lambda q, f: {"do": "讀表格", "files": [ids(db, q)[f]], "columns": []}
     q = "同學會參加的人的姓名和電話列成一張表"; r = Agent(db, Plan([rd(q, "同學會報名.xlsx"), {"do": "留欄位", "from": 1, "columns": ["姓名", "電話"]}])).ask(q); assert "林小美" in r and "0912-000-111" in r and "0922" not in r and "沒有做完" not in r, r
     q = "同學會通訊錄一月生日的有誰？幫我各寫一句生日祝福"; r = Agent(db, Plan([rd(q, "同學會通訊錄.xlsx"), {"do": "篩選", "from": 1, "column": "生日", "op": "包含", "value": "1月"}, {"do": "寫", "from": [1], "what": "每人一句生日祝福"}], "[姓名]，祝您生日快樂！")).ask(q); assert "李志強，祝您生日快樂" in r and "林小美" not in r, r
+
+
+def test_greetings_already_written_are_not_copied_again(home):
+    t = S.T(["姓名"], [["李志強"], ["吳文雄"]]); r = W._each("[姓名] 李志強，祝您生日快樂。\n[姓名] 吳文雄，祝您福氣滿滿。", [t]); assert r == "李志強，祝您生日快樂。\n吳文雄，祝您福氣滿滿。", r
+    assert W._each("[姓名] 您好", [t]).count("您好") == 2
+    j = W.Job(home[0], Plan(), "要準備哪些文件", []); x = "□ 理賠申請書\n備註：\n1. 依條款整理\n2. 兩年內提出"; assert j._only_listed([], x, "應備：理賠申請書") == x and not j.notes
