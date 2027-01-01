@@ -992,6 +992,9 @@ def _worked(text, ev) -> str:
 
 def _each(text, src) -> str:
     """「親愛的 [姓名] 您好」：名單就在手上，一人一份填好；名單裡沒有的留空格給他填。"""
+    # 名字已經填對、只是外面還包著括號：「[李志強] 祝您生日快樂」，拿掉括號就好，不要當成空格
+    known = {str(x).strip() for t in src if isinstance(t, T) for r in t.rows for x in r if x is not None and len(str(x).strip()) > 1}
+    text = re.sub(r"[\[〔{]{1,2}\s*([^\[\]〔〕{}\n]{2,20}?)\s*[\]〕}]{1,2}", lambda m: m[1] if m[1] in known else m[0], text)
     # 它已經一人寫一句，只是名字都留空：「[同學A姓名] 生日快樂」「＿＿＿＿ 生日快樂」，幾句剛好幾個人，照順序填
     gap = re.compile(r"[\[【〔{]{1,2}[^\]】〕}\n]{0,12}[\]】〕}]{1,2}|[_＿]{2,}|[○Ｏ]{2,}")
     who = next((v for v in src if isinstance(v, T) and 1 < len(v.rows) <= 20 and any(re.search(r"姓名|名字|稱呼", str(c)) for c in v.cols)), None)
