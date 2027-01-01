@@ -36,11 +36,11 @@ ASK = {
     "話裡": ["幫我列成表格存成 Excel：小明 3 月 5 日 1200 元，小華 3 月 8 日 850 元，阿美 3 月 9 日 2300 元，最後加總", "平均一個人多少"],
     "聊天": ["我最近在想要不要搬到鄉下住", "你覺得退休以後該怎麼安排時間", "住戶名單裡的人好相處嗎"],
 }
-if __name__ == "__main__":
+def run(ask, home):
     e = Engine(sys.argv[1], sys.argv[2]); e.start(); real = work.Job.think
     def think(self, trouble=""): s = real(self, trouble); print("   步驟：" + "\n         ".join(json.dumps(x, ensure_ascii=False) for x in s) + (("\n   重想：" + trouble[-200:]) if trouble else ""), flush=True); return s
     work.Job.think = think
-    for k, talk in ASK.items():
+    for k, talk in ask.items():
         if len(sys.argv) > 3 and not any(x in k for x in sys.argv[3].split(",")): continue
         db, out = home(); a = Agent(db, e); print("=" * 20, k, flush=True)
         for q in talk:
@@ -51,3 +51,4 @@ if __name__ == "__main__":
                     try: print(*[["" if c is None else c for c in r] for r in openpyxl.load_workbook(p).active.iter_rows(values_only=True)][:12] if p.suffix == ".xlsx" else ["\n".join([x.text for x in docx.Document(p).paragraphs] + [" | ".join(c.text for c in r.cells) for tb in docx.Document(p).tables for r in tb.rows])[:900]] if p.suffix == ".docx" else [p.stat().st_size], sep="\n     ", flush=True)
                     except Exception as x: print(x)
     e.close()
+if __name__ == "__main__": run(ASK, home)
