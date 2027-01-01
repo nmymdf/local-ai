@@ -198,8 +198,40 @@ def join(ts) -> T:
 OPS = ["等於", "不等於", "包含", "不包含", "大於", "小於", "大於等於", "小於等於", "空白", "不是空白"]
 
 
+def size(v) -> float | None:
+    """「六人份」「12 入」「一打」→ 數字。"""
+    if (n := num(v)) is not None:
+        return n
+    m = re.search(r"(\d+(?:\.\d+)?|[一二兩三四五六七八九十百]+)\s*(?:人|入|個|份|片|瓶|包|顆|坪|公斤|公升|位|張|天|支|罐)", str(v))
+    return float(think._cn(m[1]) or 0) or None if m else None
+
+
+def cover(t, column, price, need) -> list[tuple[list, float, float]]:
+    """需要 12 人份，用六人份、十人份、四人份怎麼湊最省：（每樣幾份, 湊到多少, 多少錢），便宜的在前。"""
+    a, b = [size(r[t.col(column)]) for r in t.rows], [num(r[t.col(price)]) for r in t.rows]
+    ok = [i for i in range(len(a)) if a[i] and b[i] is not None]
+    if not ok or need <= 0:
+        raise Stuck(f"「{column}」和「{price}」看不出數字，沒辦法湊")
+    if len(ok) > 6 or need / min(a[i] for i in ok) > 40:
+        raise Stuck("可以搭配的樣數太多，我算不完")
+    got = []
+    def go(k, left, n, cost):
+        if left <= 0 or k == len(ok):
+            if left <= 0:
+                got.append((dict(n), need - left, cost))
+            return
+        i = ok[k]
+        for c in range(int(-(-left // a[i])) + 1):
+            go(k + 1, left - c * a[i], {**n, i: c} if c else n, cost + c * b[i])
+    go(0, need, {}, 0)
+    tight = [g for g in got if all(g[1] - a[i] < need for i in g[0])]                  # 拿掉任何一份就不夠的，才不算多訂
+    return sorted(tight, key=lambda g: (g[2], g[1]))[:3]
+
+
 def where(t, column, op, value="") -> T:
     j, v = t.col(column), str(value).strip()
+    if re.fullmatch(r"(星期|禮拜|週|周)[一二三四五六日天]", v) and not any(re.search("星期|禮拜|週|周", str(r[j])) for r in t.rows):
+        v = v[-1]                                                    # 表裡只寫「三」
     n, d = num(v), day(v)
     def cmp(x):
         if op in ("空白", "不是空白"):
@@ -216,6 +248,8 @@ def where(t, column, op, value="") -> T:
     ids = [i for i, r in enumerate(t.rows) if cmp(r[j])]
     if not ids and op == "等於" and v:                           # 他說「旅遊」，表裡寫「旅遊費」
         ids = [i for i, r in enumerate(t.rows) if v.lower() in str(r[j]).lower()]
+    if not ids and op in ("等於", "包含") and len(vs := [x for x in re.split(r"[、,，/或和及與]|以及", v) if x.strip()]) > 1:          # 「電腦入門、歌唱班」：兩樣都要
+        ids = [i for i, r in enumerate(t.rows) if any(x.strip().lower() in str(r[j]).lower() for x in vs)]
     if not ids:
         some = list(dict.fromkeys(str(r[j]) for r in t.rows if r[j] != ""))[:6]
         raise Stuck(f"「{t.cols[j]}」這一欄沒有符合「{op}{v}」的，裡面有的是：{'、'.join(some) or '都是空白'}")
@@ -345,9 +379,9 @@ def pair(a, b, ca, cb) -> tuple[str, str]:
     except Stuck:
         pass
     word = lambda t, j: sum(isinstance(r[j], str) and num(r[j]) is None and not day(r[j]) for r in t.rows) * 2 >= len(t.rows)
-    best = max(((a.cols[i] == b.cols[j], same(i, j), -i, -j) for i in range(len(a.cols)) for j in range(len(b.cols)) if same(i, j) and (a.cols[i] == b.cols[j] or word(a, i) and word(b, j))), default=None)
+    best = max(((word(a, i) and word(b, j), a.cols[i] == b.cols[j], same(i, j), -i, -j) for i in range(len(a.cols)) for j in range(len(b.cols)) if same(i, j) and (a.cols[i] == b.cols[j] or word(a, i) and word(b, j))), default=None)
     if best:
-        return a.cols[-best[2]], b.cols[-best[3]]
+        return a.cols[-best[3]], b.cols[-best[4]]
     raise Stuck(f"「{ca}」和「{cb or ca}」一個都對不起來，兩張表也找不到別的可以對照的欄位")
 
 

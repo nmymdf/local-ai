@@ -303,3 +303,62 @@ def test_a_letter_for_each_name_on_the_list(home):
     t = S.T(["戶別", "姓名"], [["A2", "林小美"], ["B2", "張太太"]]); r = W._each("親愛的 [姓名]（[戶別]）您好：\n管理費 [金額] 元。\n[落款]", [t])
     assert "親愛的 林小美（A2）您好" in r and "親愛的 張太太（B2）您好" in r and "[" not in r and r.count("＿＿＿＿ 元") == 2 and W._each("沒有空格", [t]) == "沒有空格"
     a = Agent(home[0], Plan([{"do": "寫", "from": [0], "what": "催繳"}], "親愛的 [姓名] 您好：請繳 ＿＿＿＿ 元。")); a._work = {"last": t, "user": "誰沒繳", "say": "", "ask": False, "events": [], "age": 0}; r = a.ask("幫我列出來，寫一張催繳通知給他們"); assert "林小美" in r and "張太太" in r and "＿＿＿＿" in r, r
+
+
+def test_who_have_i_not_given_back_to(home):
+    """它反過來把同一句話問回來：不可以；兩張表由程式對。"""
+    db, d, _ = home; book(d / "禮" / "收到的禮金.xlsx", ["姓名", "關係", "金額"], ["陳大明", "同事", 3600], ["張阿姨", "親戚", 12000]); book(d / "禮" / "送出的禮金.xlsx", ["姓名", "事由", "金額"], ["陳大明", "新居", 2000]); scan.scan(db, d); inside.build(db)
+    q = "收到的禮金裡，哪些人我還沒有回送過？"; r, a, *_ = go(db, q, [{"do": "讀表格", "files": [1], "columns": []}, {"do": "問他", "question": "哪些人我還沒有回送過？"}]); assert "張阿姨" in r and "陳大明" not in r and not a._work["ask"], r
+    n = ids(db, q := "收到的禮金和送出的禮金各是多少"); g = lambda i: {"do": "統計", "from": i, "by": "", "value": "金額", "how": "加總", "unit": ""}; rd = lambda x: {"do": "讀表格", "files": [n[x]], "columns": []}
+    r, *_ = go(db, q, [rd("收到的禮金.xlsx"), g(1), rd("送出的禮金.xlsx"), g(3)]); assert "「收到的禮金」金額加總是 15,600，「送出的禮金」金額加總是 2,000。" in r, r
+
+
+def test_a_new_request_is_not_taken_as_the_answer_to_mine(home):
+    db, _, _ = home; a = Agent(db, e := Plan([{"do": "讀表格", "files": [1], "columns": []}])); a._work = {"last": None, "user": "舊的事", "say": "哪一份？", "ask": True, "events": [], "age": 0}; a.ask("家用帳裡旅遊總共花了多少？"); assert "舊的事" not in e.saw[0]
+
+
+def test_sums_written_out_are_worked_again():
+    assert W._sums("住院 5 天 × 2,000 元＝12,000 元。") == "住院 5 天 × 2,000 元＝10,000 元。" and W._sums("3 + 4 = 7") == "3 + 4 = 7" and W._sums("2026/12/1 去過") == "2026/12/1 去過"
+    assert "10000" in W._worked("5 天 × 2,000 元＝10,000 元", "每日 2,000 元，住院 5 天") and not W._worked("5 × 3,000＝15,000", "每日 2,000 元，住院 5 天")
+
+
+def test_looks_at_the_other_papers_before_asking_him():
+    f = [{"name": "醫療險條款.txt", "ext": ".txt", "score": 3}, {"name": "住院證明.txt", "ext": ".txt", "score": 2}]; s = W.mend([{"do": "讀文章", "files": [1]}, {"do": "問他", "question": "住院幾天、有沒有手術？"}], f, False, "我上次住院可以賠多少錢")
+    assert [x["do"] for x in s] == ["讀文章", "讀文章", "寫"] and s[1]["files"] == [2]
+
+
+def test_table_with_a_total_is_the_whole_table():
+    t = {"do": "讀表格", "files": [1], "columns": []}; g = {"do": "統計", "from": 1, "by": "", "value": "金額", "how": "加總", "unit": ""}; f = [{"name": "收據1.txt", "ext": ".txt", "score": 2}]
+    s = W.mend([t, g, {"do": "存檔", "from": 2, "kind": "excel", "title": "收據"}], f, False, "把收據整理成一張表，最後加總，存成 Excel"); assert [x["do"] for x in s] == ["讀表格", "存檔"] and s[1]["from"] == 1
+    assert [x["do"] for x in W.mend([t, g], f, False, "收據總共多少")] == ["讀表格", "統計"]
+
+
+def test_two_totals_in_one_question(home):
+    db, d, _ = home; book(d / "年夜飯名單.xlsx", ["姓名", "大人", "小孩"], ["大哥", 2, 1], ["二姊", 2, 2]); scan.scan(db, d); inside.build(db); q = "年夜飯名單總共幾個大人幾個小孩？"
+    r, *_ = go(db, q, [{"do": "讀表格", "files": [ids(db, q)["年夜飯名單.xlsx"]], "columns": []}, {"do": "統計", "from": 1, "by": "", "value": "大人", "how": "加總", "unit": ""}]); assert r.startswith("大人加總是 4，小孩加總是 3。"), r
+
+
+def test_how_many_sets_to_order():
+    t = S.T(["套餐", "人數", "價格"], [["A 套餐", "六人份", 4980], ["B 套餐", "十人份", 7680], ["C 素食", "四人份", 2880]]); got = S.cover(t, "人數", "價格", 12)
+    assert got[0] == ({2: 3}, 12, 8640) and all(g[1] >= 12 for g in got) and [g[2] for g in got] == sorted(g[2] for g in got)
+    w = S.where(S.T(["課", "星期"], [["水彩", "三"], ["唱歌", "二"]]), "星期", "等於", "星期三"); assert w.rows == [["水彩", "三"]]
+
+
+def test_sets_for_the_number_just_counted(home):
+    j = W.Job(home[0], Plan([{"do": "讀表格", "files": [1], "columns": []}]), "照這個人數要訂哪幾套", [], last=S.T(["項目", "大人加總", "小孩加總"], [["全部", 8, 4]])); j.vals[1] = S.T(["套餐", "人數", "價格"], [["A", "六人份", 4980], ["B", "十人份", 7680]]); t = j._cover({"from": 1, "size": "人數", "price": "價格", "need": 99}); assert t.rows[0] == ["A × 2", 12, 9960] and "8＋4＝12" in j.log[-1]
+
+
+def test_a_timetable_goes_on_every_week(home):
+    db, d, _ = home; book(d / "社區大學課表.xlsx", ["課程", "星期", "時間"], ["電腦入門", "五", "10:00"], ["歌唱班", "二", "14:00"], ["水彩", "三", "09:30"]); scan.scan(db, d); inside.build(db); q = "把電腦入門和歌唱班排進行事曆，每週提醒我"
+    a = Agent(db, Plan([{"do": "篩選", "from": 1, "column": "課程", "op": "包含", "value": "電腦入門、歌唱班"}, {"do": "排進行事曆", "from": 2, "day_column": "日期", "title_column": "課程"}])); r = a.ask(q); assert "電腦入門（每週）" in r and "水彩" not in r and "要記進去嗎" in r, r
+    assert "每週時間到了會提醒你" in a.ask("好"); got = {e["title"]: e for e in db.q("SELECT * FROM events")}; assert got["歌唱班"]["every"] == "week" and got["歌唱班"]["time"] == "14:00" and dt.date.fromisoformat(got["歌唱班"]["day"]).weekday() == 1 and len(got) == 2
+    assert not W.from_list("明天下午三點看牙排進行事曆", W.near(db, "明天下午三點看牙排進行事曆"))
+
+
+def test_average_and_the_highest_month(home):
+    db, _, _ = home; a = Agent(db, e := Plan()); a._work = {"last": S.T(["檔案", "月份", "用電度數", "應繳金額（元）"], [["電費_9月", "2026 年 9 月", 455, 1820], ["電費_10月", "2026 年 10 月", 365, 1460]]), "user": "電費", "say": "", "ask": False, "events": [], "age": 0}
+    r = a.ask("平均一個月多少，哪個月最高？"); assert r.startswith("最高的是「2026 年 9 月」，應繳金額（元） 1,820。應繳金額（元）平均是 1,640。") and not e.saw, r
+
+
+def test_four_bills_into_one_table_is_work(home):
+    db, d, _ = home; (d / "帳單").mkdir(); [(d / "帳單" / f"電費_{m}月.txt").write_text(f"電費通知單\n{m} 月\n應繳金額 {m}00 元", encoding="utf-8") for m in (9, 10, 11, 12)]; scan.scan(db, d); inside.build(db); q = "把四張電費單整理成一張表，從九月排到十二月"; f = W.near(db, q); assert W.wants(q, f) and len(f) >= 4, [(r["name"], r["score"]) for r in f]

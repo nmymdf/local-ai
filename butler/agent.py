@@ -371,7 +371,8 @@ class Agent:
                 on_card({"type": "standby"})
             on_text(msg)
             return self._finish(clean, msg)
-        if not self.scene and not care.risky(clean) and not hidden:       # 「每天早上八點提醒我吃藥」：時間由程式算，不靠 AI
+        listed = bool(self.engine) and not self.scene and work.from_list(clean, work.near(self.db, clean)) if work.TO_CAL.search(clean) else False
+        if not self.scene and not care.risky(clean) and not hidden and not listed:       # 「每天早上八點提醒我吃藥」：時間由程式算，不靠 AI
             timer = re.fullmatch(r"(小管家)?[，, ]*(請)?(幫我)?(計時|倒數)\s*(?P<n>[\d一二兩三四五六七八九十半]+\s*(分鐘|小時|個小時|分))[。！! ]*", clean)
             msg, more = self.reminds.hear(f"{timer['n']}後提醒我計時的時間到了" if timer else clean)
             if msg:
@@ -638,6 +639,8 @@ class Agent:
 
     def _do_work(self, clean, on_card, on_step, stop) -> str:
         w = self._work or {}
+        if w.get("ask") and re.search(r"[？?]|誰|哪|多少|幾個|^(幫我|請|把)", clean) and work.wants(clean, work.near(self.db, clean)):
+            w = {**w, "ask": False}                  # 他沒有回答我的問題，是另外交代一件事
         say = w["user"] + "。補充：" + clean if w.get("ask") and w["age"] <= 1 and len(clean) < 200 else clean
         last = w.get("last") if w.get("age", 9) <= 2 else None
         if last is not None and not w.get("ask") and not work.REFER.search(clean) and work.named(clean, work.near(self.db, clean)):
@@ -676,14 +679,16 @@ class Agent:
             return ""
         ids = []
         for e in w["events"]:
-            res, card = self.tools.run("calendar_add", e)
+            res, card = self.tools.run("calendar_add", {k: v for k, v in e.items() if k != "every"})
             if card:
                 ids.append(card["rows"][0]["id"])
-        n, w["events"] = len(w["events"]), []
+                if e.get("every"):
+                    self.db.run("UPDATE events SET every=?, remind='準時' WHERE id=?", (e["every"], ids[-1]))
+        n, every, w["events"] = len(w["events"]), any(e.get("every") for e in w["events"]), []
         if not ids:
             return "這幾件之前都記過了，沒有重複記。"
         on_card({"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE id=?", (i,))) for i in ids], "added": True})
-        return f"記好了，{len(ids)} 件都在行事曆上。" + (f"另外 {n - len(ids)} 件之前就記過了。" if n > len(ids) else "") + "要提醒的話，跟我說「前一天提醒我」。"
+        return f"記好了，{len(ids)} 件都在行事曆上。" + (f"另外 {n - len(ids)} 件之前就記過了。" if n > len(ids) else "") + ("每週時間到了會提醒你。" if every else "要提醒的話，跟我說「前一天提醒我」。")
 
     def _last_files(self):
         return next((c["rows"] for c in reversed(self._before[2]) if c["type"] == "files"), [])
