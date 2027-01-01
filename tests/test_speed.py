@@ -13,8 +13,11 @@ def gguf(p, size=N, head=b"GGUF"):
     return p
 
 
-def test_the_one_shared_model():
-    assert finder.MODEL.file == "Qwen3.5-9B-Q4_K_M.gguf" and finder.SIZE >> 20 == finder.MODEL.mib
+def test_models_are_official_google_files():
+    assert [m.short for m in finder.MODELS] == ["Gemma 4 12B", "Gemma 4 E4B", "Gemma 4 26B"]
+    for m in finder.MODELS:
+        assert m.url.startswith("https://huggingface.co/google/") and m.url.endswith(m.file) and len(m.sha256) == 64 and m.size >> 20 == m.mib
+    assert [m.gb for m in finder.MODELS] == ["6.98 GB", "5.15 GB", "14.44 GB"]
 
 
 def test_wrong_files_are_refused(tmp_path):
@@ -27,7 +30,7 @@ def test_wrong_files_are_refused(tmp_path):
 
 def test_finds_it_in_the_usual_places_even_renamed(tmp_path):
     gguf(tmp_path / "Downloads" / "half.gguf", 50)
-    want = gguf(tmp_path / "Downloads" / "Qwen3.5-9B-Q4_K_M (1).gguf")
+    want = gguf(tmp_path / "Downloads" / "gemma-4-12b-it-qat-q4_0 (1).gguf")
     assert finder.search([tmp_path / "沒有這裡", tmp_path / "Downloads"], size=N) == want
 
 
@@ -66,17 +69,17 @@ def result(**k):
 
 
 def test_words_are_plain_and_right():
-    d = dict(M.rows(result()))
-    assert d["載入模型"] == "41.3 秒" and d["第一個字（附一長段資料）"] == "2 分 8 秒" and d["寫字速度"] == "每秒 6.2 個字"
-    assert d["用到的顯示卡記憶體"] == "3,412 MB，共 4,096 MB"
-    assert M.summary(result()) == "寫 300 個字大約要 48.0 秒。"
-    assert dict(M.rows(result(on_gpu=False)))["用到的顯示卡記憶體"] == "沒有用到"
-    assert "約 2,900" in dict(M.rows(result(vram_used=0)))["用到的顯示卡記憶體"]
+    assert M.cells(result()) == ["41.3 秒", "2.4 秒", "2 分 8 秒", "6.2 個字", "48.0 秒", "3,412 MB"]
+    assert M.cells(result(on_gpu=False))[-1] == "沒有用到" and M.cells(result(vram_used=0))[-1] == "約 2,900 MB"
+    assert len(M.LABELS) == len(M.OLD) == len(M.cells(result()))
+    assert M.OLD == ["9.9 秒", "1.4 秒", "32.6 秒", "7.1 個字", "42.3 秒", "3,663 MB"]          # 他電腦第三次量的，不可以改
 
 
-def test_copied_text_has_no_folder(tmp_path):
-    t = M.report(result(note=["提醒"]), r"C:\Users\某人\Downloads\Qwen3.5-9B-Q4_K_M.gguf" if os.name == "nt" else "/home/某人/Qwen3.5-9B-Q4_K_M.gguf")
-    assert "某人" not in t and "Qwen3.5-9B-Q4_K_M.gguf" in t and "作者：ArchieKUO" in t and t.endswith("提醒")
+def test_copied_text_has_both_and_no_folder():
+    f = (r"C:\Users\某人\Downloads\a.gguf" if os.name == "nt" else "/home/某人/a.gguf")
+    t = M.report([("Gemma 4 12B", f, result(note=["提醒"])), ("Gemma 4 E4B", f, result(rate=9.0))])
+    assert "某人" not in t and "a.gguf" in t and "作者：ArchieKUO" in t and "提醒" in t
+    assert t.index("【Gemma 4 12B】") < t.index("【Gemma 4 E4B】") < t.index("【千問 9B（上次）】") and "9.0 個字" in t and "7.1 個字" in t
 
 
 def serve(gap, first):

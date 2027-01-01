@@ -1,4 +1,4 @@
-"""量 9B 在這台電腦的速度。用的引擎和開法跟小管家一樣，量出來的才是以後真正的速度。"""
+"""量模型在這台電腦的速度。引擎、開法、考題都和 12/30 量千問那三次一樣，才能比較。"""
 from __future__ import annotations
 import http.client
 import json
@@ -26,6 +26,12 @@ def long_text(lines=110) -> str:
     return "下面是一份帳目：\n" + "\n".join(rows) + "\n\n請用一句話說這份帳目在記什麼。"
 
 
+# 千問 9B 在 Archie 電腦第三次量的結果（12/30，v1.0.1）。第一次的短句 16.5 秒是顯示卡第一次啟動，不拿來比
+OLD_NAME = "千問 9B（上次）"
+OLD = ["9.9 秒", "1.4 秒", "32.6 秒", "7.1 個字", "42.3 秒", "3,663 MB"]
+LABELS = ["載入模型", "第一個字（問一句短的）", "第一個字（附一長段資料）", "寫字速度，每秒", "寫 300 個字", "顯示卡記憶體"]
+
+
 class Stopped(Exception):
     pass
 
@@ -44,10 +50,12 @@ class PC:
 class Result:
     pc: PC
     load: float = 0
+    wake: float = 0                # 載入後的第一題：含顯示卡第一次啟動，另外記
     first_short: float = 0
     first_long: float = 0
     long_tokens: int = 0
     chars: int = 0
+    text: str = ""
     rate: float = 0                # 每秒幾個字
     tokens: float = 0              # 每秒幾個 token（給 Claude 看的）
     read: float = 0                # 讀長資料每秒幾個 token
@@ -234,10 +242,11 @@ class Test:
                 step(0, None)
                 r.load = self._open(c, r, stop)
                 step(1, r.load)
+                r.wake = self.engine.ask(SHORT, 24, stop=stop)[0]
                 r.first_short = self.engine.ask(SHORT, 24, stop=stop)[0]
                 step(2, r.first_short)
-                _, text, took, t = self.engine.ask(WRITE, 400, on_text, stop)
-                r.chars = len(re.sub(r"\s", "", text))
+                _, r.text, took, t = self.engine.ask(WRITE, 400, on_text, stop)
+                r.chars = len(re.sub(r"\s", "", r.text))
                 r.rate = r.chars / took if took > 0 else 0
                 r.tokens = t.get("predicted_per_second") or 0
                 step(3, r.rate)
@@ -290,29 +299,24 @@ def gb(mib) -> str:
     return f"{round(mib / 1024):,} GB"
 
 
-def rows(r: Result) -> list[tuple[str, str]]:
-    if not r.on_gpu:
-        v = "沒有用到"
-    elif r.vram_used:
-        v = f"{r.vram_used:,} MB，共 {r.pc.vram:,} MB"
-    else:
-        v = f"約 {r.vram_model:,} MB，共 {r.pc.vram:,} MB" if r.vram_model else "量不到"
-    return [("載入模型", secs(r.load)), ("第一個字（問一句短的）", secs(r.first_short)), ("第一個字（附一長段資料）", secs(r.first_long)),
-            ("寫字速度", f"每秒 {r.rate:.1f} 個字"), ("用到的顯示卡記憶體", v), ("顯示卡", r.pc.gpu or "沒有找到")]
+def cells(r: Result) -> list[str]:
+    """一個模型的那一欄，順序和 LABELS 一樣。"""
+    v = "沒有用到" if not r.on_gpu else f"{r.vram_used:,} MB" if r.vram_used else f"約 {r.vram_model:,} MB" if r.vram_model else "量不到"
+    return [secs(r.load), secs(r.first_short), secs(r.first_long), f"{r.rate:.1f} 個字", secs(300 / r.rate) if r.rate else "量不到", v]
 
 
-def summary(r: Result) -> str:
-    return f"寫 300 個字大約要 {secs(300 / r.rate)}。" if r.rate else ""
+def card(pc: PC) -> str:
+    return f"{pc.gpu}，共 {pc.vram:,} MB" if pc.gpu else "沒有找到"
 
 
-def report(r: Result, model) -> str:
-    """按「複製結果」複製的內容。不放資料夾位置，免得帶到名字。"""
-    more = [f"處理器：{r.pc.cpu or '不明'}", f"記憶體：{gb(r.pc.ram)}，開始時空著 {gb(r.pc.free)}"]
-    if r.pc.driver:
-        more.append(f"顯示卡驅動程式：{r.pc.driver}")
-    if r.layers:
-        more.append(f"放進顯示卡的層數：{r.layers}")
-    if r.vram_used and r.vram_model:
-        more.append(f"其中模型用掉：{r.vram_model:,} MB")
-    more.append(f"細項：寫 {r.tokens:.2f} token/s，讀 {r.read:.1f} token/s，長資料 {r.long_tokens:,} token，寫了 {r.chars} 個字，引擎 {r.engine}")
-    return "\n".join([f"9B 測速結果　v{VERSION}　作者：{AUTHOR}", f"模型：{Path(model).name}", *(f"{a}：{b}" for a, b in rows(r)), summary(r), *more, *r.note])
+def report(tests) -> str:
+    """按「複製結果」複製的內容。tests：[(名稱, 檔名, 結果)]。不放資料夾位置，免得帶到名字。"""
+    pc = tests[-1][2].pc
+    out = [f"AI 測速結果　v{VERSION}　作者：{AUTHOR}", f"顯示卡：{card(pc)}" + (f"，驅動程式 {pc.driver}" if pc.driver else ""),
+           f"處理器：{pc.cpu or '不明'}", f"記憶體：{gb(pc.ram)}"]
+    for name, file, r in tests:
+        out += ["", f"【{name}】{Path(file).name}", *(f"{a}：{b}" for a, b in zip(LABELS, cells(r)))]
+        out.append(f"細項：載入後第一題 {r.wake:.1f} 秒，寫 {r.tokens:.2f} token/s，讀 {r.read:.1f} token/s，長資料 {r.long_tokens:,} token，寫了 {r.chars} 個字，"
+                   f"開始時記憶體空著 {gb(r.pc.free)}" + (f"，放進顯示卡 {r.layers} 層" if r.layers else "") + (f"，其中模型用掉 {r.vram_model:,} MB" if r.vram_model else "") + f"，引擎 {r.engine}")
+        out += r.note
+    return "\n".join([*out, "", f"【{OLD_NAME}】", *(f"{a}：{b}" for a, b in zip(LABELS, OLD))])

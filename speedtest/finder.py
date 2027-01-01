@@ -1,17 +1,36 @@
-"""找電腦裡已經有的 9B 模型。只看檔名和大小，不搬、不複製、不改。"""
+"""要測的模型，和找電腦裡已經有的檔案。只看檔名和大小，不搬、不複製、不改。"""
 from __future__ import annotations
 import os
 from pathlib import Path
 from butler import models
-from butler.hardware import CATALOG
-
-MODEL = next(m for m in CATALOG if m.file == "Qwen3.5-9B-Q4_K_M.gguf")
-SIZE = 5_680_522_464
+from butler.hardware import Model
 
 
-def wrong(p, size=None) -> str:
+
+class Pick(Model):
+    """一個可以測的模型。大小和指紋抄自 Google 在 Hugging Face 的官方頁面（2027-01-01 查），授權都是 Apache 2.0。"""
+    def __init__(self, short, hint, about, size, repo, file, sha):
+        super().__init__(file, short, size >> 20, 0, url=f"https://huggingface.co/google/{repo}/resolve/main/{file}", sha256=sha)
+        self.short, self.hint, self.about, self.size = short, hint, about, size
+
+    @property
+    def gb(self):
+        return f"{self.size / 1e9:.2f} GB"
+
+
+MODELS = [
+    Pick("Gemma 4 12B", "先測這個", "Google 出的，小管家想換的就是它", 6_975_879_296, "gemma-4-12B-it-qat-q4_0-gguf", "gemma-4-12b-it-qat-q4_0.gguf",
+         "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"),
+    Pick("Gemma 4 E4B", "可以不測", "比較小，應該比較快，但沒那麼聰明", 5_154_941_280, "gemma-4-E4B-it-qat-q4_0-gguf", "gemma-4-E4B_q4_0-it.gguf",
+         "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"),
+    Pick("Gemma 4 26B", "可以不測", "最聰明，每次只動用一小部分，可能不會比 12B 慢", 14_439_363_584, "gemma-4-26B-A4B-it-qat-q4_0-gguf", "gemma-4-26B_q4_0-it.gguf",
+         "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d"),
+]
+
+
+def wrong(p, size) -> str:
     """這個檔案能不能用。可以就回傳空字串，不行就回傳白話原因。"""
-    p, size = Path(p), size or SIZE
+    p = Path(p)
     try:
         st = p.stat()
         if not p.is_file() or p.suffix.lower() != ".gguf":
@@ -34,7 +53,7 @@ def places(app: Path, downloads=None) -> list[Path]:
     return list(dict.fromkeys(out))
 
 
-def search(folders, size=None) -> Path | None:
+def search(folders, size) -> Path | None:
     """只看這幾個資料夾裡面第一層的 .gguf，不往下翻，也不掃硬碟（Archie 12/30）。"""
     for d in folders:
         try:
@@ -46,9 +65,9 @@ def search(folders, size=None) -> Path | None:
     return None
 
 
-def downloaded(folder) -> tuple[Path | None, str]:
+def downloaded(folder, m) -> tuple[Path | None, str]:
     """按了「我下載好了」。回傳（檔案, 原因）。"""
-    f, why = models.find(folder, MODEL)
-    if f and (bad := wrong(f)):
+    f, why = models.find(folder, m)
+    if f and (bad := wrong(f, m.size)):
         return None, bad
     return f, why
