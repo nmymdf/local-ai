@@ -450,3 +450,11 @@ def test_two_sums_are_both_kept_and_commas(home):
     from butler import think
     j = W.Job(home[0], Plan(), "x", []); j.vals = {1: S.T(["項目", "大人加總"], [["全部", 8]]), 2: S.T(["項目", "小孩加總"], [["全部", 4]])}; assert j.result().rows == [["全部", 8, 4]]
     assert think.commas("要多少錢", "費用是 1800、2600。加起來是 5900。2027 年的電話 0912345678。") == "費用是 1,800、2,600。加起來是 5,900。2027 年的電話 0912345678。" and think.commas("幾年", "民國 1800 元") == "民國 1800 元"
+
+
+def test_a_hidden_column_can_still_be_used(home):
+    db, d, out = home; book(d / "同學會通訊錄.xlsx", ["姓名", "電話", "住址"], ["林小美", "0912-000-111", "台北市大安區"], ["李志強", "0922-000-222", "新北市板橋區"], ["周美玉", "0933-000-333", "台北市信義區"]); scan.scan(db, d); inside.build(db)
+    keep = {"do": "留欄位", "from": 1, "columns": ["姓名", "電話"]}; a = Agent(db, e := Plan([{"do": "讀表格", "files": [1], "columns": []}, keep])); a.ask("同學會通訊錄列成表，不要住址")
+    e.say = [[{"do": "篩選", "from": 0, "column": "住址", "op": "包含", "value": "台北市"}]]; r = a.ask("只留台北市的"); assert "林小美" in r and "周美玉" in r and "李志強" not in r and "大安區" not in r, r
+    a.ask("存成 Excel，檔名叫台北同學"); assert [list(v) for v in openpyxl.load_workbook(out / "台北同學.xlsx").active.values] == [["姓名", "電話"], ["林小美", "0912-000-111"], ["周美玉", "0933-000-333"]]
+    e.say = [[{"do": "篩選", "from": 0, "column": "生肖", "op": "等於", "value": "龍"}]] * 2; assert "沒有做完" in a.ask("只留屬龍的"); assert "沒有東西可以存" in a.ask("存成 Excel，檔名叫屬龍") and not (out / "屬龍.xlsx").exists()

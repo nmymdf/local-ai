@@ -650,6 +650,10 @@ class Agent:
         if last is not None and not w.get("ask") and not work.REFER.search(clean) and work.named(clean, work.near(self.db, clean)):
             last = None                              # 他又說了檔案的名字：是要看整份，不是剛才挑出來的那幾列
         kept = last is not None
+        if last is not None and isinstance(last, work.T) and len(last.rows) == 1 and str(last.rows[0][0]) == "全部" and re.search(r"誰|哪|名單|列成|找出|列出", clean) and not work.REFER.search(clean):
+            last = None                              # 手上只剩一個總數，問「誰」是要回去看表
+        if w.get("stuck") and w["age"] <= 2 and work._SAVE.fullmatch(clean):
+            return "剛才那一步我沒有做完，所以沒有東西可以存。跟我說要從哪一份檔案、挑出什麼，我做好再存。"
         if kept and work.LACK.search(w["user"]) and re.search(r"(要|會|有)來|參加|出席|已經?(繳|付|回)|(繳|付)了", clean) and not work.LACK.search(clean) and not work.REFER.search(clean):
             last = None                              # 剛才列的是「還沒回的」，現在問「要來的」：回去看原來的表
         if last is None and not w.get("ask") and re.search(r"(這|那)(些|幾)|它們|上面|剛才|剛剛", clean) and work.TO_CAL.search(clean):
@@ -671,7 +675,7 @@ class Agent:
         if big and not j.ask and 0 in j.used:
             msg += f"\n\n（這是整份 {len(big.rows):,} 筆算的。只要算剛才挑出來的 {len(last.rows):,} 筆，跟我說「這幾筆的平均」這樣就可以。）"
         self.looked = 6
-        self._work = {"last": j.result(), "whole": j.whole(), "user": say, "say": msg, "ask": bool(j.ask), "events": j.events, "age": 0, "files": j.read_files() or w.get("files", [])}
+        self._work = {"stuck": bool(getattr(j, "wrong", "")), "last": j.result(), "whole": j.whole(), "user": say, "say": msg, "ask": bool(j.ask), "events": j.events, "age": 0, "files": j.read_files() or w.get("files", [])}
         return msg
 
     def _note_events(self, clean, on_card) -> str:

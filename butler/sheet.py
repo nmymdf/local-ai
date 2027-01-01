@@ -22,6 +22,7 @@ class T:
     """一張表。src 是每一列從哪個檔案來的（檔案清單才有）。"""
     def __init__(self, cols, rows, name="", src=None, notes=()):
         self.cols, self.rows, self.name, self.src, self.notes = list(cols), [list(r) for r in rows], name, src, list(notes)
+        self.full = None                                          # 拿掉幾欄之前的那張，列一樣多：看不到的欄位還可以用來挑、用來排
 
     def col(self, name) -> int:
         """他說的欄名不一定一字不差。"""
@@ -33,7 +34,9 @@ class T:
         raise Stuck(f"表裡沒有「{name}」這一欄，只有：{'、'.join(map(str, self.cols))}")
 
     def take(self, ids, notes=()):
-        return T(self.cols, [self.rows[i] for i in ids], self.name, [self.src[i] for i in ids] if self.src else None, [*self.notes, *notes])
+        r = T(self.cols, [self.rows[i] for i in ids], self.name, [self.src[i] for i in ids] if self.src else None, [*self.notes, *notes])
+        r.full = self.full.take(ids) if self.full else None
+        return r
 
     def lines(self, most=12) -> str:
         """給人看的樣子。"""
@@ -410,4 +413,6 @@ def match(a, b, ca, cb, keep) -> T:
 
 def pick(t, columns) -> T:
     ids = list(dict.fromkeys(t.col(c) for c in columns))
-    return T([t.cols[i] for i in ids], [[r[i] for i in ids] for r in t.rows], t.name, t.src, t.notes)
+    r = T([t.cols[i] for i in ids], [[r[i] for i in ids] for r in t.rows], t.name, t.src, t.notes)
+    r.full = t.full or t
+    return r

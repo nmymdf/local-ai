@@ -196,7 +196,7 @@ class Job:
             out.append(f"[{i}] {r['name']}：{what}")
         if 0 in self.vals:
             v = self.vals[0]
-            out.append("第 0 步（剛才做好的）：" + (f"表格，{len(v.rows)} 列，欄位：{'、'.join(map(str, v.cols))}" if isinstance(v, T) else "文字：" + v.text[:80].replace("\n", " ")))
+            out.append("第 0 步（剛才做好的）：" + (f"表格，{len(v.rows)} 列，欄位：{'、'.join(map(str, v.cols))}" + (f"（看不到但還可以用來篩選、排序的：{'、'.join(h)}）" if v.full and (h := [str(c) for c in v.full.cols if not _has(v, c)]) else "") if isinstance(v, T) else "文字：" + v.text[:80].replace("\n", " ")))
         return "\n".join(out) or "（沒有）"
 
     def think(self, trouble="") -> list[dict]:
@@ -251,6 +251,8 @@ class Job:
             self.plan = [{"do": "排進行事曆", "from": 0, "day_column": "日期", "title_column": "事情"}]
         elif isinstance(self.vals.get(0), T) and re.search(r"(再|還|多|幫我)?(加|補|多)(上|進)?(去)?(一|兩|二|三|幾)?(筆|列|項|個)|(再|還要|也)(加|補)上?", self.user) and _pairs(self.user) and not re.search(r"欄|乘|除|減", self.user):
             self.plan = [{"do": "加列", "from": 0}]
+        elif len(p := _pairs(self.user)) > 1 and len(p) == len(re.findall(r"\d[\d,.]*", self.user)) and re.search(r"表|總共|加總|合計", self.user) and not re.search(r"平均|每(個|人)|分攤|均分|折|乘|稅|排", self.user):          # 「我買菜 350、坐車 120，列成表算總共」：不用想
+            self.plan = mend([{"do": "用他說的", "columns": ["項目", "金額"], "rows": [["", ""]]}], self.files, False, self.user)
         elif best := self._best():
             self.plan = best
         elif 0 in self.vals and (m := _SAVE.fullmatch(self.user.strip())):             # 「存成 Excel，檔名叫台北同學」：就是剛才那份，不用想
@@ -291,7 +293,7 @@ class Job:
                 return "你按了停止"
             self.step(f"第 {i} 步，共 {len(self.plan)} 步：{s['do']}")
             try:
-                v = getattr(self, "_" + NAMES[s["do"]])(s)
+                v = self._behind(s, getattr(self, "_" + NAMES[s["do"]]))
             except Stuck as e:
                 return str(e)
             except (OSError, ValueError, KeyError, IndexError) as e:
@@ -302,6 +304,23 @@ class Job:
             if isinstance(v, T):
                 self.notes += [n for n in v.notes if n not in self.notes]
         return ""
+
+    def _behind(self, s, act):
+        """「拿掉住址那一欄」之後說「只留台北市的」：住址看不到了，還是可以用它來挑，挑完一樣不顯示。"""
+        n = s.get("from", 0) if s["do"] in ("篩選", "排序") else None
+        t = self.vals.get(n if n in self.vals else max(self.vals, default=0)) if n is not None else None
+        c = s.get("column", "")
+        if not isinstance(t, T) or not t.full or _has(t, c) or not _has(t.full, c) or any(isinstance(v, T) and _has(v, c) for v in self.vals.values()):
+            return act(s)
+        n = next(k for k, v in self.vals.items() if v is t)
+        self.vals[n] = t.full
+        try:
+            full = act(s)
+        finally:
+            self.vals[n] = t
+        r = sheet.pick(full, t.cols)
+        r.full = full
+        return r
 
     def _with(self, n, col) -> T:
         """小模型常把「從第幾步」寫錯：那張表沒有這一欄，就用最近一張有的。"""
@@ -639,6 +658,8 @@ class Job:
         t = self._of(s["from"], T)
         if not all(_has(t, c) for c in s["columns"]):                    # 前一步才加的欄位，步驟卻寫成更前面那張
             t = next((v for k, v in sorted(self.vals.items(), reverse=True) if isinstance(v, T) and all(_has(v, c) for c in s["columns"])), t)
+        if t.full and not all(_has(t, c) for c in s["columns"]) and any(_has(t, c) for c in s["columns"]):             # 已經拿掉的欄位，不要又帶回來
+            return sheet.pick(t, [c for c in s["columns"] if _has(t, c)])
         return sheet.pick(t, s["columns"])
 
     def _write(self, s):
