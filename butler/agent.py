@@ -795,7 +795,7 @@ class Agent:
         text = re.sub(r"(?m)^[ \t]*[・\-*•]?[ \t]*\[ ?\] *", "□ ", hands.body(text))
         if self._art and not rows and self._art.points and self._art.head[:20] in text and self._art.points[0][0] in text:
             text = re.sub(r"\n*想核對的話，跟我說「[^」]*」。", "", text) + "\n\n" + self._art.sources()       # 存成檔案的摘要，附上每一點的原文
-            asked = self._art.name + " 摘要"
+            asked = re.sub(r"\.(docx?|pdf|txt|md|rtf|odt)$", "", self._art.name, flags=re.I) + " 摘要"
         if not rows and not text:
             return "還沒有可以存的內容。先跟我說要寫什麼。"
         title = asked if asked.endswith("_改過") else re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|(?<!申)請(?!假|款|客|問卷)", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())
