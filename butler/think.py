@@ -455,7 +455,8 @@ _EVERY = (("每年", re.compile(r"年繳|年費|每年|一年.{0,4}(費|元)")),
 
 def outlay(db, user) -> tuple[str, list] | None:
     """「我一年的固定支出有哪些」：把文件裡寫了每年、每月金額的那幾行全部列出來。小模型只會看到第一種就停。"""
-    if not _REGULAR.search(user) or not re.search(r"哪些|什麼|列|多少|整理|算", user) or len(user) > 30 or re.search(r"怎麼|如何|建議|應該|省|記住|平均|一般人|他|她", user) or not inside.ready(db):
+    ins = re.fullmatch(r"(小管家)?[，, ]*(幫我|請|麻煩)*(算|看|查)?(一下|看看)?(我(們|家)?)?(的)?(每年|一年|全年)(的)?(要繳|要付|付|繳|花)?(的)?(保險費?|保費)(要|是|總共|一共|全部|加起來|總和|合計|花|繳|付)*(多少|總額|合計)?(錢)?[？?。！! ]*", user)
+    if not ins and (not _REGULAR.search(user) or not re.search(r"哪些|什麼|列|多少|整理|算", user) or len(user) > 30 or re.search(r"怎麼|如何|建議|應該|省|記住|平均|一般人|他|她", user)) or not inside.ready(db):
         return None
     q = " OR ".join(inside._phrase(w) for w in ("年繳", "年費", "每年", "月繳", "月費", "每月", "每個月", "月租", "管理費", "停車費", "應繳金額", "應繳總額", "本期應繳"))
     got, files, seen = {k: [] for k, _ in _EVERY}, {}, set()
@@ -470,6 +471,13 @@ def outlay(db, user) -> tuple[str, list] | None:
             files[f["id"]] = f
     if not files:
         return None
+    if ins:                                                # 「每年保險費總共多少」：抄出來的由程式加
+        rows = [(f, s, int(m[1].replace(",", ""))) for f, s in got["每年"] if re.search(r"保險|保單|保費", f["name"] + s) and (m := re.search(r"(\d[\d,]*)\s*元", s)) and len(re.findall(r"\d[\d,]*\s*元", s)) == 1]
+        if not rows:
+            return None
+        fs = list({f["id"]: f for f, *_ in rows}.values())
+        return (f"每年保險費總共 {sum(n for *_, n in rows):,} 元：\n" + "\n".join(f"・{os.path.splitext(f['name'])[0][:24]}　{n:,} 元" for f, _, n in rows) + "\n只算得到文件裡有寫年繳金額的保單，沒有存進電腦的我看不到。",
+                [{"type": "files", "total": len(fs), "bytes": sum(f["size"] for f in fs), "rows": [dict(f) for f in fs[:50]]}])
     out = ["我把文件裡寫到固定金額的地方都列出來了："]
     for k, rows in got.items():
         if rows:

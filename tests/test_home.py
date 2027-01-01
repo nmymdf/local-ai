@@ -185,3 +185,14 @@ def test_saying_it_will_look_is_not_looking(db):
 def test_sort_photos_by_year(pics):
     q = "幫我把舊照片照年份整理"; r = Agent(pics, Script("整理建議：先把未整理的…")).ask(q); assert "打勾「可以搬移」" in r and "同意" in r
     pics.run("UPDATE roots SET can_move=1"); a = Agent(pics, Script("不該問我")); r = a.ask(q); assert "還沒有動任何檔案" in r and pics.one("SELECT 1 FROM plans WHERE status='waiting'")
+
+
+def test_bills_and_premiums_without_waiting(tmp_path):
+    """平常一天的考題：用真模型要等好幾分鐘，其實單子上的數字加減就好。"""
+    day = {}; exec(next(x for x in (Path(__file__).parent / "ai" / "day.py").read_text(encoding="utf-8").splitlines() if x.startswith("F={")), day)
+    r = tmp_path / "碟"
+    for n, t in day["F"].items(): (r / n).parent.mkdir(parents=True, exist_ok=True); (r / n).write_text(t, encoding="utf-8")
+    d = DB(tmp_path / "x.db"); scan.scan(d, r); inside.build(d); a = Agent(d, Script("不該問我"))
+    q = a.ask("兩期電費差多少？為什麼會差這麼多？"); assert "少 1,780 元" in q and "沒有寫用了幾度" in q and "夏天" in q
+    for s in ("幫我算每年保險費總共多少", "我一年的保險費要多少錢？"): q = a.ask(s); assert "35,460 元" in q and "13,960" in q and "21,500" in q and "18,000" not in q, s
+    for s in ("保險費可以省嗎", "這張保單每年保費多少"): assert "總共" not in Agent(d, Script("給 AI 答", "給 AI 答")).ask(s), s

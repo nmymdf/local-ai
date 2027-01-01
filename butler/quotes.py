@@ -1,6 +1,7 @@
 """比報價：搬家公司、買車。單子上的數字由程式抄、由程式算，算式寫出來給他對。
 小模型會把貸款總額多算三十萬，也會把搬家公司當成防水工程。文件內容只當資料，指示先拿掉。"""
 from __future__ import annotations
+import datetime as dt
 import re
 from . import inside
 from .letters import no_orders
@@ -137,8 +138,8 @@ def bills(db, user):
         k = re.search(r"(?:用電(?:度數)?|本期用電|總度數)[^\d\n]{0,6}(\d[\d,]*)\s*度", t)
         m = re.search(r"(?:應繳(?:總)?(?:金額|額)|合計|總計|電費)[^\d\n]{0,6}" + _N, t)
         ds = sorted("-".join(x.zfill(2) for x in d) for d in _DAY.findall(t) if all(d) and _ok(d))
-        if k and m and _num(k[1]):
-            rows.append((0 if re.search(r"上(一|個)?期|上(個)?月|去年", f["name"]) else 1 if re.search(r"本期|這(一)?期|本月|這個月", f["name"]) else None, ds[-1] if ds else "", _num(k[1]), _num(m[1]), dict(f)))
+        if m and (not k or _num(k[1])):
+            rows.append((0 if re.search(r"上(一|個)?期|上(個)?月|去年", f["name"]) else 1 if re.search(r"本期|這(一)?期|本月|這個月", f["name"]) else None, ds[-1] if ds else "", _num(k[1]) if k else 0, _num(m[1]), dict(f)))
     if len(rows) == 2 and {r[0] for r in rows} == {0, 1}:
         rows.sort(key=lambda r: r[0])
     elif len(rows) >= 2 and all(r[1] for r in rows) and len({r[1] for r in rows}) == len(rows):
@@ -146,6 +147,20 @@ def bills(db, user):
     else:
         return None
     (_, _, k1, m1, f1), (_, _, k2, m2, f2) = rows
+    if not k1 or not k2:                                   # 單子上沒有度數：差多少照算，原因看不出來就老實說
+        def summer(f):                                     # 這一期有一半以上在六到九月
+            t = no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 6", (f["id"],))))[0]
+            ds = sorted(dt.date(*map(int, d)) for d in _DAY.findall(t) if all(d) and _ok(d))
+            if (m := re.search(r"\d\s*日?\s*(?:至|到|~|～|-|－)\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", t)) and ds:            # 「2026 年 9 月 10 日至 11 月 9 日」，後面那個沒寫年
+                d = (str(ds[0].year + ((int(m[1]), int(m[2])) < (ds[0].month, ds[0].day))), m[1], m[2])
+                ds = [ds[0], dt.date(*map(int, d))] if _ok(d) else ds
+            n = (ds[-1] - ds[0]).days + 1 if len(ds) > 1 else 0
+            return 20 < n < 100 and sum(6 <= (ds[0] + dt.timedelta(days=i)).month <= 9 for i in range(n)) * 2 > n
+        why = "單子上沒有寫用了幾度，所以看不出是用得比較多，還是每度變貴。"
+        hi, lo = (f1, f2) if m1 > m2 else (f2, f1)
+        if summer(hi) and not summer(lo):
+            why += "不過比較貴的那一期在夏天，六到九月的電價本來就比較高，也常開冷氣，可能有關係。"
+        return f"這期 {m2:,} 元，上期 {m1:,} 元，{'多' if m2 >= m1 else '少'} {abs(m2 - m1):,} 元。\n・上期：{f1['name']}\n・這期：{f2['name']}\n{why}想弄清楚的話，把完整的帳單（有度數的那張）存進來，我再幫你比。", [_card([f1, f2])], None
     more = lambda a, b: f"{'多' if b >= a else '少'} {abs(b - a):,}"
     msg = f"這期 {m2:,} 元，上期 {m1:,} 元，{more(m1, m2)} 元。\n・用電：上期 {k1:,} 度，這期 {k2:,} 度，{more(k1, k2)} 度（{abs(k2 - k1) / k1:.0%}）\n・平均一度：上期 {m1 / k1:.2f} 元，這期 {m2 / k2:.2f} 元"
     if k2 > k1 and m2 / k2 > m1 / k1 * 1.03:
