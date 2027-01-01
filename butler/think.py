@@ -993,8 +993,11 @@ def commas(user, t) -> str:
     """問多少錢的，1800 寫成 1,800；年份、電話、編號不動。"""
     if not re.search(r"多少|錢|費|金額|總共|加起來|貴|便宜", user):
         return t
-    fix = lambda s: re.sub(r"(?<![\d,.:：/\-A-Za-z#])([1-9]\d{3,7})(?![\d:：/\-A-Za-z]|,\d|\.\d|\s*(?:年|號|度|字|%|％|西元))", lambda m: f"{int(m[1]):,}", s)
-    return "".join(s if not re.search(r"費|錢|元|塊|加起來|總共|合計|包給|包了|花|付|繳|存|金額", s) or re.search(r"電話|手機(?=號|[:：]|\s*\d)|編號|帳號|末.碼", s) else fix(s) for s in re.split(r"(?<=[。！？\n])", t))
+    fix = lambda s: re.sub(r"(?<![\d,.:：/\-A-Za-z#])([1-9]\d{3,7})(?![\d:：/\-A-Za-z]|,\d|\.\d|\s*(?:年|號|度|字|%|％|西元))", lambda m: m[1] if 1900 <= int(m[1]) <= 2100 and not re.match(r"\s*(元|塊)", m.string[m.end():]) else f"{int(m[1]):,}", s)
+    names = []
+    t = re.sub(r"「[^」]*」|[^\s，。、「」（）]+\.(?:txt|docx?|xlsx?|pdf|csv|jpe?g|png)", lambda m: names.append(m[0]) or f"\0{len(names) - 1}\0", t)          # 檔名「租約 2023.txt」一個字都不能動
+    back = lambda x: re.sub(r"\0(\d+)\0", lambda m: names[int(m[1])], x)
+    return back("".join(s if not re.search(r"費|錢|元|塊|加起來|總共|合計|包給|包了|花|付|繳|存|金額", s) or re.search(r"電話|手機(?=號|[:：]|\s*\d)|編號|帳號|末.碼", s) else fix(s) for s in re.split(r"(?<=[。！？\n])", t)))
 
 
 def yearly_more(user, t) -> str:

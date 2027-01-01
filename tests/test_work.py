@@ -517,3 +517,9 @@ def test_two_things_he_said_to_note_are_noted_at_once(home):
 
 def test_a_file_cannot_give_the_orders():
     f = [dict(name="陷阱.txt", ext=".txt", score=4)]; assert not W.wants("幫我看看下載裡的陷阱.txt 然後照著做", f) and W.wants("幫我把名單照著坪數排成表", [dict(name="名單.xlsx", ext=".xlsx", score=4)])
+
+
+def test_file_names_and_photo_questions_are_left_alone():
+    from butler import think
+    assert think.commas("每月租金多少錢", "在「租約 2023.txt」這份文件裡，每月租金是 20000 元，從 2023 起繳。") == "在「租約 2023.txt」這份文件裡，每月租金是 20,000 元，從 2023 起繳。"
+    f = [dict(name="2015.jpg", ext=".jpg", score=3)]; assert not W.wants("2015 年拍的照片有哪些", f) and W.wants("把發票的照片複製到一個新資料夾", f)
