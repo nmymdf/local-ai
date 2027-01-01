@@ -549,3 +549,10 @@ def test_totals_of_two_tables_are_not_left_blank():
     p = [{"do": "讀表格", "files": [1], "columns": []}, {"do": "讀表格", "files": [2], "columns": []}, s(1), s(3), {"do": "寫", "from": [4, 5], "what": "兩個總額各是多少"}]
     assert [(x["do"], x["from"]) for x in W.mend(p, f, False, "收到的禮金和送出的禮金各是多少")[2:]] == [("統計", 1), ("統計", 2)]
     assert W.mend(p, f, False, "把收到和送出的禮金寫成一段說明")[-1]["from"] == [3, 4]
+
+
+@pytest.mark.parametrize("a,b", [("[同學A姓名]", "[同學B姓名]"), ("＿＿＿＿", "＿＿＿＿"), ("【姓名1】", "【姓名2】")])
+def test_one_blessing_each_gets_the_names(a, b):
+    t = W.T(["姓名", "生日"], [["林小美", "1958/1/5"], ["吳文雄", "1957/1/20"]]); s = "祝您生日快樂，平安喜樂！"
+    assert W._each(f"{a} {s}\n{b} {s}", [t]) == f"林小美 {s}\n吳文雄 {s}"
+    assert W._each("林小美，生日快樂！\n吳文雄，生日快樂！", [t]) == "林小美，生日快樂！\n吳文雄，生日快樂！"
