@@ -537,3 +537,7 @@ def test_letter_has_no_blank_deadline(tmp_path):
     class E:
         def chat(s, *a, **k): return {"text": "陳小姐您好：\n租約快到期了，如果想續約，歡迎在〔日期〕前與我聯繫。見面時間〔時間〕再約。\nArchie 敬上", "calls": [], "cut": False}
     r = Agent(DB(tmp_path / "x.db"), E()).ask("幫我寫一封信給陳小姐，提醒她續約"); assert "歡迎與我聯繫" in r and "〔時間〕再約" in r, r
+
+
+def test_a_message_he_already_worded_needs_no_papers():
+    f = [dict(name="出院通知.txt", ext=".txt", score=3)]; assert not W.wants("幫我寫一段話在家族群組說媽媽出院了，謝謝大家關心", f) and W.wants("幫名單上每個人寫一句祝福的訊息，謝謝他們", [dict(name="名單.xlsx", ext=".xlsx", score=3)])
