@@ -62,6 +62,7 @@ class Result:
     vram_used: int = 0             # 整張卡用掉多少（含 Windows 自己用的）
     vram_model: int = 0            # 其中模型用掉多少
     layers: str = ""
+    ram: int = 0                   # 引擎最多用掉多少記憶體（MB）
     engine: str = ""
     on_gpu: bool = False
     note: list[str] = field(default_factory=list)
@@ -116,6 +117,19 @@ def free_ram() -> int:
         ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
         return m.b >> 20
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES") >> 20
+
+
+def peak_ram(proc) -> int:
+    """這個程式最多佔了多少記憶體（MB），含讀進來的模型。"""
+    if os.name != "nt" or proc is None:
+        return 0
+    import ctypes
+    class C(ctypes.Structure):
+        _fields_ = [("cb", ctypes.c_ulong), ("faults", ctypes.c_ulong), *[(x, ctypes.c_size_t) for x in ("peak", "now", "a", "b", "c", "d", "page", "peakpage")]]
+    c = C()
+    c.cb = ctypes.sizeof(C)
+    ok = ctypes.windll.kernel32.K32GetProcessMemoryInfo(ctypes.c_void_p(int(proc._handle)), ctypes.byref(c), c.cb)
+    return c.peak >> 20 if ok else 0
 
 
 def look(base: Path) -> tuple[PC, hardware.Choice]:
@@ -252,6 +266,7 @@ class Test:
                 step(3, r.rate)
                 r.first_long, _, _, t = self.engine.ask(long_text(), 24, stop=stop)
                 r.long_tokens, r.read = t.get("prompt_n") or 0, t.get("prompt_per_second") or 0
+            r.ram = peak_ram(self.engine.proc)
             if r.on_gpu:
                 r.vram_model, r.layers = from_log(self.engine.log, c.gpu.dev)
                 if w.top:
@@ -263,7 +278,7 @@ class Test:
         finally:
             if self.engine:
                 self.engine.close()
-        if pc.free < 7000:
+        if (pc.free << 20) < self.model.stat().st_size + (2 << 30):
             r.note.append("量的時候電腦空著的記憶體不多，關掉其他程式再量可能會快一點")
         return r
 
@@ -309,6 +324,15 @@ def card(pc: PC) -> str:
     return f"{pc.gpu}，共 {pc.vram:,} MB" if pc.gpu else "沒有找到"
 
 
+def ram_line(r: Result) -> str:
+    return f"{r.ram / 1024:.1f} GB，電腦共 {gb(r.pc.ram)}" if r.ram else ""
+
+
+def tight(free, size) -> str:
+    """開始前的提醒：空著的記憶體放不放得下。"""
+    return f"現在空著的記憶體只有 {gb(free)}，這個模型大約要 {size / 1e9:.0f} GB。請先關掉其他程式，不然會很慢或開不起來。" if (free << 20) < size + (2 << 30) else ""
+
+
 def report(tests) -> str:
     """按「複製結果」複製的內容。tests：[(名稱, 檔名, 結果)]。不放資料夾位置，免得帶到名字。"""
     pc = tests[-1][2].pc
@@ -318,5 +342,6 @@ def report(tests) -> str:
         out += ["", f"【{name}】{Path(file).name}", *(f"{a}：{b}" for a, b in zip(LABELS, cells(r)))]
         out.append(f"細項：載入後第一題 {r.wake:.1f} 秒，寫 {r.tokens:.2f} token/s，讀 {r.read:.1f} token/s，長資料 {r.long_tokens:,} token，寫了 {r.chars} 個字，"
                    f"開始時記憶體空著 {gb(r.pc.free)}" + (f"，放進顯示卡 {r.layers} 層" if r.layers else "") + (f"，其中模型用掉 {r.vram_model:,} MB" if r.vram_model else "") + f"，引擎 {r.engine}")
+        out += [f"執行時用掉的記憶體：{ram_line(r)}"] if r.ram else []
         out += r.note
     return "\n".join([*out, "", f"【{OLD_NAME}】", *(f"{a}：{b}" for a, b in zip(LABELS, OLD))])

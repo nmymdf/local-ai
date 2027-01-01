@@ -19,12 +19,12 @@ class Pick(Model):
 
 
 MODELS = [
-    Pick("Gemma 4 12B", "先測這個", "Google 出的，小管家想換的就是它", 6_975_879_296, "gemma-4-12B-it-qat-q4_0-gguf", "gemma-4-12b-it-qat-q4_0.gguf",
+    Pick("Gemma 4 26B", "先測這個", "最聰明，每次只動用一小部分。會用掉大約 14 GB 記憶體", 14_439_363_584, "gemma-4-26B-A4B-it-qat-q4_0-gguf", "gemma-4-26B_q4_0-it.gguf",
+         "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d"),
+    Pick("Gemma 4 12B", "也測一下", "用來和 26B 對照", 6_975_879_296, "gemma-4-12B-it-qat-q4_0-gguf", "gemma-4-12b-it-qat-q4_0.gguf",
          "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"),
     Pick("Gemma 4 E4B", "可以不測", "比較小，應該比較快，但沒那麼聰明", 5_154_941_280, "gemma-4-E4B-it-qat-q4_0-gguf", "gemma-4-E4B_q4_0-it.gguf",
          "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"),
-    Pick("Gemma 4 26B", "可以不測", "最聰明，每次只動用一小部分，可能不會比 12B 慢", 14_439_363_584, "gemma-4-26B-A4B-it-qat-q4_0-gguf", "gemma-4-26B_q4_0-it.gguf",
-         "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d"),
 ]
 
 

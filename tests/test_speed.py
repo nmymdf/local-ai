@@ -14,10 +14,10 @@ def gguf(p, size=N, head=b"GGUF"):
 
 
 def test_models_are_official_google_files():
-    assert [m.short for m in finder.MODELS] == ["Gemma 4 12B", "Gemma 4 E4B", "Gemma 4 26B"]
+    assert [m.short for m in finder.MODELS] == ["Gemma 4 26B", "Gemma 4 12B", "Gemma 4 E4B"]
     for m in finder.MODELS:
         assert m.url.startswith("https://huggingface.co/google/") and m.url.endswith(m.file) and len(m.sha256) == 64 and m.size >> 20 == m.mib
-    assert [m.gb for m in finder.MODELS] == ["6.98 GB", "5.15 GB", "14.44 GB"]
+    assert [m.gb for m in finder.MODELS] == ["14.44 GB", "6.98 GB", "5.15 GB"]
 
 
 def test_wrong_files_are_refused(tmp_path):

@@ -14,30 +14,58 @@ env:
   HF: https://huggingface.co
   M12: google/gemma-4-12B-it-qat-q4_0-gguf/resolve/main/gemma-4-12b-it-qat-q4_0.gguf
   S12: 93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b
-  ME4: google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/main/gemma-4-E4B_q4_0-it.gguf
-  SE4: 676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee
   M26: google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/main/gemma-4-26B_q4_0-it.gguf
   S26: 3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d
-  MQ: unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf
-  SQ: 03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8
 jobs:
-  measure:                  # 同一台機器上，Gemma 和千問輪流量
+  screens:
     runs-on: windows-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix: { set: ["12 E4 Q", "26"] }
-    continue-on-error: ${{ matrix.set == '26' }}      # 雲端只有 16GB 記憶體，26B 可能放不下
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - run: pip install pyside6 pytest
+      - shell: bash
+        run: mkdir -p shots && SPEED_SHOTS=shots python -m pytest -q tests/test_speed.py tests/test_speed_ui.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pyside6 pyinstaller
       - env: { GH_TOKEN: "${{ github.token }}" }
         shell: bash
         run: echo $ENGINE > tools/engine_version.txt && python tools/get_engine.py base/engine
-      - name: Real models
+      - name: Package
         shell: bash
         run: |
-          mkdir -p m; L=""
-          for k in ${{ matrix.set }}; do u=M$k; s=S$k; f=m/$(basename ${!u}); curl -sSfL -o $f "$HF/${!u}"; echo "${!s}  $f" | sha256sum -c; L="$L $f"; done
-          python tests/real_speed.py base $L
+          pyinstaller --noconfirm SpeedTest.spec
+          D=dist/AI測速; cp -r base/engine $D/engine; cp speedtest/先看這裡.txt $D/
+          for f in msvcp140 vcruntime140 vcruntime140_1; do [ -f $D/engine/vulkan/$f.dll ] || cp /c/Windows/System32/$f.dll $D/engine/vulkan/; done
+          rm -rf $D/_internal/PySide6/{Qt6Quick*.dll,Qt6Qml*.dll,Qt6Pdf*.dll,Qt6VirtualKeyboard*.dll,Qt6Network.dll,opengl32sw.dll,qml,translations}
+          du -sh $D
+      - name: Models into Downloads
+        shell: bash
+        run: |
+          D="$USERPROFILE/Downloads"; mkdir -p "$D" shots; df -h /c | tail -1
+          for k in 26 12; do u=M$k; s=S$k; f="$D/$(basename ${!u})"; curl -sSfL -o "$f" "$HF/${!u}"; echo "${!s} *$f" | sha256sum -c; done
+      - name: Packaged exe measures both models and closes
+        shell: pwsh
+        run: |
+          $env:SPEED_SELFTEST = "$pwd\shots"
+          $p = Start-Process "dist\AI測速\AI測速.exe" -PassThru
+          if (-not $p.WaitForExit(2400000)) { $p.Kill(); throw "exe 沒有自己結束" }
+          Get-Content shots\report.txt -Encoding utf8
+          if ($p.ExitCode -ne 0) { throw "exe 自我測試失敗" }
+          Start-Sleep 2
+          if (Get-Process llama-server -ErrorAction SilentlyContinue) { throw "AI 引擎沒有關掉" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: exe-shots, path: shots }
+      - uses: actions/upload-artifact@v4
+        with: { name: AI-speedtest, path: dist, compression-level: 9 }
