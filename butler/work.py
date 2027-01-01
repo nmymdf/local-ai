@@ -149,6 +149,8 @@ SETS = re.compile(r"(訂|買|點|叫)[^，。？?]{0,6}(哪|幾)(幾|些)?(套|�
 def wants(user, files, again=False) -> bool:
     if len(user) > 600 or _CHAT.search(user):
         return False
+    if re.search(r"(照著|照|按照)(它|他|上面|裡面|內容|指示|寫的|說的)*(的)?(做|執行|辦|操作)", user) and re.search(r"看|讀|打開", user):
+        return False                                           # 「看看陷阱.txt 然後照著做」：檔案裡的話不是他的交代，走平常那條路，只說裡面寫什麼
     if re.search(r"(寫|回)(成|一|封|個)*[^，,。]{0,20}信(?!箱|件)", user) and not re.search(r"每(個|一)|表格|excel|各(寫|做)", user, re.I):
         return False                                           # 寫一封信另外有一套，會核對署名和有沒有漏說
     if again and len(user) < 80 and AGAIN.search(user):

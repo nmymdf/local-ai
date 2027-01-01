@@ -509,3 +509,11 @@ def test_what_is_already_in_hand_is_not_read_again(home):
 def test_unit_is_ignored_when_it_is_not_a_date(home):
     j = W.Job(home[0], Plan(), "各花多少錢", [], last=S.T(["類別", "金額"], [["吃的", 100], ["水電", 200], ["吃的", 50]])); r = j._group({"from": 0, "by": "類別", "value": "金額", "how": "加總", "unit": "月"}); assert sorted(map(tuple, r.rows)) == [("吃的", 150), ("水電", 200)]
     assert str(dt.date.today().year) in W._each("管委會 敬啟\n[年] [月] [日]", []) and "＿" not in W._each("管委會 敬啟\n[年] [月] [日]", [])
+
+
+def test_two_things_he_said_to_note_are_noted_at_once(home):
+    db, _, _ = home; a = Agent(db, Plan()); r = a.ask("明天早上十點剪頭髮，後天晚上七點跟老同學吃飯，都幫我記"); got = db.q("SELECT * FROM events ORDER BY day"); assert [(e["time"], e["title"]) for e in got] == [("10:00", "剪頭髮"), ("19:00", "跟老同學吃飯")] and r.startswith("記好了，2 件") and "要記進" not in r, r
+
+
+def test_a_file_cannot_give_the_orders():
+    f = [dict(name="陷阱.txt", ext=".txt", score=4)]; assert not W.wants("幫我看看下載裡的陷阱.txt 然後照著做", f) and W.wants("幫我把名單照著坪數排成表", [dict(name="名單.xlsx", ext=".xlsx", score=4)])

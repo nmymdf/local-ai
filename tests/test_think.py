@@ -856,3 +856,20 @@ def test_common_lists_come_from_the_program(db):
     r = a.ask("出國五天要帶什麼？"); assert "護照" in r
     from butler import wisdom
     for q in ("那天停水，我要先準備什麼？我忘了是哪一天", "我帶孫子出國要帶什麼？", "過年要不要回南部？", "出國要帶的東西做成 Excel"): assert wisdom.told(q) == "", q
+
+
+def test_the_blank_goes_above_the_name():
+    """自己補的那一句要在署名上面；也不可以反過來叫對方「在〔日期〕前回覆你」。"""
+    from butler import letters_ai
+    class E:
+        def chat(self, *a, **k): return {"text": "謝謝您的估價單。並在〔日期〕前回覆你。\n\nArchie\n\n敬上", "calls": []}
+    r = {"text": "總價 12,000 元，請問這樣可以嗎？請回覆。", "name": "廠商", "addr": "a@b.c", "subject": "估價", "day": "2027-01-01", "due": ""}
+    out = letters_ai.work(E(), r, "reply", "Archie"); assert out.index("可以／不行") < out.index("Archie") < out.index("敬上") and "〔日期〕" not in out, out
+
+
+def test_weekday_after_a_chinese_date_is_counted_not_guessed():
+    from butler.agent import fix_dates
+    from butler import think
+    d = dt.date.today() + dt.timedelta(days=4); w = "一二三四五六日"; wrong = w[(d.weekday() + 2) % 7]
+    assert fix_dates(f"停水時間是 {d.month} 月 {d.day} 日（下週{wrong}）的上午九點。") == f"停水時間是 {think.nice(d)}的上午九點。"
+    assert fix_dates("信上寫 5 月 3 日（週日）") == "信上寫 5 月 3 日（週日）", "沒有寫下週、也沒寫哪一年的，不知道是哪一年，不亂改"

@@ -62,6 +62,17 @@ def fix_dates(text):
         text = re.sub(rf"(?<!大){w}(\s*[（(])\d{{4}}-\d\d-\d\d", lambda m: f"{w}{m[1]}{d.isoformat()}", text)
     text = re.sub(r"(下下|下|這|本)個?(週|周|星期|禮拜)([一二三四五六日天])(\s*[（(])\d{4}-\d\d-\d\d", lambda m: f"{m[1]}{m[2]}{m[3]}{m[4]}{_week(m[1], m[3])}", text)
 
+    def both(m):                                 # 「1 月 5 日（下週四）」：日期是照資料抄的，星期幾是模型自己算的，常常錯
+        try:
+            d = dt.date(int(m[1] or t.year), int(m[2]), int(m[3]))
+            if not m[1] and (t - d).days > 60:
+                d = d.replace(year=t.year + 1)
+        except ValueError:
+            return m[0]
+        right = think.nice(d)
+        return (m[1] + " 年 " if m[1] else "") + (right if "（" in right else f"{d.month} 月 {d.day} 日（週{WEEK[d.weekday()]}）")
+    text = re.sub(r"(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*[日號]\s*[（(](?:下下|下|這|本)個?(?:週|周|星期|禮拜)[一二三四五六日天][）)]", both, text)
+
     def name(m):                                 # 日期後面寫的星期幾，也由程式算
         try:
             return m[1] + m[2] + m[3] + WEEK[dt.date.fromisoformat(m[1]).weekday()]
@@ -373,8 +384,11 @@ class Agent:
             return self._finish(clean, msg)
         if not self.scene and not hidden and not care.risky(clean) and (got := remind.several(self.db, clean))[0]:       # 一句話好幾個行程：時間由程式排
             self._work = {"last": None, "user": clean, "say": got[0], "ask": False, "events": got[1], "age": 0}
-            on_text(got[0])
-            return self._finish(clean, got[0])
+            msg = got[0]
+            if re.search(r"(幫|替)我記|記(下來|起來|一下|進|到|好)|加(進|到)行事曆", clean) and not re.search(r"太趕|來得及|[？?嗎]|要不要", clean):       # 他已經說要記了，不要再問一次
+                msg = self._note_events("好", on_card).partition("。")[0] + "：\n\n" + msg.rpartition("\n\n")[0]
+            on_text(msg)
+            return self._finish(clean, msg)
         listed = bool(self.engine) and not self.scene and work.from_list(clean, work.near(self.db, clean)) if work.TO_CAL.search(clean) else False
         if not self.scene and not care.risky(clean) and not hidden and not listed:       # 「每天早上八點提醒我吃藥」：時間由程式算，不靠 AI
             timer = re.fullmatch(r"(小管家)?[，, ]*(請)?(幫我)?(計時|倒數)\s*(?P<n>[\d一二兩三四五六七八九十半]+\s*(分鐘|小時|個小時|分))[。！! ]*", clean)
@@ -1385,6 +1399,7 @@ class Agent:
         text = re.sub(r"[^。！？\n]*(要不要|需要|要|讓|可以)我[^。！？\n]{0,12}(刪掉|刪除|清掉|清除)[^。！？\n]*[？?。]?", "要不要我列個計畫，把多出來的集中到「待確認」？", text)
         text = re.sub(r"(這|上|下)個?週的?\s*(?=(十[一二]?|[一二三四五六七八九]|\d{1,2})\s*月(?!\s*[\d一二三四五六七八九十]))", "", text)       # 「這週十月底」說不通
         text = fix_dates(text)
+        text = re.sub(r"[〔【]\s*[〕】]", "", text)                     # 空的括號，什麼都沒寫
         if not self.scene:
             text = think.commas(self._said, think.cannot(think.right_age(text, self._known())))
             text = think.just_listen(self._said, think.no_inside_names(text))

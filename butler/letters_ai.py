@@ -49,12 +49,12 @@ def work(engine, r, what, name, stop=lambda: False, say="", on_text=lambda t: No
     t = scrub(tw(t).strip())[0]
     if what == "reply":
         t = re.sub(r"https?://\S+", "〔連結已拿掉〕", t)        # 不把信裡的連結帶進回信
-        t = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", t) if not re.search(r"(請|麻煩)[^。]{0,14}(前|內|之前)[^。]{0,8}(回覆|回信|告訴我|通知我|答覆)|(我|會)(會)?(盡快|儘快|再)回覆", s)).strip()       # 對方請他在某天前回，小模型常反過來催對方
+        t = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", t) if not re.search(r"(請|麻煩)[^。]{0,14}(前|內|之前)[^。]{0,8}(回覆|回信|告訴我|通知我|答覆)|(我|會)(會)?(盡快|儘快|再)回覆|在?〔(日期|時間)〕[^。]{0,3}前[^。]{0,4}回覆", s)).strip()       # 對方請他在某天前回，小模型常反過來催對方
         src = f"{r['subject']}\n{body}\n{say}"
         t = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", t) if not (re.search(r"期待您?你?們?的?(回覆|回音|答覆)|歡迎(您|你)?(再|隨時|們)*(提出|告訴|來信)", s) or twisted(s, src) or (m := re.search(r"付款(時間|方式|條件)|(條件|金額|價格).{0,6}調整|調整空間|折扣", s)) and m[0] not in src)).strip()       # 信裡沒談到的，不要替他扯進去
         t = only_his(t if say else plain_reply(not_for_him(t)), say)
         if not say and "〔" not in t and asks(body):               # 對方在等答案，草稿裡一定要有地方讓他填
-            t = re.sub(r"(\n*(此致|敬上|敬禮|祝|順頌)[^\n]*(\n.*)*)?$", lambda m: "\n關於這件事，我〔可以／不行〕。" + (m[0] or ""), t, count=1)
+            t = re.sub(r"(\n*(NAME|此致|敬上|敬禮|祝|順頌)[^\n]*(\n.*)*)?$".replace("NAME", rf"\n{re.escape(name or '我')}(?=\s*(敬上|上|$))"), lambda m: "\n關於這件事，我〔可以／不行〕。" + (m[0] or ""), t, count=1)
         if len(re.sub(r"\W", "", t)) < 12:                       # 加的話拿掉之後沒剩什麼，就給最簡單、不會錯的
             t = f"您好：\n來信收到了，謝謝。{say or '關於這件事，我〔可以／不行〕'}。\n\n{name}"
         return warn + t + "\n\n（這是草稿，我不會寄。看過、改過之後，自己貼到信箱裡寄。）" if t else "這封信我想不出怎麼回。"
