@@ -499,3 +499,13 @@ def test_month_and_name_written_another_way(home):
 
 def test_a_copied_column_is_not_added():
     got = W.mend([{"do": "讀表格", "files": [1], "columns": []}, {"do": "加欄", "from": 1, "name": "月份", "formula": "生日"}, {"do": "排序", "from": 2, "column": "月份", "order": "從小到大", "top": 0}], [dict(name="通訊錄.xlsx", ext=".xlsx", score=4)], False, "把通訊錄照生日月份排"); assert [x["do"] for x in got] == ["讀表格", "排序"] and got[1]["from"] == 1 and got[1]["column"] == "生日"
+
+
+def test_what_is_already_in_hand_is_not_read_again(home):
+    db, _, _ = home; a = Agent(db, e := Plan([{"do": "讀表格", "files": [1, 2, 3], "columns": ["店家", "總價（元）"]}, {"do": "加欄", "from": 1, "name": "九折", "formula": "總價（元）*0.9"}])); a._work = {"last": S.T(["店家", "總價（元）", "工期"], [["甲", 1000, 5]]), "user": "x", "say": "", "ask": False, "events": [], "age": 0}
+    r = a.ask("再加一欄，算每張打九折是多少"); assert "900" in r and "讀了" not in r and len(e.saw) == 1, r
+
+
+def test_unit_is_ignored_when_it_is_not_a_date(home):
+    j = W.Job(home[0], Plan(), "各花多少錢", [], last=S.T(["類別", "金額"], [["吃的", 100], ["水電", 200], ["吃的", 50]])); r = j._group({"from": 0, "by": "類別", "value": "金額", "how": "加總", "unit": "月"}); assert sorted(map(tuple, r.rows)) == [("吃的", 150), ("水電", 200)]
+    assert str(dt.date.today().year) in W._each("管委會 敬啟\n[年] [月] [日]", []) and "＿" not in W._each("管委會 敬啟\n[年] [月] [日]", [])

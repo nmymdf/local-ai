@@ -228,6 +228,13 @@ class Job:
         return [*([{"do": "統計", "from": 0, "by": "", "value": c, "how": "平均", "unit": ""}] if "平均" in self.user else []),
                 {"do": "排序", "from": 0, "column": c, "order": "從大到小" if m in "久長貴多高大晚慢新" else "從小到大", "top": 0}]
 
+    def _reuse(self, steps) -> list[dict]:
+        """「再加一欄」：要的欄位剛才那張表都有，就不要把檔案再讀一遍（在慢的電腦上，讀一張單子要十幾秒）。"""
+        t, x = self.vals.get(0), steps[0] if steps else {}
+        if not isinstance(t, T) or x.get("do") != "讀表格" or not x["columns"] or not REFER.search(self.user) or any(s["do"] in ("讀表格", "讀文章", "對照") for s in steps[1:]) or not all(_has(t, c) for c in x["columns"]):
+            return steps
+        return [{**s, **{k: [y - 1 if y > 0 else y for y in s[k]] if isinstance(s[k], list) else max(0, s[k] - 1) for k in ("from", "other") if k in s}} for s in steps[1:]] or steps
+
     def _limit(self, s):
         """「超過 140」：小模型有時在數字那一格寫一大串雜字，就用他話裡的那個數字。"""
         if s["op"][:2] in ("大於", "小於") and sheet.num(s["value"]) is None and not sheet.day(s["value"]) and not sheet.month(s["value"]):
@@ -268,6 +275,7 @@ class Job:
             self.plan = mend(self.think("\n\n他要的是一張表：請用「讀表格」，在 columns 寫好要有哪幾欄。"), self.files, 0 in self.vals, self.user) or self.plan
         if any(x["do"] == "套範本" for x in self.plan) and re.search(r"寫", self.user) and not re.search(r"範本|表單|表格|空格|填|套|每(個|一)?(人|戶|家|位)|各", self.user) and not self.stop():
             self.plan = mend(self.think("\n\n他要你寫，沒有要套範本：請用「寫」。"), self.files, 0 in self.vals, self.user) or self.plan
+        self.plan = self._reuse(self.plan)
         if not self.plan or self.stop():
             return None
         for again in (False, True):
@@ -590,6 +598,8 @@ class Job:
 
     def _group(self, s):
         t = self._with(s["from"], s["by"])
+        if s["unit"] and s["by"] and _has(t, s["by"]) and not any(sheet.day(r[t.col(s["by"])]) or sheet.month(r[t.col(s["by"])]) for r in t.rows):       # 依「類別」分，卻填了「按月」：那一欄不是日期
+            s = {**s, "unit": ""}
         if s["how"] == "加總" and _has(t, s["value"]) and not any(sheet.num(r[t.col(s["value"])]) is not None for r in t.rows) and re.search(r"幾(個|位)?人|幾(個|位|筆|項|張|家)|多少(個|位)?人", self.user):
             n = next((c for j, c in enumerate(t.cols) if re.search(r"人數|幾人", str(c)) and any(sheet.num(r[j]) is not None for r in t.rows)), None)          # 一個人報名兩位，要照人數加
             s = {**s, "value": str(n)} if n else {**s, "how": "幾筆"}
@@ -967,6 +977,7 @@ def _each(text, src) -> str:
     hole = re.compile(r"[\[【〔{]{1,2}\s*([\u4e00-\u9fff]{1,10})\s*[\]】〕}]{1,2}")
     if c := next((str(c) for t in src if isinstance(t, T) for c in t.cols if re.search(r"姓名|名字|稱呼", str(c))), ""):           # [同學姓名]、[對方名字]，說的都是名單上的姓名
         text = re.sub(r"[\[【〔{]{1,2}\s*[\u4e00-\u9fff]{0,6}(姓名|名字|大名)\s*[\]】〕}]{1,2}", f"[{c}]", text)
+    text = re.sub(r"[\[【〔{]{1,2}\s*年\s*[\]】〕}]{1,2}\s*年?\s*[\[【〔{]{1,2}\s*月\s*[\]】〕}]{1,2}\s*月?\s*[\[【〔{]{1,2}\s*日\s*[\]】〕}]{1,2}\s*日?", f"{dt.date.today():%Y} 年 {dt.date.today().month} 月 {dt.date.today().day} 日", text)          # 信末的 [年][月][日] 就是今天
     if not (names := hole.findall(text)):
         return text
     blank = lambda m: "＿＿＿＿"
