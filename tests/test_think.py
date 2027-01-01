@@ -893,3 +893,10 @@ def test_that_day_means_the_one_we_just_talked_about(tmp_path):
     from butler.db import DB
     a = Agent(DB(tmp_path / "x.db"), Script("那天是星期二。")); a.history = [{"role": "user", "content": "看牙醫那天想去找阿明"}, {"role": "assistant", "content": "好啊，1 月 5 日看完牙醫可以一起吃飯。"}]
     assert "星期二" in a.ask("那天是星期幾？") and "沒有記錄" in Agent(DB(tmp_path / "y.db"), Script("決定漲價。")).ask("那次會議決定了什麼？")
+
+
+def test_always_speaks_to_him_as_you(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    a = Agent(DB(tmp_path / "x.db"), Script("妳先陪著她，跟她說「妳好好休息」。")); r = a.ask("媽媽不太舒服"); assert "你先陪著她" in r and "「妳好好休息」" in r
+    assert "妳" in Agent(DB(tmp_path / "y.db"), Script("最近好嗎？大家都很想妳。")).ask("幫我寫一段話給女兒，說很想她")

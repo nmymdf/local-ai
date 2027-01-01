@@ -1501,6 +1501,8 @@ class Agent:
         if self.name and not self._letter and re.search(r"孫|他|她|小孩|孩子|兒子|女兒", self._said):       # 「這五題給 Archie 練」：練的是孫子
             text = re.sub(rf"(給|問|陪|教|讓)\s*{re.escape(self.name)}\s*(?=練|想|寫|做|看|算|試|聽|念)", lambda m: m[1] + ("她" if re.search(r"孫女|女兒|她", self._said) else "他"), text)
         text = think.note_still_fits(text)
+        if not self._letter and not re.search(r"寫|擬|翻|改|講|說給", self._said):
+            text = re.sub(r"妳(?![^「」]*」)", "你", text)              # 跟他說話一律用「你」，不猜性別；寫給別人的不動
         if not text:
             text = "查好了，結果在上面的卡片。" if last else "我沒聽懂，可以換個說法嗎？"
         show(text)
