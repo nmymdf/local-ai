@@ -1152,6 +1152,8 @@ class Agent:
         """問他自己以前的事（「上次會議決定了什麼」），而聊過的話和記得的事裡都沒有線索：這種時候小模型會編得很像真的。"""
         if self._advice or self._letter or not think.PAST.search(user) or re.search(r"你(剛|覺得|說|認為|建議)|剛剛|剛才|歷史|世界|台灣|新聞|戰爭|發明|為什麼", user):
             return False
+        if self.history and re.match(r"[，, ]*那(天|一天|次)(是|要|會)?(星期|禮拜|週|周|幾|哪|什麼時候|早上|下午)", user):
+            return False                                     # 「那天是星期幾」：接著剛才聊的那一天問，不是問以前的事
         s = re.sub(r"上一?次|上回|之前|那次|那天|當時|去年|前年|上個?月|昨天|前天|什麼|多少|哪些|[^\u4e00-\u9fff]", " ", user)
         ws = {w[i:i + 2] for w in s.split() for i in range(len(w) - 1)} - inside._COMMON
         known = "\n".join([*(m["content"] for m in self.history if m["role"] == "user"), *(r["text"] for r in self.db.q("SELECT text FROM memory"))])

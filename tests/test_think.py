@@ -886,3 +886,10 @@ def test_last_years_price_is_never_invented(tmp_path):
         a = Agent(db, Script(lie, look, last, last, last)); a.looked = 6
         a.history = [{"role": "user", "content": "車險保費多少"}, {"role": "assistant", "content": "保費是 23,800 元。"}]
         out = a.ask("比去年貴嗎？"); assert "22,500" not in out and "1,300" not in out and want in out, out
+
+
+def test_that_day_means_the_one_we_just_talked_about(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    a = Agent(DB(tmp_path / "x.db"), Script("那天是星期二。")); a.history = [{"role": "user", "content": "看牙醫那天想去找阿明"}, {"role": "assistant", "content": "好啊，1 月 5 日看完牙醫可以一起吃飯。"}]
+    assert "星期二" in a.ask("那天是星期幾？") and "沒有記錄" in Agent(DB(tmp_path / "y.db"), Script("決定漲價。")).ask("那次會議決定了什麼？")
