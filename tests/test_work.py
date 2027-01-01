@@ -523,3 +523,16 @@ def test_file_names_and_photo_questions_are_left_alone():
     from butler import think
     assert think.commas("每月租金多少錢", "在「租約 2023.txt」這份文件裡，每月租金是 20000 元，從 2023 起繳。") == "在「租約 2023.txt」這份文件裡，每月租金是 20,000 元，從 2023 起繳。"
     f = [dict(name="2015.jpg", ext=".jpg", score=3)]; assert not W.wants("2015 年拍的照片有哪些", f) and W.wants("把發票的照片複製到一個新資料夾", f)
+
+
+def test_one_question_about_one_paper_is_just_answered():
+    f = [dict(name="健檢報告 2025.txt", ext=".txt", score=3)]; assert not W.wants("幫我找去年的健檢報告，血糖多少？", f)
+    assert W.wants("幫我找兩年的健檢報告，把血糖列成表", f) and W.wants("幫我查一下禮金簿，誰最多？", [dict(name="禮金簿.xlsx", ext=".xlsx", score=3)])
+
+
+def test_letter_has_no_blank_deadline(tmp_path):
+    from butler.agent import Agent
+    from butler.db import DB
+    class E:
+        def chat(s, *a, **k): return {"text": "陳小姐您好：\n租約快到期了，如果想續約，歡迎在〔日期〕前與我聯繫。見面時間〔時間〕再約。\nArchie 敬上", "calls": [], "cut": False}
+    r = Agent(DB(tmp_path / "x.db"), E()).ask("幫我寫一封信給陳小姐，提醒她續約"); assert "歡迎與我聯繫" in r and "〔時間〕再約" in r, r

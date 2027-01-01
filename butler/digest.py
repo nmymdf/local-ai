@@ -196,7 +196,7 @@ class Digest:
         if not self.points:
             return f"「{self.name}」我讀完了，但抓不出重點。你可以直接問我裡面的某一件事。"
         rest = [i for i in range(len(self.points)) if i not in self.top]
-        out = ["一句話：" + self.head] if self.head else []
+        out = ["一句話：" + self.head] if self.head and not re.search(r"您|無法(用一句話|概括|回答|歸納|總結)|請(提供|指定)|抱歉", self.head) else []         # 「資料有兩件事，無法概括」：不是結論，不放
         if rest and not full:
             out.append(f"「{self.name}」最重要的：\n" + "\n".join(map(self._line, self.top)))
             out.append("其他重點：\n" + "\n".join(map(self._line, rest[:10])) + (f"\n（還有 {len(rest) - 10} 點，說「全部列出來」就給你看。）" if len(rest) > 10 else ""))

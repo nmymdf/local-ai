@@ -194,5 +194,7 @@ def test_bills_and_premiums_without_waiting(tmp_path):
     for n, t in day["F"].items(): (r / n).parent.mkdir(parents=True, exist_ok=True); (r / n).write_text(t, encoding="utf-8")
     d = DB(tmp_path / "x.db"); scan.scan(d, r); inside.build(d); a = Agent(d, Script("不該問我"))
     q = a.ask("兩期電費差多少？為什麼會差這麼多？"); assert "少 1,780 元" in q and "沒有寫用了幾度" in q and "夏天" in q
+    q = a.ask("這個月花了多少電費？比上一期多還是少"); assert "最近一張電費單是 2,340 元" in q and "少 1,780 元" in q
+    assert Agent(d, Script("至於你問這個月的事，我沒看到。")).ask("這個月怎麼樣").startswith("我沒看到")
     for s in ("幫我算每年保險費總共多少", "我一年的保險費要多少錢？"): q = a.ask(s); assert "35,460 元" in q and "13,960" in q and "21,500" in q and "18,000" not in q, s
     for s in ("保險費可以省嗎", "這張保單每年保費多少"): assert "總共" not in Agent(d, Script("給 AI 答", "給 AI 答")).ask(s), s

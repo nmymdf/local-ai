@@ -160,7 +160,7 @@ def bills(db, user):
         hi, lo = (f1, f2) if m1 > m2 else (f2, f1)
         if summer(hi) and not summer(lo):
             why += "不過比較貴的那一期在夏天，六到九月的電價本來就比較高，也常開冷氣，可能有關係。"
-        return f"這期 {m2:,} 元，上期 {m1:,} 元，{'多' if m2 >= m1 else '少'} {abs(m2 - m1):,} 元。\n・上期：{f1['name']}\n・這期：{f2['name']}\n{why}想弄清楚的話，把完整的帳單（有度數的那張）存進來，我再幫你比。", [_card([f1, f2])], None
+        return f"最近一張電費單是 {m2:,} 元，再前一張 {m1:,} 元，{'多' if m2 >= m1 else '少'} {abs(m2 - m1):,} 元。\n・最近：{f2['name']}\n・前一張：{f1['name']}\n{why}想弄清楚的話，把完整的帳單（有度數的那張）存進來，我再幫你比。", [_card([f1, f2])], None
     more = lambda a, b: f"{'多' if b >= a else '少'} {abs(b - a):,}"
     msg = f"這期 {m2:,} 元，上期 {m1:,} 元，{more(m1, m2)} 元。\n・用電：上期 {k1:,} 度，這期 {k2:,} 度，{more(k1, k2)} 度（{abs(k2 - k1) / k1:.0%}）\n・平均一度：上期 {m1 / k1:.2f} 元，這期 {m2 / k2:.2f} 元"
     if k2 > k1 and m2 / k2 > m1 / k1 * 1.03:

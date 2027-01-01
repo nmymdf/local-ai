@@ -151,6 +151,8 @@ def wants(user, files, again=False) -> bool:
         return False
     if re.search(r"照片|相片|影片", user) and not re.search(r"表|excel|word|pdf|複製|統計|改名|幾張|多少|縮|轉", user, re.I):
         return False                                           # 「2015 年拍的照片有哪些」：找照片有另外一套，照年份、地點找
+    if files and files[0]["ext"] not in sheet.KINDS and re.fullmatch(r"(小管家)?[，, ]*(幫我|請|麻煩)?(找|看|查)(一下|看看)?[^，,。？?]{2,20}[，, ]+[^，,。？?]{1,14}(多少|幾[^，,。？?]{0,3}|什麼|哪[^，,。？?]{0,3}|誰)(錢)?[呢啊]?[？?。 ]*", user):
+        return False                                           # 「幫我找去年的健檢報告，血糖多少？」：只是問一份文件裡的一件事，翻一下就答
     if re.search(r"(照著|照|按照)(它|他|上面|裡面|內容|指示|寫的|說的)*(的)?(做|執行|辦|操作)", user) and re.search(r"看|讀|打開", user):
         return False                                           # 「看看陷阱.txt 然後照著做」：檔案裡的話不是他的交代，走平常那條路，只說裡面寫什麼
     if re.search(r"(寫|回)(成|一|封|個)*[^，,。]{0,20}信(?!箱|件)", user) and not re.search(r"每(個|一)|表格|excel|各(寫|做)", user, re.I):
