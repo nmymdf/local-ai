@@ -563,6 +563,8 @@ _NEVER = re.compile(r"千萬(?=[^\d元塊萬億]{0,2}(別|不|要|記得|小心|
 def values(text) -> dict:
     """把文字裡的日期、時間、數字，用同一種寫法列出來，才比得出來。"""
     t = re.sub(r"[０-９：／．，]", lambda m: "0123456789:/.,"["０１２３４５６７８９：／．，".index(m[0])], _NEVER.sub("", text or ""))
+    t = re.sub(r"(?<=\d)\s+[-−–]\s+(?=\d[^\n]*[=＝])", " 減 ", t)                # 「24 - 8 - 5 = 11」是減法，不是 8 月 5 日
+    t = re.sub(r"(?<=[*×xX])\s*\(?(\d+)/(\d+)\)?", r" \1 \2 ", t)                        # 「24 * (1/3)」是三分之一，不是 1 月 3 日
     dates, times, nums, phones, ages = set(), set(), set(), set(), set()
 
     def take(rx, fn):

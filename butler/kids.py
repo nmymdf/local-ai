@@ -39,3 +39,23 @@ def why(user) -> str:
         return ""
     got = next(((a, b) for rx, a, b in _T if rx.search(user)), None)
     return f"可以照這樣念給他聽：\n「{got[0]}」\n\n可以一起做：{got[1]}" if got else ""
+
+
+_SUM = re.compile(r"(?m)^\s*(?:\(?\d{1,2}[.、)]\s*)?(\d{1,4})\s*([x×X*＊÷/+＋\-−])\s*(\d{1,4})\s*[=＝]\s*[?？_（() ）]*$")
+
+
+def answers(user, before) -> str:
+    """剛出完「7 x 8 =」這種題目，問「答案呢？」：由程式算，不叫小模型心算，它也不會不肯給。"""
+    if not re.fullmatch(r"[，, ]*(那)?(麼)?(給我|看|要)?(一下)?(正確)?(答案|解答)(呢|是什麼|是多少|給我|多少|咧)?[？?。！! ]*|(對|公布|公佈)(一下)?答案[吧。！? ？]*", user):
+        return ""
+    out = []
+    for i, (a, op, b) in enumerate(_SUM.findall(before or ""), 1):
+        a, b = int(a), int(b)
+        if op in "÷/":
+            if not b:
+                return ""
+            v = f"{a // b}" + (f" 餘 {a % b}" if a % b else "")
+        else:
+            v = a * b if op in "x×X*＊" else a + b if op in "+＋" else a - b
+        out.append(f"{i}. {a} {'×' if op in 'x×X*＊' else '÷' if op in '÷/' else '+' if op in '+＋' else '-'} {b} = {v}")
+    return "答案是：\n" + "\n".join(out) if out else ""

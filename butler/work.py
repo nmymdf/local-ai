@@ -161,7 +161,7 @@ def wants(user, files, again=False) -> bool:
         return False                                           # 「看看陷阱.txt 然後照著做」：檔案裡的話不是他的交代，走平常那條路，只說裡面寫什麼
     if re.search(r"(寫|回)(成|一|封|個)*[^，,。]{0,20}信(?!箱|件)", user) and not re.search(r"每(個|一)|表格|excel|各(寫|做)", user, re.I):
         return False                                           # 寫一封信另外有一套，會核對署名和有沒有漏說
-    if re.search(r"(寫|擬|想)[^，,。]{0,8}(段話|句話|訊息|簡訊|祝福|賀詞|卡片)", user) and re.search(r"群組|傳給|跟[^，。]{1,8}說|說|謝謝|告訴", user) and not re.search(r"每(個|一)|表格|excel|各(寫|做)|名單|照著|根據|依照?", user, re.I):
+    if re.search(r"(寫|擬|想)[^，,。]{0,8}(段話|句話|訊息|簡訊|祝福|賀詞|卡片|開場白|致詞|講稿)", user) and re.search(r"群組|傳給|跟[^，。]{1,8}說|說|謝謝|告訴|開場白|致詞|講稿", user) and not re.search(r"每(個|一)|表格|excel|各(寫|做)|名單|照著|根據|依照?", user, re.I):
         return False                                           # 「在家族群組說媽媽出院了，謝謝關心」：他要說的都講了，不用去翻出院通知
     if again and len(user) < 80 and AGAIN.search(user):
         return True

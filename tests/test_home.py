@@ -204,3 +204,10 @@ def test_water_cut_is_not_a_trip():
     """「那天停水，我要先準備什麼？」給了出國行李的清單（2027-01-01 真 AI 考到）。"""
     w = wisdom.told("那天停水，我要先準備什麼？"); assert "儲水" in w and "護照" not in w
     assert "手電筒" in wisdom.told("明天停電要準備什麼？") and "三天份" in wisdom.told("颱風要來了，可能停水停電，要準備什麼？") and "護照" in wisdom.told("出國三天要準備什麼？")
+
+
+def test_answers_to_the_sums_it_just_gave(tmp_path):
+    a = Agent(DB(tmp_path / "x.db"), Script("沒問題，來考考他吧：\n\n1. 7 x 8 =\n2. 24 ÷ 5 =\n3. 15 - 9 =")); a.ask("幫我出三題給孫子練，不要附答案"); r = a.ask("答案呢？")
+    assert "7 × 8 = 56" in r and "24 ÷ 5 = 4 餘 4" in r and "15 - 9 = 6" in r
+    assert think.no_proof("24 * (1/3) = 8 顆。24 - 8 - 5 = 11 顆。", "小明有 24 顆糖，給妹妹三分之一，再吃掉 5 顆 8 11 3 1") == [] and think.no_proof("2027-8-5 到期", "") != []
+    from butler import work; f = [dict(name="名單.txt", ext=".txt", score=3)]; assert not work.wants("幫我寫一段同學會的開場白，大概一分鐘，畢業四十年了", f)

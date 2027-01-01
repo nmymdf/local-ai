@@ -369,7 +369,7 @@ class Agent:
             self.looked = 6
             on_text(got[0])
             return self._finish(clean, got[0])
-        if not self.scene and not hidden and (msg := self.budget.hear(clean) or everyday.hear(clean) or kids.why(clean)):       # 「今天農曆幾號」「1 公頃是幾坪」「還可以存多少」
+        if not self.scene and not hidden and (msg := self.budget.hear(clean) or everyday.hear(clean) or kids.why(clean) or kids.answers(clean, next((m["content"] for m in reversed(self.history) if m["role"] == "assistant"), ""))):       # 「今天農曆幾號」「1 公頃是幾坪」「還可以存多少」
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and not hidden and (got := self.dues.hear(clean)):       # 「我的保單什麼時候到期，幫我設提醒」
