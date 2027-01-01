@@ -198,3 +198,9 @@ def test_bills_and_premiums_without_waiting(tmp_path):
     assert Agent(d, Script("至於你問這個月的事，我沒看到。")).ask("這個月怎麼樣").startswith("我沒看到")
     for s in ("幫我算每年保險費總共多少", "我一年的保險費要多少錢？"): q = a.ask(s); assert "35,460 元" in q and "13,960" in q and "21,500" in q and "18,000" not in q, s
     for s in ("保險費可以省嗎", "這張保單每年保費多少"): assert "總共" not in Agent(d, Script("給 AI 答", "給 AI 答")).ask(s), s
+
+
+def test_water_cut_is_not_a_trip():
+    """「那天停水，我要先準備什麼？」給了出國行李的清單（2027-01-01 真 AI 考到）。"""
+    w = wisdom.told("那天停水，我要先準備什麼？"); assert "儲水" in w and "護照" not in w
+    assert "手電筒" in wisdom.told("明天停電要準備什麼？") and "三天份" in wisdom.told("颱風要來了，可能停水停電，要準備什麼？") and "護照" in wisdom.told("出國三天要準備什麼？")

@@ -49,7 +49,7 @@ def work(engine, r, what, name, stop=lambda: False, say="", on_text=lambda t: No
     t = scrub(tw(t).strip())[0]
     if what == "reply":
         t = re.sub(r"https?://\S+", "〔連結已拿掉〕", t)        # 不把信裡的連結帶進回信
-        t = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", t) if not re.search(r"(請|麻煩)[^。]{0,14}(前|內|之前)[^。]{0,8}(回覆|回信|告訴我|通知我|答覆)|(我|會)(會)?(盡快|儘快|再)回覆|在?〔(日期|時間)〕[^。]{0,3}前[^。]{0,4}回覆", s)).strip()       # 對方請他在某天前回，小模型常反過來催對方
+        t = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", t) if not re.search(r"(請|麻煩)[^。]{0,14}(前|內|之前)[^。]{0,8}(回覆|回信|告訴我|通知我|答覆|讓我知道|跟我說|聯[絡繫]我)|(我|會)(會)?(盡快|儘快|再)回覆|在?〔(日期|時間)〕[^。]{0,3}前[^。]{0,4}(回覆|讓我知道|告訴我|跟我說)", s)).strip()       # 對方請他在某天前回，小模型常反過來催對方
         src = f"{r['subject']}\n{body}\n{say}"
         t = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", t) if not (re.search(r"期待您?你?們?的?(回覆|回音|答覆)|歡迎(您|你)?(再|隨時|們)*(提出|告訴|來信)", s) or twisted(s, src) or (m := re.search(r"付款(時間|方式|條件)|(條件|金額|價格).{0,6}調整|調整空間|折扣", s)) and m[0] not in src)).strip()       # 信裡沒談到的，不要替他扯進去
         t = only_his(t if say else plain_reply(not_for_him(t)), say)

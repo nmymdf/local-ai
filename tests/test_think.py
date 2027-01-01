@@ -862,7 +862,7 @@ def test_the_blank_goes_above_the_name():
     """自己補的那一句要在署名上面；也不可以反過來叫對方「在〔日期〕前回覆你」。"""
     from butler import letters_ai
     class E:
-        def chat(self, *a, **k): return {"text": "謝謝您的估價單。並在〔日期〕前回覆你。\n\nArchie\n\n敬上", "calls": []}
+        def chat(self, *a, **k): return {"text": "謝謝您的估價單。並在〔日期〕前回覆你。請在〔日期〕前讓我知道。\n\nArchie\n\n敬上", "calls": []}
     r = {"text": "總價 12,000 元，請問這樣可以嗎？請回覆。", "name": "廠商", "addr": "a@b.c", "subject": "估價", "day": "2027-01-01", "due": ""}
     out = letters_ai.work(E(), r, "reply", "Archie"); assert out.index("可以／不行") < out.index("Archie") < out.index("敬上") and "〔日期〕" not in out, out
 
