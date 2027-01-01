@@ -264,7 +264,7 @@ class Job:
             self.plan = mend(self.think(), self.files, 0 in self.vals, self.user)
         if not self.plan and asks_table(self.user, self.files):
             self.plan = [{"do": "讀表格", "files": [1], "columns": []}, {"do": "寫", "from": [1], "what": "用一兩句話回答他的問題。表裡沒有寫到的，就直接說這份表沒有寫，並說表裡有哪些欄位；不要猜人的個性"}]
-        if self.plan and all(x["do"] in ("讀文章", "寫", "存檔") for x in self.plan) and any(x["do"] != "存檔" for x in self.plan) and re.search(r"張[^，。]{0,8}表|列成|做成|整理成|排成|(一|張|份)(個)?表|表格|excel", self.user, re.I) and not self.stop():
+        if self.plan and all(x["do"] in ("讀文章", "寫", "存檔") for x in self.plan) and any(x["do"] != "存檔" for x in self.plan) and not (re.search(r"清單|打勾", self.user) and not re.search(r"表格|excel", self.user, re.I)) and re.search(r"張[^，。]{0,8}表|列成|做成|整理成|排成|(一|張|份)(個)?表|表格|excel", self.user, re.I) and not self.stop():
             self.plan = mend(self.think("\n\n他要的是一張表：請用「讀表格」，在 columns 寫好要有哪幾欄。"), self.files, 0 in self.vals, self.user) or self.plan
         if any(x["do"] == "套範本" for x in self.plan) and re.search(r"寫", self.user) and not re.search(r"範本|表單|表格|空格|填|套|每(個|一)?(人|戶|家|位)|各", self.user) and not self.stop():
             self.plan = mend(self.think("\n\n他要你寫，沒有要套範本：請用「寫」。"), self.files, 0 in self.vals, self.user) or self.plan
@@ -357,6 +357,10 @@ class Job:
     def _table(self, s):
         got, want = [], [c for c in dict.fromkeys(scrub(c)[0].strip() for c in [*s["columns"], *self._later()]) if c and not re.search(r"[$:*?\[\]]|^[A-Z]\d*$", c)]
         files = sorted(self._file(s["files"]), key=lambda x: (x[1]["ext"], desk._natural(x[1]["name"])))
+        if len(files) == 1 and files[0][1]["ext"] in sheet.KINDS and want and s["columns"]:            # 要「生日」，選到的那張沒有，旁邊那張有：選錯檔案了
+            has = lambda i: any(all(_has(t, c) for c in s["columns"]) for t in self.sheets.get(i) or [])
+            if self.sheets.get(files[0][0]) and not has(files[0][0]) and (o := next((i for i in self.sheets if has(i)), 0)):
+                files = self._file([o])
         for n, (i, r) in enumerate(files, 1):
             if self.stop():
                 raise Stuck("你按了停止")
@@ -658,6 +662,16 @@ class Job:
         t = self._of(s["from"], T)
         if not all(_has(t, c) for c in s["columns"]):                    # 前一步才加的欄位，步驟卻寫成更前面那張
             t = next((v for k, v in sorted(self.vals.items(), reverse=True) if isinstance(v, T) and all(_has(v, c) for c in s["columns"])), t)
+        if (miss := [c for c in s["columns"] if not _has(t, c) and not (t.full and _has(t.full, c))]) and len(miss) < len(s["columns"]):      # 報名表沒有電話，通訊錄有：用姓名對過去拿
+            for i, ts in self.sheets.items():
+                o = next((x for x in ts if all(_has(x, c) for c in miss) and i <= len(self.files)), None)
+                key = next((c for c in t.cols if o and c in o.cols and not any(sheet.num(r[t.col(c)]) is not None for r in t.rows)), None)
+                if key:
+                    t = sheet.match(t, o, key, key, "前面全部加上後面的欄位")
+                    self.log.append(f"用「{key}」到「{self.files[i - 1]['name']}」找{'、'.join(miss)}")
+                    if gone := [str(r[t.col(key)]) for r in t.rows if all(r[t.col(c)] == "" for c in miss)]:
+                        self.notes.append(f"{'、'.join(gone[:6])}在那張表裡沒有，先留空")
+                    break
         if t.full and not all(_has(t, c) for c in s["columns"]) and any(_has(t, c) for c in s["columns"]):             # 已經拿掉的欄位，不要又帶回來
             return sheet.pick(t, [c for c in s["columns"] if _has(t, c)])
         return sheet.pick(t, s["columns"])
@@ -674,6 +688,8 @@ class Job:
         from .agent import tw
         r = self.engine.chat(base, stop=self.stop, temperature=0.3, max_tokens=1100)["text"].strip()
         r = _sums(_not_their_phone(r, src, self.user))
+        if any(isinstance(v, Text) and not v.made for v in src) and re.search(r"(準備|備妥|應備|要帶|需要|要交|要附)[^，。]{0,6}(哪些|什麼)|(哪些|什麼)[^，。]{0,4}(文件|證件|資料)", self.user):
+            r = self._only_listed(base, r, ev)
         if body:
             r = _no_verdict(r, ev + self.user)
         ev += "\n" + _worked(r, ev + self.user)
@@ -691,6 +707,19 @@ class Job:
             r += "\n\n每一筆紀錄：\n" + t.lines(60)                    # 給醫生看的，光有平均不夠，每天的數字也要在
         self.log.append("寫好內容")
         return Text(hands.body(r) or r, s["what"][:20], True)
+
+    def _only_listed(self, base, r, ev) -> str:
+        """「要準備哪些文件」：清單上每一項都要在原文裡找得到。多編一項，他就白跑一趟。"""
+        item = re.compile(r"(?m)^\s*(?:[・\-*•□]|\d+[.、])\s*(?:\[ ?\]\s*|□\s*)?(.+)$")
+        bad = lambda t: [m for m in item.findall(t) if not all(_written(x, ev) for x in re.split(r"[（(）)：:、，,]", m) if x.strip())]
+        if (b := bad(r)) and not self.stop():
+            r2 = self.engine.chat([*base, {"role": "assistant", "content": r}, {"role": "user", "content": f"「{'」「'.join(b[:5])}」資料裡沒有這幾項。請照資料裡寫的項目一項一項照抄，不要加、不要改名字、不要漏。直接給內容。"}], stop=self.stop, temperature=0, max_tokens=900)["text"].strip()
+            r = r2 if r2 and len(item.findall(r2)) and len(bad(r2)) < len(b) else r
+            if b := bad(r):
+                lines = [x for x in r.split("\n") if not ((m := item.match(x)) and m[1] in b)]
+                r = "\n".join(lines)
+                self.notes.append(f"「{'」「'.join(b[:4])}」資料裡沒有寫，我拿掉了")
+        return r
 
     def _fill(self, s):
         from . import blank
@@ -937,6 +966,8 @@ def _each(text, src) -> str:
 
 def _what(w) -> str:
     """拿掉它寫給自己看的話：[步驟1結果]、（需從表格推算…規則說…）。"""
+    if "＿＿" in w or len(w) > 160:                                 # 它把整篇（還有空格）當成「要寫什麼」塞進來：裡面的項目可能是編的，不給它抄
+        return "照資料把他說的這件事做好；資料裡有的全部列出來，沒有的不要加"
     w = re.sub(r"\[[^\]]*\]|【[^】]*】", "", w)
     w = re.sub(r"[（(][^（()）]*(規則|指令|步驟|欄位|假設|故需|推算)[^（()）]*[)）]?", "", w)
     return re.split(r"[，,。][^，,。]*(規則|指令|步驟|欄位|假設|故需)", w)[0].strip() or w[:60]
@@ -1036,6 +1067,10 @@ def mend(steps, files, last, user) -> list[dict]:
             k = len(have) - 1
             rest = [{**x, **{f: x[f] + k if x[f] > (1 if f == "from" else 0) and not (f == "other" and x[f] == 2) else x[f] for f in ("from", "other") if isinstance(x.get(f), int)}} for x in steps[1:]]
             steps = [*({"do": "讀表格", "files": [i], "columns": []} for i in have), *rest]
+    for i, x in enumerate(steps[:-1], 1):                                 # 挑出一月生日的，卻照整張名單去寫祝福：寫的要是挑出來的那幾個
+        n = steps[i]
+        if x["do"] == "篩選" and n["do"] == "寫" and x["from"] in n["from"] and i not in n["from"]:
+            steps = [*steps[:i], {**n, "from": [i if y == x["from"] else y for y in n["from"]]}, *steps[i + 1:]]
     for i, x in enumerate(steps[:-1], 1):                                 # 挑好欄位卻存了前面那張：剛做好、沒有別人用的，就是要存的
         n = steps[i]
         if x["do"] in ("留欄位", "排序", "篩選", "加欄") and n["do"] == "存檔" and n["from"] != i and not any(y.get("from") == i or y.get("other") == i for y in steps[i:] if isinstance(y.get("from"), int)):
@@ -1068,8 +1103,14 @@ def mend(steps, files, last, user) -> list[dict]:
         for i in [i for i, s in enumerate(steps, 1) if s["do"] == "統計" and not s["by"] and s["how"] == "加總" and i < len(steps) and steps[i]["do"] == "存檔" or i == len(steps) > 1 and s["do"] == "統計" and not s["by"] and s["how"] == "加總" and _KEEP.search(user)][:1]:
             steps = _drop(steps, i)
     if steps and len(steps) < 9 and (m := _KEEP.search(user)) and not any(s["do"] in ("存檔", "套範本", "檔案一起處理", "問他") for s in steps):
-        steps = [*steps, {"do": "存檔", "from": len(steps), "kind": m[2].lower(), "title": os.path.splitext(files[0]["name"])[0] + "_整理" if any(s["do"] in ("讀表格", "讀文章") for s in steps) and files else "整理好的資料"}]      # 他說了要存成檔案，步驟卻漏了
+        steps = [*steps, {"do": "存檔", "from": len(steps), "kind": m[2].lower(), "title": _title(files, steps) if any(s["do"] in ("讀表格", "讀文章") for s in steps) and files else "整理好的資料"}]      # 他說了要存成檔案，步驟卻漏了
     return steps
+
+
+def _title(files, steps) -> str:
+    """讀了三張收據做成的表，叫「收據_整理」，不叫「收據2_整理」。"""
+    n = os.path.splitext(files[0]["name"])[0]
+    return (sum(len(s.get("files", [])) for s in steps) > 1 and re.sub(r"[_\- ]*\d+( ?月)?$", "", n) or n) + "_整理"
 
 
 def _say(v):

@@ -458,3 +458,20 @@ def test_a_hidden_column_can_still_be_used(home):
     e.say = [[{"do": "篩選", "from": 0, "column": "住址", "op": "包含", "value": "台北市"}]]; r = a.ask("只留台北市的"); assert "林小美" in r and "周美玉" in r and "李志強" not in r and "大安區" not in r, r
     a.ask("存成 Excel，檔名叫台北同學"); assert [list(v) for v in openpyxl.load_workbook(out / "台北同學.xlsx").active.values] == [["姓名", "電話"], ["林小美", "0912-000-111"], ["周美玉", "0933-000-333"]]
     e.say = [[{"do": "篩選", "from": 0, "column": "生肖", "op": "等於", "value": "龍"}]] * 2; assert "沒有做完" in a.ask("只留屬龍的"); assert "沒有東西可以存" in a.ask("存成 Excel，檔名叫屬龍") and not (out / "屬龍.xlsx").exists()
+
+
+def test_papers_to_bring_must_be_in_the_original(home):
+    db, d, out = home; (d / "保險").mkdir(); (d / "保險" / "醫療險條款.txt").write_text("第八條 應備文件：理賠申請書、診斷證明書正本、存摺影本。\n第九條 應於 2 年內提出。", encoding="utf-8"); scan.scan(db, d); inside.build(db)
+    wrong = "清單如下：\n・[ ] 理賠申請書\n・[ ] 醫療費用明細表\n・[ ] 身份證明文件"; a = Agent(db, e := Plan([{"do": "讀文章", "files": [1]}, {"do": "寫", "from": [1], "what": "根據資料，Archie 於＿＿＿年住院，需準備：醫療費用明細表"}, {"do": "存檔", "from": 2, "kind": "word", "title": "清單"}], wrong, wrong)); r = a.ask("照醫療險條款，申請理賠要準備哪些文件，列成一張可以打勾的清單，存成 Word"); assert "理賠申請書" in r and "身份證明文件" not in r.split("要注意")[0] and "我拿掉了" in r and "明細表" not in e.saw[1].split("要寫的是")[1], r
+    e.say = [[{"do": "讀文章", "files": [1]}, {"do": "寫", "from": [1], "what": "回答"}], "2 年內。"]; r = a.ask("最晚什麼時候要申請？"); assert "清單.docx" not in r and "醫療險條款" in r, r
+
+
+def test_the_wrong_sheet_is_swapped_for_the_one_with_the_column(home):
+    db, d, _ = home; h = d / "同學會"; book(h / "同學會通訊錄.xlsx", ["姓名", "生日"], ["李志強", "1957/1/25"], ["周美玉", "1958/11/2"]); book(h / "同學會報名.xlsx", ["姓名", "參加"], ["李志強", "是"]); scan.scan(db, d); inside.build(db); q = "把同學會通訊錄裡一月生日的挑出來"; n = ids(db, q)["同學會報名.xlsx"]
+    r = Agent(db, Plan([{"do": "讀表格", "files": [n], "columns": ["姓名", "生日"]}, {"do": "篩選", "from": 1, "column": "生日", "op": "包含", "value": "1月"}])).ask(q); assert "李志強" in r and "周美玉" not in r, r
+
+
+def test_phone_comes_from_the_other_sheet_and_only_the_chosen_get_a_card(home):
+    db, d, _ = home; h = d / "同學會"; book(h / "同學會通訊錄.xlsx", ["姓名", "電話", "生日"], ["林小美", "0912-000-111", "1958/3/12"], ["李志強", "0922-000-222", "1957/1/25"]); book(h / "同學會報名.xlsx", ["姓名", "參加"], ["林小美", "是"], ["李志強", "否"]); scan.scan(db, d); inside.build(db); rd = lambda q, f: {"do": "讀表格", "files": [ids(db, q)[f]], "columns": []}
+    q = "同學會參加的人的姓名和電話列成一張表"; r = Agent(db, Plan([rd(q, "同學會報名.xlsx"), {"do": "留欄位", "from": 1, "columns": ["姓名", "電話"]}])).ask(q); assert "林小美" in r and "0912-000-111" in r and "0922" not in r and "沒有做完" not in r, r
+    q = "同學會通訊錄一月生日的有誰？幫我各寫一句生日祝福"; r = Agent(db, Plan([rd(q, "同學會通訊錄.xlsx"), {"do": "篩選", "from": 1, "column": "生日", "op": "包含", "value": "1月"}, {"do": "寫", "from": [1], "what": "每人一句生日祝福"}], "[姓名]，祝您生日快樂！")).ask(q); assert "李志強，祝您生日快樂" in r and "林小美" not in r, r

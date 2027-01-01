@@ -661,7 +661,9 @@ class Agent:
             if not re.search(r"\d\s*[月/]\s*\d", said):
                 return "我手上沒有剛才列出來的日期，不敢亂記。請告訴我是哪幾件、哪一天，或先叫我把檔案裡的期限列出來。"
             last = work.Text(said, made=True)
-        files = work.near(self.db, say, [*self._last_files(), *(w.get("files", ()) if kept and last is None else ())] if last is not None or kept or w.get("ask") or not w else ())
+        mine = str(hands.folder())
+        seen = [r for r in self._last_files() if not (w.get("files") and str(r["path"] if "path" in r.keys() else "").startswith(mine))] or (w.get("files", []) if self._last_files() else [])          # 剛存好的那份是我寫的；接著問條款，要看原來的條款
+        files = work.near(self.db, say, [*seen, *(w.get("files", ()) if kept and last is None else ())] if last is not None or kept or w.get("ask") or not w else ())
         if not w.get("ask") and not work.wants(clean, files, last is not None or kept):
             return ""
         big = w.get("whole") if last is not None and re.search(r"平均|總共|一共|加總|合計|最(高|低|多|少)", clean) and not work.REFER.search(clean) else None
