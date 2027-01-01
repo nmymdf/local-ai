@@ -1032,3 +1032,11 @@ def test_biggest_files_come_from_the_program(env):
     for q in ("哪個檔案最大？", "最大的檔案是哪個", "電腦裡最佔空間的檔案是哪些？"):
         cards = []; r = Agent(db, e).ask(q, on_card=cards.append); assert top in r and cards and not e.seen, q
     for q in ("哪個行星最大？", "最大的影響是什麼"): assert "給 AI 答" in Agent(db, ToolEngine("給 AI 答")).ask(q), q
+
+
+def test_where_did_it_go_in_everyday_words(env):
+    from butler.agent import Agent
+    db, root = env; f = db.one("SELECT * FROM files WHERE name LIKE '%護照%' OR name LIKE '%租約%' LIMIT 1"); w = "護照" if "護照" in f["name"] else "租約"
+    for q in (f"欸我記得有個{w}的東西丟哪去了啦", f"{w}放哪去了", f"我的{w}收到哪裡去了？"):
+        cards = []; r = Agent(db, ToolEngine("不該用到我")).ask(q, on_card=cards.append); assert f["name"] in r and "在「" in r and cards, (q, r)
+    for q in ("我的眼鏡丟哪去了", "他跑哪去了"): assert "檔名是" not in Agent(db, ToolEngine("給 AI 答")).ask(q), q
