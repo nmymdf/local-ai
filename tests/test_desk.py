@@ -192,3 +192,5 @@ def test_a_copy_is_not_a_revision():
     copy = "阿明，我下週會去你那邊，有空喝個茶嗎？\n\n好久沒見了，下週我會去你那邊，想找你聚聚。"; new = "阿明，好想你啊！我下週會去你那邊，一起喝個茶好嗎？"
     e = E(copy, new); assert revise.work(e, src, "親切")[0] == new and "看你想用什麼語氣" not in e.seen[0] and "一個字都沒有改" in e.seen[1]
     assert revise.work(E(copy, copy), src, "親切")[0] == ""
+    one = "既然是老同事，說話可以輕鬆一點，你可以這樣傳給他：\n\n「阿明，好久不見！我下週會去你那邊，你有空嗎？」"; e = E("阿明，好久不見！我下週會去你那邊，你有空嗎？", new)
+    assert revise.work(e, one, "親切") == (new, "") and len(e.seen) == 2

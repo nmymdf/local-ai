@@ -54,7 +54,7 @@ def lost(old, new) -> list[str]:
 def work(engine, text, how, name="", stop=lambda: False, name_of="") -> tuple[str, str]:
     """（改好的稿子, 要提醒他的話）。改出來有原文沒有的數字，就再改一次；還是有就拿掉那一句。"""
     src, odd = no_orders(text.strip()[:6000])
-    if len(said := re.findall(r"(?m)^[ 　]*(?:\d+[.、][ 　]*|・)?「([^」\n]{6,})」[ 　]*$", src)) > 1:
+    if len(said := re.findall(r"(?m)^[ 　]*(?:\d+[.、][ 　]*|・)?「([^」\n]{6,})」[ 　]*$", src)) > 1 or said and len(src) - len(said[0]) < max(60, len(said[0])):
         src = "\n\n".join(said)                            # 剛才給了好幾句讓他選：只改那幾句，中間的說明不是稿子
     same = lambda a, b: re.sub(r"\W", "", a) == re.sub(r"\W", "", b)
     best, more = "", ""
