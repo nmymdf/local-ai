@@ -556,3 +556,9 @@ def test_one_blessing_each_gets_the_names(a, b):
     t = W.T(["姓名", "生日"], [["林小美", "1958/1/5"], ["吳文雄", "1957/1/20"]]); s = "祝您生日快樂，平安喜樂！"
     assert W._each(f"{a} {s}\n{b} {s}", [t]) == f"林小美 {s}\n吳文雄 {s}"
     assert W._each("林小美，生日快樂！\n吳文雄，生日快樂！", [t]) == "林小美，生日快樂！\n吳文雄，生日快樂！"
+
+
+def test_blessings_only_for_the_ones_picked():
+    """挑出一月生日的兩個人，卻沒說要照哪一份寫：四個人都寫了（2027-01-02 真 AI）。"""
+    f = [dict(name="同學會通訊錄.xlsx", ext=".xlsx", score=3)]; p = [{"do": "讀表格", "files": [1], "columns": ["姓名", "生日"]}, {"do": "篩選", "from": 1, "column": "生日", "op": "包含", "value": "01"}, {"do": "寫", "from": [], "what": "各寫一句生日祝福"}]
+    assert W.mend(p, f, False, "一月生日的同學有誰？幫我各寫一句生日祝福")[-1]["from"] == [2]

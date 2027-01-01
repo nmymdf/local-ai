@@ -1130,8 +1130,8 @@ def mend(steps, files, last, user) -> list[dict]:
             steps = [*({"do": "讀表格", "files": [i], "columns": []} for i in have), *rest]
     for i, x in enumerate(steps[:-1], 1):                                 # 挑出一月生日的，卻照整張名單去寫祝福：寫的要是挑出來的那幾個
         n = steps[i]
-        if x["do"] == "篩選" and n["do"] == "寫" and x["from"] in n["from"] and i not in n["from"]:
-            steps = [*steps[:i], {**n, "from": [i if y == x["from"] else y for y in n["from"]]}, *steps[i + 1:]]
+        if x["do"] == "篩選" and n["do"] == "寫" and (not n["from"] or x["from"] in n["from"]) and i not in n["from"]:
+            steps = [*steps[:i], {**n, "from": [i if y == x["from"] else y for y in n["from"]] or [i]}, *steps[i + 1:]]
     while i := next((i for i, x in enumerate(steps, 1) if x["do"] == "加欄" and re.search(r"日|月", x["name"]) and re.search(r"日|時間", x["formula"]) and not re.search(r"[-+*/×÷()\d年月]", x["formula"]) and i < len(steps)), 0):      # 加一欄「月份」＝「生日」：只是把同一欄抄一次，後面直接用生日
         old, new = steps[i - 1]["name"], steps[i - 1]["formula"].strip()
         steps = [{**y, **{k: new for k in ("column", "by") if k in y and y[k] == old}, **({"unit": "月"} if y.get("by") == old and "月" in old else {}), **({"columns": [c for c in y["columns"] if c != old]} if "columns" in y else {})} for y in steps]
