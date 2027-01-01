@@ -16,7 +16,7 @@ for f in files:
     t = M.Test(base, f)
     r = t.run(lambda n, v: print(f.name, "第", n + 1, "步", M.STEPS[n], v, flush=True))
     done.append((f.stem, f, r)); print("寫的內容：", r.text, flush=True)
-    print([x for x in t.engine.log if "offloaded" in x or "n_ctx_seq" in x][-3:])
+    print([x for x in t.engine.log if "offloaded" in x or "buffer size" in x][-14:])
     assert r.chars > 100 and r.rate > 0 and r.tokens > 0 and r.load > 0 and r.first_long > r.first_short and 1200 < r.long_tokens < 5000, r
     assert t.engine.proc is None and "<" not in r.text and "thought" not in r.text, r.text
 print(M.report(done))

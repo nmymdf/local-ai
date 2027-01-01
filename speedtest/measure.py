@@ -62,7 +62,8 @@ class Result:
     vram_used: int = 0             # 整張卡用掉多少（含 Windows 自己用的）
     vram_model: int = 0            # 其中模型用掉多少
     layers: str = ""
-    ram: int = 0                   # 引擎最多用掉多少記憶體（MB）
+    ram: int = 0                   # 至少要用多少記憶體（MB）
+    ram_raw: tuple = (0, 0)        # Windows 說的（自己佔用、含模型檔暫存）最高值
     engine: str = ""
     on_gpu: bool = False
     note: list[str] = field(default_factory=list)
@@ -119,17 +120,22 @@ def free_ram() -> int:
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES") >> 20
 
 
-def peak_ram(proc) -> int:
-    """這個程式最多佔了多少記憶體（MB），含讀進來的模型。"""
+def peak_ram(proc) -> tuple[int, int]:
+    """引擎最多佔了多少（MB）：（自己的，讓不出來；連同模型檔暫存，暫存的部分別的程式要用時會讓出來）。"""
     if os.name != "nt" or proc is None:
-        return 0
+        return 0, 0
     import ctypes
     class C(ctypes.Structure):
         _fields_ = [("cb", ctypes.c_ulong), ("faults", ctypes.c_ulong), *[(x, ctypes.c_size_t) for x in ("peak", "now", "a", "b", "c", "d", "page", "peakpage")]]
     c = C()
     c.cb = ctypes.sizeof(C)
     ok = ctypes.windll.kernel32.K32GetProcessMemoryInfo(ctypes.c_void_p(int(proc._handle)), ctypes.byref(c), c.cb)
-    return c.peak >> 20 if ok else 0
+    return (c.peakpage >> 20, c.peak >> 20) if ok else (0, 0)
+
+
+def must(own, seen, file) -> int:
+    """至少要留多少：自己佔用的，或模型檔本身留在記憶體的部分，看哪個大。兩份重複的不算兩次。"""
+    return max(own, min(seen, file))
 
 
 def look(base: Path) -> tuple[PC, hardware.Choice]:
@@ -266,7 +272,8 @@ class Test:
                 step(3, r.rate)
                 r.first_long, _, _, t = self.engine.ask(long_text(), 24, stop=stop)
                 r.long_tokens, r.read = t.get("prompt_n") or 0, t.get("prompt_per_second") or 0
-            r.ram = peak_ram(self.engine.proc)
+            r.ram_raw = peak_ram(self.engine.proc)
+            r.ram = must(*r.ram_raw, self.model.stat().st_size >> 20)
             if r.on_gpu:
                 r.vram_model, r.layers = from_log(self.engine.log, c.gpu.dev)
                 if w.top:
@@ -342,6 +349,6 @@ def report(tests) -> str:
         out += ["", f"【{name}】{Path(file).name}", *(f"{a}：{b}" for a, b in zip(LABELS, cells(r)))]
         out.append(f"細項：載入後第一題 {r.wake:.1f} 秒，寫 {r.tokens:.2f} token/s，讀 {r.read:.1f} token/s，長資料 {r.long_tokens:,} token，寫了 {r.chars} 個字，"
                    f"開始時記憶體空著 {gb(r.pc.free)}" + (f"，放進顯示卡 {r.layers} 層" if r.layers else "") + (f"，其中模型用掉 {r.vram_model:,} MB" if r.vram_model else "") + f"，引擎 {r.engine}")
-        out += [f"執行時用掉的記憶體：{ram_line(r)}"] if r.ram else []
+        out += [f"執行時至少要用的記憶體：{ram_line(r)}（自己佔用 {r.ram_raw[0]:,} MB，含暫存 {r.ram_raw[1]:,} MB）"] if r.ram else []
         out += r.note
     return "\n".join([*out, "", f"【{OLD_NAME}】", *(f"{a}：{b}" for a, b in zip(LABELS, OLD))])

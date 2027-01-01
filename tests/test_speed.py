@@ -75,6 +75,11 @@ def test_words_are_plain_and_right():
     assert M.OLD == ["9.9 秒", "1.4 秒", "32.6 秒", "7.1 個字", "42.3 秒", "3,663 MB"]          # 他電腦第三次量的，不可以改
 
 
+def test_memory_is_not_counted_twice():
+    assert M.must(13900, 27000, 13770) == 13900 and M.must(900, 12800, 13770) == 12800 and M.must(7100, 13300, 6652) == 7100
+    assert M.ram_line(result(ram=14336)) == "14.0 GB，電腦共 32 GB" and M.ram_line(result()) == ""
+
+
 def test_copied_text_has_both_and_no_folder():
     f = (r"C:\Users\某人\Downloads\a.gguf" if os.name == "nt" else "/home/某人/a.gguf")
     t = M.report([("Gemma 4 12B", f, result(note=["提醒"])), ("Gemma 4 E4B", f, result(rate=9.0))])

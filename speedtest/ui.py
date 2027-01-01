@@ -301,7 +301,7 @@ class Main(QMainWindow):
             g.addWidget(line, 2 * n + 1, 0, 1, len(cols) + 1)
             g.addWidget(lab(t, "", False), 2 * n + 2, 0)
         items = [box, lab(f"顯示卡　{M.card(r.pc)}", "sub")]
-        items += [lab(f"{self.m.short} 執行時用掉的記憶體　{M.ram_line(r)}", "sub")] if r.ram else []
+        items += [lab(f"{self.m.short} 執行時至少要用的記憶體　{M.ram_line(r)}", "sub")] if r.ram else []
         items += [lab(x + "。", "sub") for x in r.note]
         self.say = lab("", "ok", False)
         self.show_("量好了", items, [btn("複製結果", self.copy, True), btn("再量一次", self.start), btn("測另一個", self.find), self.say])

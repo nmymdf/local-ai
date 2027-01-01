@@ -53,8 +53,8 @@ jobs:
         shell: bash
         run: |
           D="$USERPROFILE/Downloads"; mkdir -p "$D" shots; df -h /c | tail -1
-          for k in 26 12; do u=M$k; s=S$k; f="$D/$(basename ${!u})"; curl -sSfL -o "$f" "$HF/${!u}"; echo "${!s} *$f" | sha256sum -c; done
-      - name: Packaged exe measures both models and closes
+          for k in 12; do u=M$k; s=S$k; f="$D/$(basename ${!u})"; curl -sSfL -o "$f" "$HF/${!u}"; echo "${!s} *$f" | sha256sum -c; done
+      - name: Packaged exe measures and closes
         shell: pwsh
         run: |
           $env:SPEED_SELFTEST = "$pwd\shots"
@@ -69,3 +69,17 @@ jobs:
         with: { name: exe-shots, path: shots }
       - uses: actions/upload-artifact@v4
         with: { name: AI-speedtest, path: dist, compression-level: 9 }
+  big:                      # 26B 太大，和打包的分開量，才不用等太久
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        shell: bash
+        run: echo $ENGINE > tools/engine_version.txt && python tools/get_engine.py base/engine
+      - shell: bash
+        run: |
+          mkdir -p m; f=m/$(basename $M26); curl -sSfL -o $f "$HF/$M26"; echo "$S26  $f" | sha256sum -c
+          python tests/real_speed.py base $f
