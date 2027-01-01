@@ -733,6 +733,7 @@ class Job:
             r = (_no_verdict(r2, ev + self.user) if body else r2) or r
             if bad := think.no_proof(r, ev + "\n" + self.user):
                 self.notes.append(f"「{'」「'.join(bad[:3])}」我在資料裡對不到，請核對")
+        r = re.sub(r"\A(請|麻煩)(你)?(根據|依照?|照著?|將|把)[^\n]{8,}(格式|呈現|整理|表格|列出)[^\n]*\n+(?=\S)", "", r)          # 把要它做的那句話抄在最前面
         r = _each(r, src)
         if re.search(r"生日", self.user) and re.search(r"祝", self.user):                # 祝福裡不要寫人家是哪一年生的
             r = re.sub(r"(?:在|於)?\s*\d{4}\s*[/年.\-]\s*\d{1,2}\s*[/月.\-]\s*\d{1,2}\s*日?\s*(的)?(?=[^\n]{0,4}生日)", "", r)

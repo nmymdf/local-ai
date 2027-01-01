@@ -498,6 +498,14 @@ class Agent:
                     on_text(msg)
                     return self._finish(clean, msg)
                 want = job[1]
+        if not self.scene and (not job or job[0] == "xlsx") and (got := trip.sheet(self.db, want)):       # 「把大阪行程排成一張表，存成 Excel」
+            on_step("翻機票和訂房的文件")
+            for c in got[1]:
+                on_card(c)
+            text = got[0] + (("\n\n" + self._store("xlsx", want, got[0], [], on_card)) if job else "")
+            self.looked = 6
+            on_text(text)
+            return self._finish(clean, text)
         if self.engine and not self.scene and not hidden and not care.risky(clean) and (msg := self._do_work(clean, on_card, on_step, stop)):       # 沒有事先寫好的事：拆步驟，一步一步做完
             on_text(msg)
             return self._finish(clean, msg)
@@ -525,14 +533,6 @@ class Agent:
                 return self._finish(clean, text)
             except LLMError:
                 pass
-        if not self.scene and (not job or job[0] == "xlsx") and (got := trip.sheet(self.db, want)):       # 「把大阪行程排成一張表，存成 Excel」
-            on_step("翻機票和訂房的文件")
-            for c in got[1]:
-                on_card(c)
-            text = got[0] + (("\n\n" + self._store("xlsx", want, got[0], [], on_card)) if job else "")
-            self.looked = 6
-            on_text(text)
-            return self._finish(clean, text)
         try:
             text = self._loop(want, on_text, on_card, on_step, stop, "（請做成表格：第一行是欄名，每列一行，欄位用｜隔開，最多二十列，不要重複，不要加說明。）" if job and job[0] == "xlsx" else "")
             if self.scene and not self._worry and not stop():
