@@ -994,7 +994,7 @@ def commas(user, t) -> str:
     if not re.search(r"多少|錢|費|金額|總共|加起來|貴|便宜", user):
         return t
     fix = lambda s: re.sub(r"(?<![\d,.:：/\-A-Za-z#])([1-9]\d{3,7})(?![\d:：/\-A-Za-z]|,\d|\.\d|\s*(?:年|號|度|字|%|％|西元))", lambda m: f"{int(m[1]):,}", s)
-    return "".join(s if not re.search(r"費|錢|元|塊|加起來|總共|合計|包給|包了|花|付|繳|存|金額", s) or re.search(r"電話|手機|編號|帳號|末.碼", s) else fix(s) for s in re.split(r"(?<=[。！？\n])", t))
+    return "".join(s if not re.search(r"費|錢|元|塊|加起來|總共|合計|包給|包了|花|付|繳|存|金額", s) or re.search(r"電話|手機(?=號|[:：]|\s*\d)|編號|帳號|末.碼", s) else fix(s) for s in re.split(r"(?<=[。！？\n])", t))
 
 
 def yearly_more(user, t) -> str:

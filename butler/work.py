@@ -379,6 +379,8 @@ class Job:
             self.step(f"讀「{r['name']}」（{n}／{len(files)}）")
             got.append(self._copy_out(r, want or ["項目", "內容"]))
         t = _numbers(sheet.join(got))
+        if len(files) > 1 and len(t.rows) == len(files) and len(t.cols) > 2 and t.cols[0] == "檔案" and any(len({str(r[j]) for r in t.rows}) == len(t.rows) and all(sheet.day(r[j]) or sheet.month(r[j]) for r in t.rows) for j in range(1, len(t.cols))) and "檔" not in self.user:      # 一張單子一列，日期就分得出來：檔名不用佔一欄
+            t = sheet.pick(t, t.cols[1:])
         if len(files) == 1 and len(t.cols) > 1 and t.cols[0] == "檔案":                # 只有一份，不用每一列都寫是哪一份
             t.cols, t.rows = t.cols[1:], [r[1:] for r in t.rows]
         said = len(t.rows)
@@ -437,6 +439,11 @@ class Job:
                 out.append(line)
         if not out:
             raise Stuck(f"「{title}」裡找不到{'、'.join(cols)}")
+        for j in range(len(cols)):                                # 一張收據被拆成「掛號費 360」「藥費 200」「合計 560」三列：只留合計，不然會算兩次
+            tot = [o for o in out if re.match(r"\s*(合計|總計|總金額|總額|應繳|實付)", o[j])]
+            if len(tot) == 1 and len(out) > 1 and all(o[:j] + o[j + 1:] == tot[0][:j] + tot[0][j + 1:] for o in out):
+                n = re.sub(r"^\s*(合計|總計|總金額|總額|應繳(金額)?|實付(金額)?)[：:\s]*", "", tot[0][j])
+                out = [[*tot[0][:j], n, *tot[0][j + 1:]]]
         name = os.path.splitext(title)[0]
         if lost:
             self.notes.append(f"「{name}」的{'、'.join(dict.fromkeys(lost))}我抄的跟原文對不上，先留空")
@@ -530,6 +537,8 @@ class Job:
 
     def _where(self, s):
         s = self._limit(s)
+        if re.search(r"生日|日期|時間", s["column"]) and (m := re.search(r"(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*月(?!\s*[\d一二三四五六七八九十])", self.user)) and re.fullmatch(r"\D*0?\d{1,2}\D*", str(s["value"])):
+            s = {**s, "op": "包含", "value": f"{int(think._cn(m[1]))}月"}                  # 它寫成「包含 01」「包含 /1/」：要的是他說的那個月
         t = self._with(s["from"], s["column"])
         try:
             r = sheet.where(t, s["column"], s["op"], s["value"])
@@ -956,6 +965,8 @@ def _worked(text, ev) -> str:
 def _each(text, src) -> str:
     """「親愛的 [姓名] 您好」：名單就在手上，一人一份填好；名單裡沒有的留空格給他填。"""
     hole = re.compile(r"[\[【〔{]{1,2}\s*([\u4e00-\u9fff]{1,10})\s*[\]】〕}]{1,2}")
+    if c := next((str(c) for t in src if isinstance(t, T) for c in t.cols if re.search(r"姓名|名字|稱呼", str(c))), ""):           # [同學姓名]、[對方名字]，說的都是名單上的姓名
+        text = re.sub(r"[\[【〔{]{1,2}\s*[\u4e00-\u9fff]{0,6}(姓名|名字|大名)\s*[\]】〕}]{1,2}", f"[{c}]", text)
     if not (names := hole.findall(text)):
         return text
     blank = lambda m: "＿＿＿＿"
@@ -1063,6 +1074,11 @@ def mend(steps, files, last, user) -> list[dict]:
             src = steps[x["from"] - 1] if x["do"] == "統計" and x["from"] else None
             if src and not x["by"] and src["do"] == "讀表格" and len(src["files"]) > 1:
                 steps = [*steps[:i], {**x, "by": "檔案"}, *steps[i + 1:]]
+        for i, x in enumerate(steps):                                  # 「送出的」那張讀了卻沒人用，第二個總數算到第一個總數上面去了
+            if x["do"] == "統計" and x["from"] and steps[x["from"] - 1]["do"] == "統計" and not steps[x["from"] - 1]["by"]:
+                used = {y.get("from") for y in steps if y["do"] == "統計"}
+                free = next((k for k, y in enumerate(steps, 1) if y["do"] == "讀表格" and k not in used), 0)
+                steps = [*steps[:i], {**x, "from": free or steps[x["from"] - 1]["from"]}, *steps[i + 1:]]
         sums, read = [x for x in steps if x["do"] == "統計" and not x["by"]], [i for i, x in enumerate(steps, 1) if x["do"] == "讀表格"]
         if len(sums) == 1 and len(read) > 1 and sums[0]["from"] in read and steps[-1] is sums[0] and len(steps) + len(read) < 11:          # 讀了兩張只算一張：另一張也要算
             steps = [*steps, *({**sums[0], "from": i} for i in read if i != sums[0]["from"])]
@@ -1076,6 +1092,10 @@ def mend(steps, files, last, user) -> list[dict]:
         n = steps[i]
         if x["do"] == "篩選" and n["do"] == "寫" and x["from"] in n["from"] and i not in n["from"]:
             steps = [*steps[:i], {**n, "from": [i if y == x["from"] else y for y in n["from"]]}, *steps[i + 1:]]
+    while i := next((i for i, x in enumerate(steps, 1) if x["do"] == "加欄" and re.search(r"日|月", x["name"]) and re.search(r"日|時間", x["formula"]) and not re.search(r"[-+*/×÷()\d年月]", x["formula"]) and i < len(steps)), 0):      # 加一欄「月份」＝「生日」：只是把同一欄抄一次，後面直接用生日
+        old, new = steps[i - 1]["name"], steps[i - 1]["formula"].strip()
+        steps = [{**y, **{k: new for k in ("column", "by") if k in y and y[k] == old}, **({"unit": "月"} if y.get("by") == old and "月" in old else {}), **({"columns": [c for c in y["columns"] if c != old]} if "columns" in y else {})} for y in steps]
+        steps = _drop(steps, i)
     for i, x in enumerate(steps[:-1], 1):                                 # 挑好欄位卻存了前面那張：剛做好、沒有別人用的，就是要存的
         n = steps[i]
         if x["do"] in ("留欄位", "排序", "篩選", "加欄") and n["do"] == "存檔" and n["from"] != i and not any(y.get("from") == i or y.get("other") == i for y in steps[i:] if isinstance(y.get("from"), int)):

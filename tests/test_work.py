@@ -481,3 +481,21 @@ def test_greetings_already_written_are_not_copied_again(home):
     t = S.T(["姓名"], [["李志強"], ["吳文雄"]]); r = W._each("[姓名] 李志強，祝您生日快樂。\n[姓名] 吳文雄，祝您福氣滿滿。", [t]); assert r == "李志強，祝您生日快樂。\n吳文雄，祝您福氣滿滿。", r
     assert W._each("[姓名] 您好", [t]).count("您好") == 2
     j = W.Job(home[0], Plan(), "要準備哪些文件", []); x = "□ 理賠申請書\n備註：\n1. 依條款整理\n2. 兩年內提出"; assert j._only_listed([], x, "應備：理賠申請書") == x and not j.notes
+
+
+def test_receipt_split_into_parts_keeps_only_the_total(home):
+    from butler import think
+    db, d, _ = home; (d / "收據").mkdir(); [(d / "收據" / f"收據{n}.txt").write_text(f"仁愛醫院\n日期 10/{n}\n掛號費 360 元\n藥費 200 元\n合計 560 元", encoding="utf-8") for n in (1, 2)]; scan.scan(db, d); inside.build(db)
+    one = lambda n: {"rows": [{"日期": f"10/{n}", "金額": x} for x in ("掛號費 360 元", "藥費 200 元", "合計 560 元")]}; r = Agent(db, Plan([{"do": "讀表格", "files": [1, 2], "columns": ["日期", "金額"]}], one(1), one(2))).ask("把這兩張收據整理成一張表，要有日期、金額"); assert r.count("560") == 2 and "掛號費" not in r and "收據1｜" not in r, r
+    got = W.mend([{"do": "讀表格", "files": [1], "columns": []}, {"do": "讀表格", "files": [2], "columns": []}, {"do": "統計", "from": 1, "by": "", "value": "金額", "how": "加總", "unit": ""}, {"do": "統計", "from": 3, "by": "", "value": "金額", "how": "加總", "unit": ""}], [dict(name="a.xlsx", ext=".xlsx", score=3)] * 2, False, "收到和送出各是多少"); assert [x["from"] for x in got if x["do"] == "統計"] == [1, 2]
+    assert "1,800元" in think.commas("多少錢", "手機拍照（1800元）") and "0912" in think.commas("多少錢", "手機 0912345678 付 1800 元")
+
+
+def test_month_and_name_written_another_way(home):
+    t = S.T(["姓名", "生日"], [["林小美", "1958/3/12"], ["李志強", "1957/1/25"], ["周美玉", "1958/11/2"]]); j = W.Job(home[0], Plan(), "一月生日的同學有誰？", [], last=t)
+    for v in ("01", "/1/", "1月"): assert [r[0] for r in j._where({"do": "篩選", "from": 0, "column": "生日", "op": "包含", "value": v}).rows] == ["李志強"], v
+    assert W._each("[同學姓名]同學，生日快樂！", [S.T(["姓名"], [["李志強"], ["吳文雄"]])]).startswith("李志強同學，生日快樂！")
+
+
+def test_a_copied_column_is_not_added():
+    got = W.mend([{"do": "讀表格", "files": [1], "columns": []}, {"do": "加欄", "from": 1, "name": "月份", "formula": "生日"}, {"do": "排序", "from": 2, "column": "月份", "order": "從小到大", "top": 0}], [dict(name="通訊錄.xlsx", ext=".xlsx", score=4)], False, "把通訊錄照生日月份排"); assert [x["do"] for x in got] == ["讀表格", "排序"] and got[1]["from"] == 1 and got[1]["column"] == "生日"
