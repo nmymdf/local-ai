@@ -180,3 +180,15 @@ def test_revise_keeps_what_broke_and_leaves_no_blanks():
 
 
 def test_left_out_date_comes_with_its_sentence(): assert K.missed("四、行動不便住戶可登記爬梯機協助，登記至 2 月 20 日。", "") == ["行動不便住戶可登記爬梯機協助，登記至 2 月 20 日"]
+
+
+def test_a_copy_is_not_a_revision():
+    """「再親切一點」：真 AI 原封不動抄一次，還說改好了（2027-01-01）。"""
+    from butler import revise
+    src = "看你想用什麼語氣：\n\n隨性一點：\n「阿明，我下週會去你那邊，有空喝個茶嗎？」\n\n正式一點：\n「好久沒見了，下週我會去你那邊，想找你聚聚。」"
+    class E:
+        def __init__(s, *t): s.t, s.seen = list(t), []
+        def chat(s, m, **k): s.seen.append(m[-1]["content"]); return {"text": s.t.pop(0), "calls": []}
+    copy = "阿明，我下週會去你那邊，有空喝個茶嗎？\n\n好久沒見了，下週我會去你那邊，想找你聚聚。"; new = "阿明，好想你啊！我下週會去你那邊，一起喝個茶好嗎？"
+    e = E(copy, new); assert revise.work(e, src, "親切")[0] == new and "看你想用什麼語氣" not in e.seen[0] and "一個字都沒有改" in e.seen[1]
+    assert revise.work(E(copy, copy), src, "親切")[0] == ""

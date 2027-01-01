@@ -926,7 +926,7 @@ class Agent:
         if play:
             msgs[:2] = [{"role": "system", "content": practice.guide(self.scene, self.db)}]
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
-        refused = blank = False
+        refused = blank = made = False
         self._noted, checked, asked, plan, self._papers = False, False, False, None, False
         self._proof, found, fixed, self._doubt = [], None, False, False                       # 這一輪查到的資料：回答裡的數字、日期都要對得到
         if not play and not worry and not self._plan_list and (when := think.asks_ahead(user)):    # 問接下來有什麼事：行事曆、信、文件都先由程式看過，不靠模型記得要看
@@ -986,6 +986,12 @@ class Agent:
                 checked = True               # 只說「我來幫你找找看」就停了：叫它真的去找
                 msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：你只說要找，還沒有真的找。現在就用工具找，再回答我剛才的問題。）"}]
                 r = self._must(msgs, ("search_files", "search_inside", "mail_list", "calendar_list", "overview", "find_duplicates"), stop, 200)
+            if not play and not worry and not r["calls"] and not used and not data and not checked and not self._letter and not self._advice and inside.ready(self.db) \
+                    and (re.search(r"我(剛剛?|剛才|已經)?(幫你|替你)?(查|翻|看|找)(了|過|到)", tw(r["text"])) or self.looked and re.search(r"去年|前年|上(一)?(次|期|個月|回)|以前|之前|原本|貴|便宜|差多少|多還是少", user)) \
+                    and (bad := think.no_proof(fix_dates(tw(r["text"])), known)):
+                checked = made = True        # 「比去年貴嗎」：沒有查，就自己編一個去年的金額，還說「我查了一下」
+                msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": f"（系統檢查：你沒有真的查過，「{'」「'.join(bad[:3])}」沒有根據。先用 search_inside 找，再回答我剛才的問題；找不到就老實說沒有看到，不可以自己寫數字。）"}]
+                r = self._must(msgs, ("search_inside",), stop, 200)
             if not play and not worry and not r["calls"] and not planned and not asked and "suggest_plan" not in done and self._wants_plan(user):
                 asked = True                 # 他說要整理，就直接列計畫，不要反問
                 msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：對方要你整理，請直接用 suggest_plan 或 propose_move 列計畫，不要反問。列計畫不會動到檔案。）"}]
@@ -1010,6 +1016,9 @@ class Agent:
                     fixed = True                 # 說了資料裡沒有的數字：要它照資料重寫一次
                     msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": f"（系統檢查：「{'」「'.join(bad[:4])}」在查到的資料裡沒有。請照資料重寫一次回答，資料沒有的就不要說；要加總請用 calculate。不要提到這次檢查。）"}]
                     continue
+                if bad and made:                 # 又編一次：有問題的句子整句拿掉
+                    text = "".join(s for s in re.findall(r"[^。！？\n]*[。！？\n]?", text) if not think.no_proof(s, "\n".join([known, *self._proof]))).strip()
+                    text, bad = text if re.search(r"沒有?(看到|找到|寫|資料|紀錄|記錄)", text) else (text + "\n" if text else "") + "你問的這個，我在電腦裡的文件和信裡沒有看到，不能亂說。", []
                 if bad:
                     text += f"\n（「{'」「'.join(bad[:4])}」我在資料裡對不到，請自己再核對一次。）"
                 if self._into and not fixed and step < self.MAX_STEPS - 2 and not think.is_in(text, self._into):

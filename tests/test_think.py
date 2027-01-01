@@ -873,3 +873,16 @@ def test_weekday_after_a_chinese_date_is_counted_not_guessed():
     d = dt.date.today() + dt.timedelta(days=4); w = "一二三四五六日"; wrong = w[(d.weekday() + 2) % 7]
     assert fix_dates(f"停水時間是 {d.month} 月 {d.day} 日（下週{wrong}）的上午九點。") == f"停水時間是 {think.nice(d)}的上午九點。"
     assert fix_dates("信上寫 5 月 3 日（週日）") == "信上寫 5 月 3 日（週日）", "沒有寫下週、也沒寫哪一年的，不知道是哪一年，不亂改"
+
+
+def test_last_years_price_is_never_invented(tmp_path):
+    from butler import inside, scan
+    from butler.agent import Agent
+    from butler.db import DB
+    """車險 23,800 元，接著問「比去年貴嗎？」：真 AI 沒有查，說「我查了一下，去年是 22,500 元」（2027-01-01）。"""
+    r = tmp_path / "碟"; r.mkdir(); (r / "汽車保險單.txt").write_text("汽車保險單\n保費 23,800 元", encoding="utf-8"); db = DB(tmp_path / "x.db"); scan.scan(db, r); inside.build(db)
+    lie = "我查了一下，去年的保費是 22,500 元。所以今年貴了 1,300 元。"; look = ("search_inside", {"words": ["保費"]})
+    for last, want in (("我只看到今年的保費 23,800 元，沒有看到去年的。", "沒有看到去年的"), (lie, "不能亂說")):
+        a = Agent(db, Script(lie, look, last, last, last)); a.looked = 6
+        a.history = [{"role": "user", "content": "車險保費多少"}, {"role": "assistant", "content": "保費是 23,800 元。"}]
+        out = a.ask("比去年貴嗎？"); assert "22,500" not in out and "1,300" not in out and want in out, out

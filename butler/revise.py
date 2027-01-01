@@ -54,10 +54,16 @@ def lost(old, new) -> list[str]:
 def work(engine, text, how, name="", stop=lambda: False, name_of="") -> tuple[str, str]:
     """（改好的稿子, 要提醒他的話）。改出來有原文沒有的數字，就再改一次；還是有就拿掉那一句。"""
     src, odd = no_orders(text.strip()[:6000])
+    if len(said := re.findall(r"(?m)^[ 　]*(?:\d+[.、][ 　]*|・)?「([^」\n]{6,})」[ 　]*$", src)) > 1:
+        src = "\n\n".join(said)                            # 剛才給了好幾句讓他選：只改那幾句，中間的說明不是稿子
+    same = lambda a, b: re.sub(r"\W", "", a) == re.sub(r"\W", "", b)
     best, more = "", ""
     for _ in range(2):
         r = engine.chat([{"role": "system", "content": "你是改稿子的人，只輸出改好的稿子。"}, {"role": "user", "content": ASK.format(name=f"「{name}」" if name else "他", text=src, how=_HOW[how], more=more)}], stop=stop, max_tokens=min(1400, 300 + len(src) * 2), temperature=0.3)
         best = blanks(clean(r["text"]), src, name_of)
+        if same(best, src) and how != "通順" and not stop():       # 原封不動抄回來，不可以說改好了
+            best, more = "", f"\n・上次你一個字都沒有改。這次要真的換說法，讓人一看就覺得比較{how}。"
+            continue
         bad = think.no_proof(best, src) + think.twisted(best, src)
         if not bad or stop():
             break
