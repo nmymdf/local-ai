@@ -788,7 +788,7 @@ class Job:
             if d < dt.date.today().isoformat():
                 old += 1
                 continue
-            tm = remind.clock(str(r[c])) if c is not None and r[c] else remind.clock(str(r[a]))
+            tm = remind.clock(str(r[c])) if c is not None and r[c] else remind.clock(str(r[a])) or (remind.clock(str(r[b])) if re.search(r"\d\s*[:：點]|[一二兩三四五六七八九十]\s*點", str(r[b])) else None)          # 「下午五點飛機」：時間寫在事情裡
             self.events.append({"day": d, "time": f"{tm[0]:02d}:{tm[1]:02d}" if tm else "", "title": name(r)[:60]})
         if not self.events:
             raise Stuck("沒有看得懂的日期可以記" + ("，日期都已經過了" if old else ""))
