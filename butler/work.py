@@ -122,6 +122,12 @@ def _pairs(user) -> list[tuple[str, float]]:
     return out
 
 
+def guide() -> str:
+    """拆步驟的固定說明。打開後趁空檔先讀好，他第一次交代事情才不用多等半分鐘。"""
+    t = dt.date.today()
+    return GUIDE.format(today=f"{t.isoformat()} 週{'一二三四五六日'[t.weekday()]}")
+
+
 _SAVE = re.compile(r"(好)?[，, ]*(請|幫我|麻煩)*(把)?(它|這(個|些|份|張)?(表|結果|資料)?|剛才(的|那份)?|結果|上面的)?(幫我)?(存|做|轉|匯出)(成|到|為)? ?(一份|一個)?(?P<k>excel|word|pdf|試算表|文字檔) ?(檔案?)?([，,、 ]*(檔名|名字|檔案名稱|名稱)?(叫做?|是|用|取名|命名為|：|:)+ ?(?P<t>[^，。,]{1,40}))?[。！! ]*(謝謝)?[。！! ]*", re.I)
 _YES = re.compile(r"是|要|會|參加|會參加|出席|來|會來|有|好|可以|[YyVvOo✓✔]|yes", re.I)
 _NO = re.compile(r"否|不|不要|不會|不參加|不出席|不來|無|沒有|未定|未回|不行|[NnXx✗✘]|no|", re.I)
@@ -200,9 +206,8 @@ class Job:
         return "\n".join(out) or "（沒有）"
 
     def think(self, trouble="") -> list[dict]:
-        t = dt.date.today()
         q = f"電腦裡可能用得到的檔案：\n{self._seen_once()}\n\n他說：{self.user}\n\n請寫出步驟，JSON 寫成一行，不要換行。" + trouble
-        r = self.engine.chat([{"role": "system", "content": GUIDE.format(today=f"{t.isoformat()} 週{'一二三四五六日'[t.weekday()]}")}, {"role": "user", "content": q}], stop=self.stop, temperature=0.1, max_tokens=900, form=FORM)
+        r = self.engine.chat([{"role": "system", "content": guide()}, {"role": "user", "content": q}], stop=self.stop, temperature=0.1, max_tokens=900, form=FORM)
         try:
             got = json.loads(r["text"])["steps"]
         except (ValueError, KeyError, TypeError):

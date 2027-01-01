@@ -160,7 +160,7 @@ class Engine:
                 return
             self.early = c
         try:
-            self._post("/v1/chat/completions", {"model": "local", "messages": messages, "tools": tools, "max_tokens": 1,
+            self._post("/v1/chat/completions", {"model": "local", "messages": messages, **({"tools": tools} if tools else {}), "max_tokens": 1,
                                                 "chat_template_kwargs": {"enable_thinking": False}}, c)
         except (LLMError, AttributeError):
             pass

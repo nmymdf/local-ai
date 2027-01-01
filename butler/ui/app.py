@@ -560,6 +560,7 @@ class Main(QMainWindow):
             if not r[1]:
                 c.mode, c.speed = "只用處理器（顯示卡沒有啟動成功）", "很慢"
             self.state.setText("AI 已準備好")
+            self.agent.read_guide()                # 趁他還沒說話，先讀好「怎麼拆步驟」，第一次交代事情才不用多等
         def fail(m):
             self.engine_error = m
             self.state.setText("AI 沒有啟動，先用基本功能（原因在「記憶與安全」）")

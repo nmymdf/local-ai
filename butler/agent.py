@@ -878,6 +878,12 @@ class Agent:
             msgs = [{"role": "system", "content": self.system()}, *self.history, {"role": "user", "content": "嗯"}]
             threading.Thread(target=self.engine.ahead, args=(msgs, specs(self.db), self.engine.turn), daemon=True).start()
 
+    def read_guide(self):
+        """AI 剛醒來、他還沒說話：先讀好拆步驟的說明。他一開口就讓路。"""
+        if self.engine and hasattr(self.engine, "ahead"):
+            msgs = [{"role": "system", "content": work.guide()}, {"role": "user", "content": "電腦裡可能用得到的檔案："}]
+            threading.Thread(target=self.engine.ahead, args=(msgs, None, self.engine.turn), daemon=True).start()
+
     def _save(self, role, text, cards=None):
         now = dt.datetime.now().isoformat(" ", "seconds")
         if self.conv is None:

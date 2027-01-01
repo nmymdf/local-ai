@@ -113,3 +113,19 @@ def test_engine_finds_the_model_after_changing_folder(tmp_path, monkeypatch):
     except OSError: pass
     monkeypatch.chdir(got["cwd"])
     assert os.path.isfile(got["cmd"][0]) and os.path.isfile(got["cmd"][2])
+
+
+def test_guide_is_read_while_idle(tmp_path):
+    """第一次交代事情不用多等：打開後先讀好拆步驟的說明，而且要和真的用的那一份一字不差。"""
+    from butler import work
+    from butler.agent import Agent
+    from butler.db import DB
+    got = []
+    class E:
+        turn = 0
+        def ahead(self, m, tools, turn): got.append((m, tools))
+    a = Agent(DB(tmp_path / "a.db"), E()); got.clear(); a.read_guide()
+    for _ in range(50):
+        if got: break
+        time.sleep(0.02)
+    assert got[0][0][0] == {"role": "system", "content": work.guide()} and not got[0][1]
