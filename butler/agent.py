@@ -755,7 +755,10 @@ class Agent:
     def _store(self, kind, asked, text, cards, on_card):
         """把內容存成新檔案。有清單的直接用清單，不經過 AI，一筆都不會錯。"""
         rows, more = None, ""
+        mine = re.findall(r"(?m)^\s*(?:[・\-*•□]|\d+[.、])\s*(.+)$", text)
         for c in reversed(cards):
+            if c.get("type") == "files" and len(mine) > 1 and not any(r["name"] in x or os.path.splitext(r["name"])[0] in x for r in c["rows"] for x in mine):
+                continue                          # 我寫的清單是「要準備哪些文件」，卡片只是我看了哪個檔案：要存的是我寫的
             if not self._plan_list and (kind == "xlsx" or re.search(r"清單|列出|名單|有哪些", asked)) and (rows := hands.from_card(c)):
                 more = f"（只存了前 {len(rows) - 1:,} 個，全部有 {c['total']:,} 個。）" if c.get("total", 0) > len(rows) - 1 else ""
                 break
@@ -764,13 +767,13 @@ class Agent:
             rows, text = ([v.cols, *v.rows], "") if isinstance(v, work.T) else (None, v.text if v else text)
         if self._art and not rows and any(text == a for _, a in self._art.asked):       # 問完那篇文章才說「存起來」：要的是整份摘要，連問過的一起存
             text = self._art.out + "\n\n問過的：\n" + "\n\n".join(f"問：{q}\n{a}" for q, a in self._art.asked)
-        text = hands.body(text)
+        text = re.sub(r"(?m)^[ \t]*[・\-*•]?[ \t]*\[ ?\] *", "□ ", hands.body(text))
         if self._art and not rows and self._art.points and self._art.head[:20] in text and self._art.points[0][0] in text:
             text = re.sub(r"\n*想核對的話，跟我說「[^」]*」。", "", text) + "\n\n" + self._art.sources()       # 存成檔案的摘要，附上每一點的原文
             asked = self._art.name + " 摘要"
         if not rows and not text:
             return "還沒有可以存的內容。先跟我說要寫什麼。"
-        title = asked if asked.endswith("_改過") else re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|請", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())
+        title = asked if asked.endswith("_改過") else re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|(?<!申)請(?!假|款|客|問卷)", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())
         title = re.sub(r"^(把|將)(?=.{2,})|(?<=.{2})(排|做|整理|列|弄)(成|出).{0,6}$", "", title)[:24] or "小管家"
         try:
             p = hands.save(kind, title, text, rows)
@@ -1371,7 +1374,7 @@ class Agent:
         text = re.sub(r"(這|上|下)個?週的?\s*(?=(十[一二]?|[一二三四五六七八九]|\d{1,2})\s*月(?!\s*[\d一二三四五六七八九十]))", "", text)       # 「這週十月底」說不通
         text = fix_dates(text)
         if not self.scene:
-            text = think.cannot(think.right_age(text, self._known()))
+            text = think.commas(self._said, think.cannot(think.right_age(text, self._known())))
             text = think.just_listen(self._said, think.no_inside_names(text))
             text = re.sub(r"[^。！？\n]*系統(提示|檢查|告訴)我[^。！？\n]*[。！？]?\s*", "", text) or text          # 程式跟它說的話，他看不到也不用知道
             text = re.sub(r"(?m)(先生|小姐)\s*[/／]\s*(女士|小姐|先生)(?=[，,、：:\s]|您|你|$)", "", text)          # 寫給店家的，「甲先生/女士」像沒填完的表格

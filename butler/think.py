@@ -989,6 +989,14 @@ def one_day(t, today=None):
     return d, f"{h[0] + (12 if near[1] in ('下午', '晚上') and h[0] < 12 else 0):02d}:{h[1]:02d}" if h else ""
 
 
+def commas(user, t) -> str:
+    """問多少錢的，1800 寫成 1,800；年份、電話、編號不動。"""
+    if not re.search(r"多少|錢|費|金額|總共|加起來|貴|便宜", user):
+        return t
+    fix = lambda s: re.sub(r"(?<![\d,.:：/\-A-Za-z#])([1-9]\d{3,7})(?![\d:：/\-A-Za-z]|,\d|\.\d|\s*(?:年|號|度|字|%|％|西元))", lambda m: f"{int(m[1]):,}", s)
+    return "".join(s if not re.search(r"費|錢|元|塊|加起來|總共|合計|包給|包了|花|付|繳|存|金額", s) or re.search(r"電話|手機|編號|帳號|末.碼", s) else fix(s) for s in re.split(r"(?<=[。！？\n])", t))
+
+
 def yearly_more(user, t) -> str:
     """「停車費漲到 1,800，原本一千五，一年要多付多少」：答案由程式算，不可以只說「我會算給你聽」。"""
     t = re.sub(r"[^。！？\n]*(我(會|來|再|先|可以)?用?\s*(calculate|計算(工具|機)?)|我(會|來|再)(幫你)?算(給你|一下)|算給你聽)[^。！？\n]*[。！？]?", "", t).strip()

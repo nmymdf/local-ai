@@ -428,3 +428,25 @@ def test_three_things_in_one_day(home):
 
 def test_asked_to_go_online(home):
     db, _, _ = home; a = Agent(db, e := Plan()); assert "我不上網" in a.ask("上網查一下台電的電費怎麼算") and not e.saw
+
+
+def test_many_steps_for_two_tables_are_cut_to_one_match(home):
+    db, d, _ = home; h = d / "禮金"; book(h / "收到的禮金.xlsx", ["姓名", "關係", "金額"], ["林小美", "同學", 3600], ["周美玉", "同學", 2000], ["陳大同", "同事", 6000]); book(h / "送出的禮金.xlsx", ["姓名", "事由", "金額"], ["陳大同", "喬遷", 3000]); scan.scan(db, d); inside.build(db); read = lambda *f: {"do": "讀表格", "files": list(f), "columns": []}; m = lambda a, b: {"do": "對照", "from": a, "other": b, "column": "姓名", "other_column": "姓名", "keep": "前面全部加上後面的欄位"}; f = lambda n, v: {"do": "篩選", "from": n, "column": "事由", "op": "包含", "value": v}
+    r = Agent(db, Plan([read(1), read(2), m(1, 2), f(3, "結婚"), f(3, "新居"), m(4, 5)])).ask("收到的禮金裡，哪些人我還沒有回送過？"); assert "林小美" in r and "周美玉" in r and "陳大同" not in r, r
+    r = Agent(db, Plan([read(1), read(2), {"do": "統計", "from": 1, "by": "", "value": "金額", "how": "加總", "unit": ""}])).ask("收到的禮金和送出的禮金各是多少"); assert "11,600" in r and "3,000" in r, r
+
+
+def test_numbers_from_files_are_not_his_words():
+    f = [dict(name=f"{n}.txt", ext=".txt", score=4) for n in ("條款", "住院證明")]; rd = lambda n: {"do": "讀文章", "files": [n]}
+    got = W.mend([rd(1), rd(2), {"do": "用他說的", "columns": ["天數", "給付"], "rows": [["5", "2000"]]}, {"do": "加欄", "from": 3, "name": "x", "formula": "天數*給付"}], f, False, "我上次住院，照條款可以賠多少錢？"); assert [x["do"] for x in got] == ["讀文章", "讀文章", "寫"] and got[2]["from"] == [1, 2]
+
+
+def test_a_checklist_is_saved_not_the_file_it_came_from(home):
+    db, _, out = home; a = Agent(db, Plan()); card = {"type": "files", "total": 1, "rows": [{"name": "醫療險條款.txt", "folder": "x", "kind": "文件", "size": 1, "taken": None, "mtime": 0}]}
+    a._store("docx", "申請理賠要準備哪些文件，列成一張可以打勾的清單", "申請理賠要準備：\n・[ ] 理賠申請書\n・[ ] 診斷證明書正本", [card], lambda c: None); t = [p.text for p in docx.Document(next(out.glob("申請理賠*.docx"))).paragraphs]; assert "□ 理賠申請書" in t and "□ 診斷證明書正本" in t, t
+
+
+def test_two_sums_are_both_kept_and_commas(home):
+    from butler import think
+    j = W.Job(home[0], Plan(), "x", []); j.vals = {1: S.T(["項目", "大人加總"], [["全部", 8]]), 2: S.T(["項目", "小孩加總"], [["全部", 4]])}; assert j.result().rows == [["全部", 8, 4]]
+    assert think.commas("要多少錢", "費用是 1800、2600。加起來是 5900。2027 年的電話 0912345678。") == "費用是 1,800、2,600。加起來是 5,900。2027 年的電話 0912345678。" and think.commas("幾年", "民國 1800 元") == "民國 1800 元"

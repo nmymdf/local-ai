@@ -429,7 +429,7 @@ class Job:
                 raise Stuck(f"「{r['name']}」讀不到：{x['why']}")
             out.append((r["name"], no_orders(x["text"])[0]))
         self.log.append("讀了" + "、".join(f"「{n}」" for n, _ in out))
-        return Text("\n\n".join(f"【{n}】\n{t}" for n, t in out) if len(out) > 1 else out[0][1], "、".join(n for n, _ in out))
+        return Text("\n\n".join(f"【{n}】\n{t}" for n, t in out) + f"\n\n（以上一共 {len(out)} 份）" if len(out) > 1 else out[0][1], "、".join(n for n, _ in out))
 
     def _list(self, s):
         names = [os.path.splitext(w)[0] for w in s["words"] if re.search(r"\.[A-Za-z0-9]{2,4}$", w)]
@@ -831,6 +831,9 @@ class Job:
 
     def result(self):
         """接著說「再依金額排」時要用的。"""
+        nums = [v for k, v in sorted(self.vals.items()) if k and isinstance(v, T) and len(v.rows) == 1 and v.rows[0][0] == "全部" and len(v.cols) == 2]
+        if len(nums) > 1 and not self.ask and not getattr(self, "wrong", "") and nums[-1] is self.vals[max(self.vals)]:          # 大人 8、小孩 4：接著說「照這個人數」，兩個都要在
+            return T(["項目", *(v.cols[1] for v in nums)], [["全部", *(v.rows[0][1] for v in nums)]], nums[0].name)
         return next((self.vals[k] for k in sorted(self.vals, reverse=True)), None) if not self.ask and not getattr(self, "wrong", "") else None      # 做到一半卡住的不能留著：會拿已經繳了的人去寫催繳
 
 
@@ -976,8 +979,14 @@ def mend(steps, files, last, user) -> list[dict]:
     steps = [s for s in steps if s["do"] != "寫" or "讀表格" not in s["what"]]                # 把我提醒它的話當成要寫的內容
     if only and not steps and not last and files and not two_tables(user, files) and re.search(r"[？?]|什麼|多少|幾|哪|誰|嗎", user):               # 只會把問題問回來：答案在檔案裡，先看再答
         steps = [{"do": "讀文章", "files": [i for i, r in enumerate(files[:5], 1) if r["ext"] not in desk.IMG]}, {"do": "寫", "from": [1], "what": "照資料回答他的問題，一到三句話；有期限或算式的寫清楚怎麼來的"}]
-    if re.search(r"(吃|用|服)藥|藥袋|藥單", user) and re.search(r"表", user):                       # 藥的用法一格一格放對，不要把天數放到注意事項
-        steps = [{**s, "columns": ["藥名", "什麼時候吃", "吃幾天"]} if s["do"] == "讀表格" and files and s["files"] and all(0 < n <= len(files) and files[n - 1]["ext"] not in sheet.KINDS for n in s["files"]) else s for s in steps]
+    if re.search(r"(吃|用|服)藥|藥袋|藥單", user) and re.search(r"表", user):                       # 藥的用法一格一格放對，不要把天數放到注意事項；抄出來的表就是成品，不用再寫一次
+        bags = [n for n in dict.fromkeys(n for s in steps for n in s.get("files", [])) if 0 < n <= len(files) and files[n - 1]["ext"] not in sheet.KINDS]
+        if bags:
+            k = _KEEP.search(user)
+            steps = [{"do": "讀表格", "files": bags, "columns": ["藥名", "什麼時候吃", "吃幾天"]}, *([{"do": "存檔", "from": 1, "kind": k[2].lower(), "title": "吃藥表"}] if k else [])]
+    made = next((i for i, s in enumerate(steps) if s["do"] == "用他說的" and s["rows"] and not any(_written(c, user) for r in s["rows"] for c in r if str(c).strip())), 0)
+    if made and all(s["do"] in ("讀文章", "讀表格") for s in steps[:made]):                     # 把檔案裡的數字當成是他說的：直接照讀到的回答
+        steps = [*steps[:made], {"do": "寫", "from": list(range(1, made + 1)), "what": "照資料回答他的問題，一到四句話；要算的把算式寫出來，用資料裡真的數字"}]
     q = next((i for i, x in enumerate(steps) if x["do"] == "問他"), 0)
     if q and len(steps) < 9 and any(x["do"] in ("讀文章", "讀表格") for x in steps[:q]):                 # 看了一份就來問他；答案可能在旁邊那幾份（住院證明），先全部看過
         read = {n for x in steps for n in x.get("files", [])}
@@ -985,8 +994,10 @@ def mend(steps, files, last, user) -> list[dict]:
         steps = [*steps[:q], {"do": "讀文章", "files": more[:5]}, *steps[q + 1:]] if more else _drop(steps, q + 1)
         if steps[-1]["do"] in ("讀文章", "讀表格"):
             steps = [*steps, {"do": "寫", "from": [], "what": "照資料回答他的問題，一到四句話；資料裡真的沒有、要他補的，最後用一句話問"}]
-    if not last and LACK.search(user) and not any(s["do"] == "對照" for s in steps) and (two := two_tables(user, files)) and re.search(r"誰|哪|什麼人|名單|對照|找出|列出", user):
-        steps = [*({"do": "讀表格", "files": [i], "columns": []} for i in two), {"do": "對照", "from": 1, "other": 2, "column": "", "other_column": "", "keep": "只有前面有"}]
+    odd = [s["do"] for s in steps]
+    if not last and LACK.search(user) and ("對照" not in odd or odd.count("對照") > 1 or len(odd) > 5) and not any(s["do"] == "篩選" and str(s["value"]) in user for s in steps) and (two := two_tables(user, files)) and re.search(r"誰|哪|什麼人|名單|對照|找出|列出", user):
+        end = [{**s, "from": [3] if s["do"] == "寫" else 3} for s in steps[-1:] if s["do"] in ("寫", "存檔")]                  # 兩張表對一次就是答案，多的步驟只會把自己繞進去
+        steps = [*({"do": "讀表格", "files": [i], "columns": []} for i in two), {"do": "對照", "from": 1, "other": 2, "column": "", "other_column": "", "keep": "只有前面有"}, *end]
     at = next((i for i, x in enumerate(steps, 1) if x["do"] == "對照"), 0)
     while at and LACK.search(user) and (i := next((i for i, x in enumerate(steps, 1) if i > at and x["do"] == "篩選" and str(x["value"]) not in user), 0)):
         steps = _drop(steps, i)                                      # 「誰還沒回送」：對照完就是答案，它自己再加的「事由要包含結婚」會把人漏掉
@@ -995,6 +1006,9 @@ def mend(steps, files, last, user) -> list[dict]:
             src = steps[x["from"] - 1] if x["do"] == "統計" and x["from"] else None
             if src and not x["by"] and src["do"] == "讀表格" and len(src["files"]) > 1:
                 steps = [*steps[:i], {**x, "by": "檔案"}, *steps[i + 1:]]
+        sums, read = [x for x in steps if x["do"] == "統計" and not x["by"]], [i for i, x in enumerate(steps, 1) if x["do"] == "讀表格"]
+        if len(sums) == 1 and len(read) > 1 and sums[0]["from"] in read and steps[-1] is sums[0] and len(steps) + len(read) < 11:          # 讀了兩張只算一張：另一張也要算
+            steps = [*steps, *({**sums[0], "from": i} for i in read if i != sums[0]["from"])]
     if steps and steps[0]["do"] == "列檔案" and steps[0]["words"] and not last:                        # 要讀那兩個檔案的內容，不是要列檔名
         have = [next((i for i, r in enumerate(files, 1) if inside.norm(os.path.splitext(w)[0]) == _stem(r) and r["ext"] in sheet.KINDS), 0) for w in steps[0]["words"]]
         if all(have) and len(steps) > 1 and len(have) + len(steps) < 11:
