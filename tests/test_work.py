@@ -541,3 +541,11 @@ def test_letter_has_no_blank_deadline(tmp_path):
 
 def test_a_message_he_already_worded_needs_no_papers():
     f = [dict(name="出院通知.txt", ext=".txt", score=3)]; assert not W.wants("幫我寫一段話在家族群組說媽媽出院了，謝謝大家關心", f) and W.wants("幫名單上每個人寫一句祝福的訊息，謝謝他們", [dict(name="名單.xlsx", ext=".xlsx", score=3)])
+
+
+def test_totals_of_two_tables_are_not_left_blank():
+    """真 AI 拆的：第四步加總接錯、最後叫自己抄，還說要用第四和第五步，印出來兩個空格（2027-01-02）。"""
+    f = [dict(name="收到的禮金.xlsx", ext=".xlsx", score=3), dict(name="送出的禮金.xlsx", ext=".xlsx", score=3)]; s = lambda i: {"do": "統計", "from": i, "by": "", "value": "金額", "how": "加總", "unit": "年"}
+    p = [{"do": "讀表格", "files": [1], "columns": []}, {"do": "讀表格", "files": [2], "columns": []}, s(1), s(3), {"do": "寫", "from": [4, 5], "what": "兩個總額各是多少"}]
+    assert [(x["do"], x["from"]) for x in W.mend(p, f, False, "收到的禮金和送出的禮金各是多少")[2:]] == [("統計", 1), ("統計", 2)]
+    assert W.mend(p, f, False, "把收到和送出的禮金寫成一段說明")[-1]["from"] == [3, 4]

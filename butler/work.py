@@ -1152,6 +1152,9 @@ def mend(steps, files, last, user) -> list[dict]:
     if form and steps and len(steps) < 9 and re.search(r"填", user) and steps[-1]["do"] == "用他說的":           # 要填表，只把資料列出來就停了
         steps = [*steps, {"do": "套範本", "template": form, "from": len(steps)}]
     steps = [{**s, "from": i} if isinstance(s.get("from"), int) and s["from"] > i else s for i, s in enumerate(steps)]                  # 不能用自己或後面的結果
+    steps = [{**s, "from": [y - max(s["from"]) + i for y in s["from"] if y - max(s["from"]) + i > 0]} if isinstance(s.get("from"), list) and s["from"] and max(s["from"]) > i else s for i, s in enumerate(steps)]          # 前面只有四步，卻說要用第四、第五步：它多數了一步
+    if len(steps) > 3 and steps[-1]["do"] == "寫" and [s["do"] for s in steps[-3:-1]] == ["統計"] * 2 and not any(s["by"] for s in steps[-3:-1]) and re.search(r"各(是|有|自)?(總共|一共)?(是)?多少", user) and not re.search(r"寫|說明|信", user):
+        steps = steps[:-1]                                     # 「各是多少」：兩個總數由程式說，不用再叫它抄一次
     steps = [{**s, "from": i} if s["do"] == "存檔" and i and steps[i - 1]["do"] == "寫" else s for i, s in enumerate(steps)]      # 剛寫好就存，存的當然是寫好的那份
     if re.search(r"加總|合計|總計|總和", user) and re.search(r"表|excel", user, re.I):                     # 「整理成一張表，最後加總」：要的是整張表下面加一列，不是只有一個總數
         for i in [i for i, s in enumerate(steps, 1) if s["do"] == "統計" and not s["by"] and s["how"] == "加總" and i < len(steps) and steps[i]["do"] == "存檔" or i == len(steps) > 1 and s["do"] == "統計" and not s["by"] and s["how"] == "加總" and _KEEP.search(user)][:1]:
