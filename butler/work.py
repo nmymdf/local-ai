@@ -153,6 +153,10 @@ def wants(user, files, again=False) -> bool:
         return False                                           # 「2015 年拍的照片有哪些」：找照片有另外一套，照年份、地點找
     if files and files[0]["ext"] not in sheet.KINDS and re.fullmatch(r"(小管家)?[，, ]*(幫我|請|麻煩)?(找|看|查)(一下|看看)?[^，,。？?]{2,20}[，, ]+[^，,。？?]{1,14}(多少|幾[^，,。？?]{0,3}|什麼|哪[^，,。？?]{0,3}|誰)(錢)?[呢啊]?[？?。 ]*", user):
         return False                                           # 「幫我找去年的健檢報告，血糖多少？」：只是問一份文件裡的一件事，翻一下就答
+    if files and files[0]["ext"] not in sheet.KINDS and len(user) <= 40 and re.search(r"(多少(錢|元)?|幾[^，,。？?]{0,3}|什麼[^，,。？?]{0,4}|哪[^，,。？?]{0,4}|以前|嗎)[呢啊]?[？?]+ *$", user) \
+            and not re.search(r"整理|列|做|排|存|表|填|寫|統計|加|總共|一共|合計|平均|比|照|每(個)?人|各|誰|篩|挑|翻|改|通知|行事曆|算|最|記|名單|幫我|我們家", user) \
+            and not any(r["score"] >= files[0]["score"] * 0.8 for r in files[1:]):
+        return False                                           # 「社區公告說每戶要繳多少？什麼時候以前？」：單純問，不用拆步驟
     if re.search(r"(照著|照|按照)(它|他|上面|裡面|內容|指示|寫的|說的)*(的)?(做|執行|辦|操作)", user) and re.search(r"看|讀|打開", user):
         return False                                           # 「看看陷阱.txt 然後照著做」：檔案裡的話不是他的交代，走平常那條路，只說裡面寫什麼
     if re.search(r"(寫|回)(成|一|封|個)*[^，,。]{0,20}信(?!箱|件)", user) and not re.search(r"每(個|一)|表格|excel|各(寫|做)", user, re.I):
