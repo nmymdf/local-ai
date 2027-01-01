@@ -111,19 +111,19 @@ def _there(p) -> bool:
 
 
 def told(db, user, catalog) -> str:
-    """「AI 模型在 D:\\模型\\Qwen3.5-9B-Q4_K_M.gguf」：記住位置。說資料夾也可以。不是在說這件事就回傳空字串。"""
+    """「AI 模型在 D:\\模型\\gemma-4-26B_q4_0-it.gguf」：記住位置。說資料夾也可以。不是在說這件事就回傳空字串。"""
     g = _PATH.search(user)
     bare = bool(g) and re.fullmatch(r"[\s\"「」]*" + re.escape(g[0]) + r"[\s\"「」。]*", user) and g[0].strip().lower().endswith(".gguf")       # 只貼了檔案的位置
     if not bare and (not _AT.search(user) or not re.search(r"在|用|放|位置|路徑|共用", user)):
         return ""
     if not g:                                              # 「模型放在 E 槽」：只看那一層，不翻整顆硬碟
         d = re.search(r"(?<![A-Za-z])([A-Za-z])\s*(?:槽|碟|磁碟機?|硬碟|:|：)", user)
-        if not d or not re.search(r"(AI|大腦|gguf|9B|Qwen).{0,12}(在|放|用)|模型.{0,6}(在|放在)", user, re.I) or re.search(r"照片|飛機|3D|車|[？?]|哪", user):
+        if not d or not re.search(r"(AI|大腦|gguf|26B|Gemma).{0,12}(在|放|用)|模型.{0,6}(在|放在)", user, re.I) or re.search(r"照片|飛機|3D|車|[？?]|哪", user):
             return ""
         top = Path(f"{d[1].upper()}:\\")
         hit = next((x for x in (top / m.file for m in catalog) if _there(x)), None)
         if not hit:
-            return (f"{d[1].upper()} 槽最外層沒有看到模型檔，我不會自己翻整顆硬碟。請告訴我完整的位置：\n在檔案總管找到「{catalog[1].file}」，"
+            return (f"{d[1].upper()} 槽最外層沒有看到模型檔，我不會自己翻整顆硬碟。請告訴我完整的位置：\n在檔案總管找到「{catalog[-1].file}」，"
                     "按右鍵選「複製路徑」，貼到這裡送出就好。說一次就會記住。")
         g = re.match(r".+", str(hit))
     said = re.sub(r"(這裡|裡面|這個資料夾|資料夾|那裡|裡)?[，。！!、 ]*$", "", g[0]).strip()
@@ -141,7 +141,7 @@ def use(db, p, catalog) -> str:
     except OSError:
         found = []
     if not found:
-        return f"我在「{said}」沒有看到認得的模型檔。檔名要是「{catalog[1].file}」，請再看一下位置對不對。"
+        return f"我在「{said}」沒有看到認得的模型檔。檔名要是「{catalog[-1].file}」，請再看一下位置對不對。"
     best = max(found, key=lambda x: names[x.name.lower()].smart)
     m = names[best.name.lower()]
     if abs((best.stat().st_size >> 20) - m.mib) > 1:

@@ -11,6 +11,8 @@ import subprocess
 import threading
 import time
 
+from .hardware import ram_mib
+
 
 class LLMError(Exception):
     pass
@@ -65,7 +67,8 @@ class Engine:
             env = {k: v for k, v in os.environ.items() if not k.upper().endswith("_PROXY") and not k.startswith(("HF_", "LLAMA_ARG"))}
             env["LLAMA_API_KEY"] = self.key       # 鑰匙不放在命令列，免得別的程式看到
             cmd = [self.exe, "-m", self.model, "--host", "127.0.0.1", "--port", str(self.port), "-c", str(self.ctx),
-                   "--parallel", "1", "--jinja", "--offline", "--no-webui", "--cache-ram", "1536", *self.extra]          # 換去做別的事再回來聊，留著的不要吃掉太多記憶體
+                   "--parallel", "1", "--jinja", "--offline", "--no-webui", "--cache-ram", "3072" if ram_mib() >= 24 * 1024 else "1536", *self.extra]
+            # 換去做別的事再回來聊，讀過的留著就不用重讀。Gemma 4 26B 一份要 1.2 GB，留不下兩份的話，回來要多等一分多鐘（2027-01-01 量過）
             if self.keep:                          # 引擎會換到這個資料夾裡工作，程式和模型的位置要先寫完整才找得到
                 cmd[0], cmd[2] = (os.path.abspath(p) if os.path.exists(p) else p for p in (self.exe, self.model))
             if self.keep:                          # 用相對位置：資料夾名稱有中文時，引擎不一定認得
@@ -129,7 +132,7 @@ class Engine:
         file, mark = "opening.bin", "@@這裡以後每天不一樣@@"
         at = os.path.join(self.keep, file)
         try:
-            p = self._post("/apply-template", {"messages": [{"role": "system", "content": fixed + mark}, {"role": "user", "content": "你好"}],
+            p = self._post("/apply-template", {"messages": [{"role": "system", "content": fixed}, {"role": "system", "content": mark}, {"role": "user", "content": "你好"}],
                                                "tools": tools, "chat_template_kwargs": {"enable_thinking": False}})["prompt"]
             if p.count(mark) != 1:
                 return ""

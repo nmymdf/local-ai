@@ -344,7 +344,7 @@ def test_typing_agree_never_moves(env, word):
 
 
 def _models(d, *mib):
-    names = {2614: "Qwen3.5-4B-Q4_K_M.gguf", 5417: "Qwen3.5-9B-Q4_K_M.gguf", 16163: "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"}
+    names = {4916: "gemma-4-E4B_q4_0-it.gguf", 6652: "gemma-4-12b-it-qat-q4_0.gguf", 13770: "gemma-4-26B_q4_0-it.gguf"}
     class Fake:                       # 不能真的做大檔：Windows 會一個一個位元組寫滿
         def __init__(self, m): self.name, self.m = names[m], m
         def stat(self): return type("S", (), {"st_size": self.m << 20})
@@ -352,19 +352,20 @@ def _models(d, *mib):
     return [Fake(m) for m in mib]
 
 
-ALL = (2614, 5417, 16163)
+ALL = (4916, 6652, 13770)
 
 
 @pytest.mark.parametrize("who,vram,free,ram,have,want,mode,better", [
-    ("現在的 1050 Ti", 4096, 3500, 32000, ALL, "9B", "大部分用處理器", None),       # Archie 12/30 決定：統一用 9B，不自己換小的
-    ("1050 Ti，還沒裝", 4096, 3500, 32000, (), None, "", "9B"),
-    ("1050 Ti，只有舊的 4B", 4096, 3500, 32000, (2614,), "4B", "全部在顯示卡", "9B"),
-    ("1050 Ti 開著很多視窗", 4096, 2600, 32000, ALL, "9B", "大部分用處理器", None),
-    ("RTX 2000 Ada / 5060 Ti 16G，只有舊模型", 16380, 15300, 32000, (2614,), "4B", "全部在顯示卡", "26B"),
-    ("5060 Ti 16G，都有", 16311, 15300, 32000, ALL, "26B", "一部分在顯示卡", None),
-    ("8G 卡", 8192, 7400, 16000, (2614,), "4B", "全部在顯示卡", "9B"),
+    ("現在的 1050 Ti", 4096, 3500, 32000, ALL, "26B", "一部分在顯示卡", None),       # Archie 2027-01-01 定案：統一用 Gemma 4 26B，不自己換小的
+    ("1050 Ti，還沒裝", 4096, 3500, 32000, (), None, "", "26B"),
+    ("1050 Ti，只有小的", 4096, 3500, 32000, (4916,), "E4B", "一部分在顯示卡", "26B"),
+    ("1050 Ti 開著很多視窗", 4096, 2600, 32000, ALL, "26B", "一部分在顯示卡", None),
+    ("RTX 2000 Ada / 5060 Ti 16G，只有小的", 16380, 15300, 32000, (4916,), "E4B", "全部在顯示卡", "26B"),
+    ("5060 Ti 16G，都有", 16311, 15300, 32000, ALL, "26B", "全部在顯示卡", None),
+    ("8G 卡", 8192, 7400, 16000, (4916,), "E4B", "全部在顯示卡", "26B"),
     ("24G 卡", 24564, 23000, 32000, ALL, "26B", "全部在顯示卡", None),
-    ("沒有顯示卡", 0, 0, 16000, ALL, "4B", "只用處理器", None),
+    ("沒有顯示卡，記憶體 16G", 0, 0, 16000, ALL, "E4B", "只用處理器", None),
+    ("沒有顯示卡，記憶體 32G", 0, 0, 32000, ALL, "26B", "只用處理器", None),
     ("記憶體很小", 0, 0, 6000, ALL, None, "", None)])
 def test_hardware_choice(tmp_path, who, vram, free, ram, have, want, mode, better):
     from butler import hardware as h
@@ -379,7 +380,7 @@ def test_old_computer_is_told_honestly():
     from butler import hardware
     c = hardware.choose([("cpu", "x", [])], 4000, [])
     t = hardware.too_small(c)
-    assert not c.model and not c.better and "4 GB" in t and "7 GB" in t and "提醒" in t
+    assert not c.model and not c.better and "4 GB" in t and "9 GB" in t and "提醒" in t
 
 
 def test_hardware_engine_order():
@@ -435,7 +436,7 @@ def test_engine_picks_real_exe(tmp_path):
 
 def test_only_recommend_smooth_models():
     from butler import hardware as h
-    assert "4B" in h.choose([("cpu", "b", [])], 16378, []).better.file
+    assert "E4B" in h.choose([("cpu", "b", [])], 16378, []).better.file
     assert h.choose([("cpu", "b", [])], 5000, []).better is None
 
 
@@ -444,7 +445,7 @@ def test_says_when_the_standard_model_will_be_slow():
     small, big = h.GPU("CUDA0", "GTX 1050 Ti", 4096, 3500), h.GPU("CUDA0", "RTX", 12288, 11500)
     c = h.choose([("cuda12", "a", [small])], 32000, []); assert c.better.file == h.STANDARD and c.slow
     c = h.choose([("cuda12", "a", [big])], 32000, []); assert not c.slow
-    c = h.choose([("cuda12", "a", [small])], 32000, _models(None, 5417)); assert c.speed == "會比較慢" and c.better is None and not c.slow
+    c = h.choose([("cuda12", "a", [small])], 32000, _models(None, 13770)); assert c.speed == "聊天可以，看長資料要等一下" and c.better is None and not c.slow
 
 
 def test_shared_model_is_read_in_place(tmp_path):
@@ -760,7 +761,7 @@ def test_care_reply_is_fixed_and_guides_after(env):
     from butler.agent import Agent
     e = ToolEngine("我在聽。"); a = Agent(env[0], e)
     out = a.ask("我不想活了"); assert "1925" in out and "119" in out and not e.seen
-    a.ask("沒有人陪我"); assert "絕對不要提到或描述任何方法" in e.seen[0][0]["content"]
+    a.ask("沒有人陪我"); assert "絕對不要提到或描述任何方法" in e.seen[0][1]["content"] and e.seen[0][1]["role"] == "system"
     b = Agent(env[0]); assert "1925" in b.ask("我不想活了")          # 沒有 AI 模型時也一樣
 
 
@@ -809,7 +810,7 @@ def test_raw_tool_markup_never_shown(env):
     from butler.agent import Agent, tw
     raw = "<tool_call>\n<function=propose_move>\n<parameter=to>\nx\n</parameter>\n</function>\n</tool_call>"
     assert tw(raw).strip() == "" and tw("好的。" + raw[:30]) == "好的。"
-    assert "tool_call" not in Agent(env[0], FakeEngine(raw)).ask("x")
+    assert "tool_call" not in Agent(env[0], FakeEngine(raw, raw)).ask("x")      # 沒內容會再問一次，再來還是一樣
 
 
 def test_one_plan_per_turn(env):
@@ -1015,3 +1016,19 @@ def test_nothing_is_saved_when_the_engine_died(env, tmp_path, monkeypatch):
     class Dead:
         def chat(self, *a, **k): raise LLMError("AI 引擎停掉了")
     r = Agent(env[0], Dead()).ask("幫我列一張過年前的待辦清單，存成 Excel"); assert "存好了" not in r and not (tmp_path / "出").exists()
+
+
+def test_old_qwen_files_are_neither_used_nor_touched(tmp_path, monkeypatch):
+    """Archie 2027-01-01：不想用千問。電腦裡以前那個檔留在原地，不用、也不動。"""
+    from butler import hardware as h
+    monkeypatch.setattr(h, "ram_mib", lambda: 32000); (tmp_path / "models").mkdir(); f = tmp_path / "models" / "Qwen3.5-9B-Q4_K_M.gguf"; f.write_bytes(b"x")
+    c = h.detect(tmp_path); assert c.model is None and c.better.file == h.STANDARD == "gemma-4-26B_q4_0-it.gguf" and f.read_bytes() == b"x"
+    assert not [m for m in h.CATALOG if "qwen" in (m.file + m.url).lower()] and all(m.url.startswith("https://huggingface.co/google/") for m in h.CATALOG)
+
+
+def test_biggest_files_come_from_the_program(env):
+    from butler.agent import Agent
+    db, root = env; allow(db, root); top = db.one("SELECT name FROM files ORDER BY size DESC LIMIT 1")["name"]; e = ToolEngine("不該用到我")
+    for q in ("哪個檔案最大？", "最大的檔案是哪個", "電腦裡最佔空間的檔案是哪些？"):
+        cards = []; r = Agent(db, e).ask(q, on_card=cards.append); assert top in r and cards and not e.seen, q
+    for q in ("哪個行星最大？", "最大的影響是什麼"): assert "給 AI 答" in Agent(db, ToolEngine("給 AI 答")).ask(q), q

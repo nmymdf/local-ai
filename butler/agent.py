@@ -10,7 +10,7 @@ from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
 from . import inside, post, think, wisdom
-from .tools import READING, SPECS, specs, Toolbox, _clean_words as tools_words, query as tools_query
+from .tools import READING, SPECS, specs, Toolbox, _clean_words as tools_words, human, query as tools_query
 
 WEEK = "一二三四五六日"
 
@@ -252,6 +252,11 @@ class Agent:
         return SYSTEM.format(split="", name=self.name, today=f"{t.isoformat()} 週{WEEK[t.weekday()]}", dates=today_table(),
                              memory=cal + ("關於對方，你記得的事（自然地用，不要背出來）：" + "；".join(mem) if mem else ""))
 
+    def _start(self, more=""):
+        """開場白分兩段：固定的在前面，和工具說明連在一起，一天到晚都不用重讀；會變的（日期、行事曆、記得的事）放後面，變了只重讀這一小段。"""
+        fixed = SYSTEM.partition("{split}")[0]
+        return [{"role": "system", "content": fixed}, {"role": "system", "content": self.system()[len(fixed):] + more}]
+
     def warm(self, engine):
         """開程式時先讓 AI 讀過開場白和工具說明，之後每句話就不用重讀。"""
         if hasattr(engine, "opening"):
@@ -260,7 +265,7 @@ class Agent:
             if new != old:
                 self.db.set("opening", new)
         try:
-            engine.chat([{"role": "system", "content": self.system()}, {"role": "user", "content": "你好"}], specs(self.db), max_tokens=1)
+            engine.chat([*self._start(), {"role": "user", "content": "你好"}], specs(self.db), max_tokens=1)
         except LLMError:
             pass
 
@@ -889,7 +894,7 @@ class Agent:
     def _ahead(self):
         """他在看回答的時候，先把聊過的讀好。"""
         if self.engine and hasattr(self.engine, "ahead") and not self.scene and not getattr(self, "aloud", False):       # 正在用講的，就把力氣留給說話
-            msgs = [{"role": "system", "content": self.system()}, *self.history, {"role": "user", "content": "嗯"}]
+            msgs = [*self._start(), *self.history, {"role": "user", "content": "嗯"}]
             threading.Thread(target=self.engine.ahead, args=(msgs, specs(self.db), self.engine.turn), daemon=True).start()
 
     def read_guide(self):
@@ -915,13 +920,13 @@ class Agent:
 
     def _loop(self, user, on_text, on_card, on_step, stop, form=""):
         worry = self._worry = care.risky(user) or any(care.risky(m["content"]) for m in self.history if m["role"] == "user")
-        msgs = [{"role": "system", "content": self.system() + (care.GUIDE if worry else "")}, *self.history, {"role": "user", "content": user + form + self._manner(user, worry)}]
-        self._sys = msgs[0]["content"]
+        msgs = [*self._start(care.GUIDE if worry else ""), *self.history, {"role": "user", "content": user + form + self._manner(user, worry)}]
+        self._sys = msgs[0]["content"] + msgs[1]["content"]
         play = bool(self.scene) and not worry          # 練英文：只扮演角色，不碰電腦裡的東西
         if play:
-            msgs[0]["content"] = practice.guide(self.scene, self.db)
+            msgs[:2] = [{"role": "system", "content": practice.guide(self.scene, self.db)}]
         tainted, used, planned, last, looked, nudged, done = False, set(), False, None, False, False, set()
-        refused = False
+        refused = blank = False
         self._noted, checked, asked, plan, self._papers = False, False, False, None, False
         self._proof, found, fixed, self._doubt = [], None, False, False                       # 這一輪查到的資料：回答裡的數字、日期都要對得到
         if not play and not worry and not self._plan_list and (when := think.asks_ahead(user)):    # 問接下來有什麼事：行事曆、信、文件都先由程式看過，不靠模型記得要看
@@ -992,6 +997,10 @@ class Agent:
                 if not self.looked:
                     r["text"] = self._no_made_up(r["text"])
                 text = scrub(tw(r["text"].strip()))[0]
+                if not re.search(r"\w", text) and not play and not blank and not done & {"calendar_add", "remember"} and step < self.MAX_STEPS - 2:
+                    blank = True                 # 偶爾會什麼都沒說就停了：再問一次
+                    msgs.append({"role": "user", "content": "（系統檢查：你還沒有回答。請直接回答我剛才的問題。）"})
+                    continue
                 if data and not found and not fixed and step < self.MAX_STEPS - 2 and self.EMPTY.search(text):
                     fixed, self._doubt = True, False     # 資料明明在上面卻說沒有：再仔細看一次
                     msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "（系統檢查：資料已經翻出來在上面了，請一段一段再看一次，照裡面寫的回答我剛才的問題，並說是哪一份文件或哪一封信。真的沒寫到，才說沒有。不要提到這次檢查。）"}]
@@ -1202,6 +1211,17 @@ class Agent:
 
     def _move_or_same(self, user, on_card, on_step) -> str:
         """說得很清楚的搬移和找重複，由程式直接做。小模型會反問「這樣安排好不好」，或只說「我幫你檢查一下」就沒了。"""
+        if g := re.fullmatch(r"(小管家)?[，, ]*(請問|告訴我|幫我(看|查|找)(一下)?)?(我的)?(電腦|硬碟)?(裡面?)?(的)?(哪(一)?(個|些|幾個)|什麼)?(的)?(檔案|東西|影片|照片|文件)(是)?(最大|最占|最佔|占最多|佔最多|最占空間|最佔空間)(的)?(是)?(哪(一)?(個|些|幾個)|什麼)?(空間)?[？?。！! ]*|"
+                             r"(小管家)?[，, ]*(請問|告訴我|幫我(看|查|找)(一下)?)?(我的)?(電腦|硬碟)?(裡面?)?(的)?(最大|最占空間|最佔空間)的(檔案|東西|影片|照片|文件)(是)?(哪(一)?(個|些|幾個)|什麼)?[？?。！! ]*", user):
+            kind = next((k for k in ("影片", "照片", "文件") if k in user), "")
+            on_step("找檔案")
+            res, card = self.tools.run("search_files", {"order": "最大", **({"kind": kind} if kind else {})}, False)
+            if not card or not card.get("rows"):
+                return res.get("message") or f"還沒有看到{kind or '檔案'}。"
+            on_card(card)
+            top = card["rows"][:3]
+            where = lambda r: f"「{os.path.basename(r['folder'].rstrip(chr(92) + '/')) or r['folder']}」裡的 {r['name']}（{human(r['size'])}）"
+            return f"最大的是{where(top[0])}。" + (f"接下來是{'、'.join(map(where, top[1:]))}。" if top[1:] else "") + "上面的清單照大小排，大的在前面。"
         if think.asks_same(user):
             on_step("找重複檔案")
             res, card = self.tools.run("find_duplicates", {}, False)

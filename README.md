@@ -10,6 +10,6 @@
 - 看到卡號、身分證號、護照號碼會先遮住
 - 收信是另一支獨立的小程式，只連你選的信箱，不能寄信
 
-授權：引擎 llama.cpp（MIT）、模型 Qwen3.5（Apache-2.0）、介面 Qt for Python（LGPL）。
+授權：引擎 llama.cpp（MIT）、模型 Google Gemma 4（Apache-2.0）、介面 Qt for Python（LGPL）。
 
 給 Claude：先讀 `CLAUDE.md`。

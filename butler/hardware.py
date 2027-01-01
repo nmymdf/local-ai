@@ -28,18 +28,19 @@ class Model:
     sha256: str = ""
 
 
-_HF = "https://huggingface.co/unsloth/{}/resolve/main/{}"
+_HF = "https://huggingface.co/google/{}/resolve/main/{}"
+# 都用 Google 官方的 Gemma 4（Apache-2.0），大小和指紋抄自官方頁面（2027-01-01 查）。Archie 不要用千問，不要加回來
 CATALOG = [
-    Model("Qwen3.5-4B-Q4_K_M.gguf", "輕便（Qwen3.5 4B）", 2614, 2, url=_HF.format("Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf"),
-          sha256="00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
-    Model("Qwen3.5-9B-Q4_K_M.gguf", "標準（Qwen3.5 9B）", 5417, 3, url=_HF.format("Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf"),
-          sha256="03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"),
-    Model("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", "最聰明（Gemma 4 26B）", 16163, 4, True,
-          _HF.format("gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"),
-          "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"),
+    Model("gemma-4-E4B_q4_0-it.gguf", "輕便（Gemma 4 E4B）", 4916, 2, url=_HF.format("gemma-4-E4B-it-qat-q4_0-gguf", "gemma-4-E4B_q4_0-it.gguf"),
+          sha256="676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"),
+    Model("gemma-4-12b-it-qat-q4_0.gguf", "中等（Gemma 4 12B）", 6652, 3, url=_HF.format("gemma-4-12B-it-qat-q4_0-gguf", "gemma-4-12b-it-qat-q4_0.gguf"),
+          sha256="93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"),
+    Model("gemma-4-26B_q4_0-it.gguf", "標準（Gemma 4 26B）", 13770, 4, True, _HF.format("gemma-4-26B-A4B-it-qat-q4_0-gguf", "gemma-4-26B_q4_0-it.gguf"),
+          "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d"),
 ]
-# Archie 12/30：統一用這一個，和紫微斗數、影音工坊共用。小顯卡也用它，慢就老實說，不自己換小的
-STANDARD = CATALOG[1].file
+# Archie 2027-01-01 定案：和紫微斗數、影音工坊共用這一個。記憶體放得下就用它，慢就老實說，不自己換小的
+STANDARD = CATALOG[-1].file
+LIGHT = 5 * GB                     # 這麼小的模型，沒有顯示卡也還順
 _DEV = re.compile(r"^\s*(\w+): (.+?) \((\d+) MiB, (\d+) MiB free\)", re.M)
 
 
@@ -114,8 +115,8 @@ def rate(mib, moe, gpu, ram) -> tuple[int, str]:
         return 0, "記憶體不夠"
     if gpu and v * 0.85 >= need(mib) * 0.5:
         return 2, "一部分在顯示卡"
-    if moe or mib < 3 * GB:
-        return 2 if mib < 3 * GB else 1, "一部分在顯示卡" if gpu else "只用處理器"
+    if moe or mib < LIGHT:
+        return 2 if mib < LIGHT else 1, "一部分在顯示卡" if gpu else "只用處理器"
     return 1, "大部分用處理器"
 
 
@@ -132,9 +133,9 @@ def choose(gpus_by_engine, ram, models: list[Path], prefer="") -> Choice:
     size = lambda p: p.stat().st_size >> 20
 
     def fine(name, mib, moe):
-        """幾分順。有顯示卡的電腦，標準模型只要放得下就算「可以」。"""
+        """幾分順。標準模型每次只動用一小部分，只要放得下就算「可以」。"""
         lv = rate(mib, moe, c.gpu, ram)[0]
-        return 2 if lv == 1 and c.gpu and name.lower() == STANDARD.lower() else lv
+        return 2 if lv == 1 and name.lower() == STANDARD.lower() else lv
     known = {m.file.lower(): m for m in CATALOG}
     def score(p):
         m = known.get(p.name.lower())
@@ -146,7 +147,7 @@ def choose(gpus_by_engine, ram, models: list[Path], prefer="") -> Choice:
     if pick:
         m = known.get(pick.name.lower())
         lv, c.mode = rate(size(pick), bool(m and m.moe), c.gpu, ram)
-        c.speed = {3: "很順", 2: "可以", 1: "會比較慢" if pick.name.lower() == STANDARD.lower() else "很慢，適合晚上慢慢跑"}[lv]
+        c.speed = {3: "很順", 2: "可以", 1: "聊天可以，看長資料要等一下" if pick.name.lower() == STANDARD.lower() else "很慢，適合晚上慢慢跑"}[lv]
         c.model = str(pick)
     have = {p.name.lower() for p in models}
     now = known.get(Path(c.model).name.lower()).smart if c.model and Path(c.model).name.lower() in known else 0
@@ -170,7 +171,7 @@ def too_small(c: Choice) -> str:
 def detect(base: Path, prefer="", home: Path | None = None, shared=()) -> Choice:
     """shared：放在別的地方、和其他程式共用的模型檔（models.shared 找到並核對過的）。"""
     models = [p for d in (base / "models", *([Path(home) / "models"] if home else [])) if d.is_dir()
-              for p in d.glob("*.gguf") if "mmproj" not in p.name.lower()]
+              for p in d.glob("*.gguf") if "mmproj" not in p.name.lower() and not p.name.lower().startswith("qwen")]           # 以前裝過的千問留在原地，不用也不動
     here = {p.name.lower() for p in models}
     models += [p for p in map(Path, shared) if p.name.lower() not in here and p.is_file()]
     return choose([(k, e, _ask(e)) for k, e in engines(base)], ram_mib(), models, prefer)

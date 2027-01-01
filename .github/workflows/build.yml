@@ -35,10 +35,10 @@ jobs:
         run: python tools/get_engine.py base/engine
       - uses: actions/cache@v4
         id: m
-        with: { path: base/models, key: qwen35-2b-q4km }
+        with: { path: base/models, key: gemma4-e2b-qat-q4 }
       - if: steps.m.outputs.cache-hit != 'true'
         shell: bash
-        run: mkdir -p base/models && curl -sSfL -o base/models/Qwen3.5-2B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+        run: mkdir -p base/models && curl -sSfL -o base/models/gemma-4-E2B_q4_0-it.gguf https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/main/gemma-4-E2B_q4_0-it.gguf
       - name: Engine check
         shell: bash
         run: |

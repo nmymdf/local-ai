@@ -16,7 +16,7 @@ def server(tmp_path):
         def log_message(s, *a): pass
         def do_POST(s):
             b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); seen.append((s.path, b)); d = {}
-            if s.path == "/apply-template": d = {"prompt": "<系統>" + b["messages"][0]["content"] + "<尾>"}
+            if s.path == "/apply-template": d = {"prompt": "<系統>" + "".join(m["content"] for m in b["messages"] if m["role"] == "system") + "<尾>"}
             if s.path.endswith("save"): (tmp_path / b["filename"]).write_bytes(b"x" * 9)
             if b.get("messages", [{}])[-1].get("content") == "嗯": slow.wait(5)
             t = json.dumps(d).encode()
@@ -64,8 +64,8 @@ def test_long_talk_forgets_in_steps(tmp_path):
 
 
 def test_model_on_another_drive(tmp_path, monkeypatch):
-    db = DB(tmp_path / "x.db"); cat = hardware.CATALOG; f = next(m for m in cat if "9B" in m.file)
-    for q in ("AI 模型放在 E 槽", "9B 的模型我放在E槽", "AI 模型在 E: 那顆硬碟"): t = models.told(db, q, cat); assert "複製路徑" in t and "E 槽" in t, q
+    db = DB(tmp_path / "x.db"); cat = hardware.CATALOG; f = next(m for m in cat if "26B" in m.file)
+    for q in ("AI 模型放在 E 槽", "26B 的模型我放在E槽", "AI 模型在 E: 那顆硬碟"): t = models.told(db, q, cat); assert "複製路徑" in t and "E 槽" in t, q
     for q in ("照片放在 E 槽", "模型飛機的照片放在 E 槽", "E 槽還有多少空間", "模型放在哪裡？", r"E:\影片\旅行.mp4"): assert models.told(db, q, cat) == "", q
     p = tmp_path / f.file
     with open(p, "wb") as g: g.truncate(f.mib << 20)
@@ -78,7 +78,7 @@ def test_i_already_have_it_button(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication, QPushButton
     from butler.ui import app as U
     qt = QApplication.instance() or QApplication([]); db = DB(tmp_path / "x.db"); w = U.Main(db, tmp_path, None); started = []; w.start_engine = lambda: started.append(1)
-    far = tmp_path / "E槽「影片」 2026"; far.mkdir(); data = b"q" * (2 << 20); m = dataclasses.replace(hardware.CATALOG[1], mib=2, sha256=hashlib.sha256(data).hexdigest())
+    far = tmp_path / "E槽「影片」 2026"; far.mkdir(); data = b"q" * (2 << 20); m = dataclasses.replace(hardware.CATALOG[-1], mib=2, sha256=hashlib.sha256(data).hexdigest())
     monkeypatch.setattr(hardware, "CATALOG", (hardware.CATALOG[0], m)); f = far / m.file; bad = tmp_path / m.file; bad.write_bytes(b"z" * (2 << 20)); other = far / "別的.gguf"; other.write_bytes(b"1"); f.write_bytes(data)
     c = w.install_card(m); b = {x.text(): x for x in c.findChildren(QPushButton)}; says = lambda: " ".join(x.text() for x in c.findChildren(U.QLabel))
     def press(p):
@@ -129,3 +129,17 @@ def test_guide_is_read_while_idle(tmp_path):
         if got: break
         time.sleep(0.02)
     assert got[0][0][0] == {"role": "system", "content": work.guide()} and not got[0][1]
+
+
+def test_what_changes_comes_after_what_does_not(tmp_path):
+    """Gemma 把工具說明接在第一段後面：會變的要放第二段，不然行事曆一變，兩千多個字全部重讀（2027-01-01 量到 100 秒）。"""
+    a = Agent(DB(tmp_path / "x.db"), None); one = a._start(); a.db.set("name", "阿公"); two = a._start("多一段")
+    assert one[0] == two[0] and one[1] != two[1] and [m["role"] for m in two] == ["system"] * 2 and one[0]["content"] + one[1]["content"] != a.system() == two[0]["content"] + two[1]["content"][:-3]
+
+
+def test_silence_is_asked_again(tmp_path):
+    class E:
+        n = 0
+        def chat(s, m, *a, **k): s.n += 1; return {"text": "" if s.n == 1 else "多喝水。", "calls": [], "cut": False}
+    e = E(); assert Agent(DB(tmp_path / "x.db"), e).ask("喉嚨乾乾的") == "多喝水。" and e.n == 2
+    e.n = -99; e.chat = lambda *a, **k: {"text": "", "calls": [], "cut": False}; assert "沒聽懂" in Agent(DB(tmp_path / "y.db"), e).ask("喉嚨乾乾的")
