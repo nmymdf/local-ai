@@ -327,6 +327,8 @@ def rise(user, before=()) -> str:
     if not 1 <= road <= 300:
         return ""
     at = _clock(re.sub(r"幾點", "", user))
+    if at and 1 <= at.hour <= 5 and not re.search(r"早上|上午|凌晨|清晨|半夜|起", user):          # 「三點二十到高鐵站」是下午
+        at = at.replace(hour=at.hour + 12)
     for a in () if at else before[:3]:
         line = next((x for x in a.splitlines() if re.search(r"集合|看診|開會|上課|報到|門診|開始|聚餐|開車|發車|要到", x)), "")
         if line and (at := _clock(line)):

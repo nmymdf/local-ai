@@ -41,7 +41,17 @@ def items(t) -> list[str]:
     """「蛋、醬油和衛生紙」→ 三樣。"""
     t = re.sub(r"[。！!~～]+$|(謝謝|好嗎|可以嗎)$", "", t.strip())
     out = [re.sub(r"^(還有|以及|然後|要|得|去)+|(要買|要做)$", "", x.strip(" ，,。；;")) for x in re.split(r"[、,，；;\n]|(?<=[\u4e00-\u9fffA-Za-z\d])(?:還有|以及|和|跟)(?=[\u4e00-\u9fffA-Za-z\d])", t)]
-    return list(dict.fromkeys(scrub(x)[0][:60] for x in out if x))
+    return list(dict.fromkeys(scrub(y)[0][:60] for x in out if x for y in _glued(x)))
+
+
+_GOODS = "牛奶 鮮奶 豆漿 優格 優酪乳 雞蛋 吐司 麵包 饅頭 白米 麵條 泡麵 冬粉 豆腐 青菜 高麗菜 菠菜 空心菜 花椰菜 番茄 洋蔥 紅蘿蔔 馬鈴薯 地瓜 蔥 薑 蒜頭 辣椒 香菇 木耳 蘋果 香蕉 橘子 芭樂 鳳梨 葡萄 木瓜 豬肉 牛肉 雞肉 雞腿 絞肉 排骨 魚 蝦子 蛤蜊 醬油 鹽巴 砂糖 沙拉油 橄欖油 麻油 米酒 白醋 烏醋 胡椒粉 咖啡 茶葉 果汁 餅乾 衛生紙 面紙 濕紙巾 垃圾袋 洗碗精 洗衣精 洗衣粉 沐浴乳 洗髮精 肥皂 牙膏 牙刷 電池 燈泡 保鮮膜 口罩 酒精 蛋 米 糖 鹽 醋".split()
+_GLUE = re.compile("(?:" + "|".join(sorted(_GOODS, key=len, reverse=True)) + ")")
+
+
+def _glued(x) -> list[str]:
+    """「牛奶雞蛋」中間沒停：整串都是常買的東西才拆，不然買了牛奶會連雞蛋一起畫掉。"""
+    got = _GLUE.findall(x)
+    return got if len(got) > 1 and "".join(got) == x and all(len(g) > 1 for g in got) else [x]
 
 
 def when(t, today=None) -> tuple[dt.date, str]:
@@ -189,6 +199,8 @@ class Book:
         return self._undo(s) or self._lists(s) or self._body(s) or self._loan(s) or self._people(s) or self._money(s)
 
     def _undo(self, s):
+        if getattr(self, "older", False):
+            return None
         if re.fullmatch(r"(取消|拿掉|刪掉|不要記?)(剛剛?|剛才|上一?|前一?)(記)?的?(那|這)?(一)?(筆|個|項|次|幾筆|幾樣)[。！!]*|(剛才|剛剛)(那|這)?(一)?(筆|個|項)?(記錯了?|不對|不要了?|取消|刪掉)[。！!]*|記錯了[。！!]*", s):
             b = self.db.one("SELECT MAX(batch) m FROM notes")["m"]
             if not b:
@@ -276,6 +288,8 @@ class Book:
         m = re.search(r"血壓\s*(?:是|為|量起來|量到|：|:|=)?\s*(\d{2,3})\s*(?:/|／|、|，|,|和|跟|\s|到)\s*(\d{2,3})", s)
         if m and not re.search(r"[？?]|正常|算高|怎麼|好不好", s) and len(s) < 50 and 60 <= int(m[1]) <= 260 and 30 <= int(m[2]) <= 160:
             return self._offer("血壓", [{"kind": "血壓", "title": "血壓", "n": float(m[1]), "n2": float(m[2]), "unit": "mmHg", "day": when(s.replace(m[0], ""))[0].isoformat()}], clear)
+        if (w := re.search(r"走(?:了|路)?\s*(\d[\d,]{2,6})\s*步", s)) and not re.search(r"[？?]|目標|想|要走|可以|夠", s) and len(s) < 30:          # 「今天走了 6500 步」
+            return self._offer("步數", [{"kind": "步數", "title": "步數", "n": float(w[1].replace(",", "")), "unit": "步", "day": when(s.replace(w[0], ""))[0].isoformat()}], clear)
         m = re.search(r"(體重|血糖|體溫|心跳|脈搏|步數)\s*(?:是|為|量到|：|:)?\s*(\d{1,6}(?:\.\d+)?)", s)
         if m and not re.search(r"[？?]|正常|怎麼|好不好|目標|想|要", s) and len(s) < 40:
             return self._offer(m[1], [{"kind": m[1], "title": m[1], "n": float(m[2]), "unit": _BODY[m[1]], "day": when(s.replace(m[0], ""))[0].isoformat()}], clear)

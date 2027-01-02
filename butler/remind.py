@@ -492,6 +492,8 @@ class Talk:
 
     def hear(self, user, now=None) -> tuple[str, list]:
         """（要回他的話, 給畫面的卡片）；跟提醒無關就回 ("", [])。"""
+        if (m := re.fullmatch(r"(?:我)?(?P<d>大後天|後天|明天|明早|明晚|今晚|(?:下|這)個?(?:週|周|星期|禮拜)[一二三四五六日天])(?P<t>早上|上午|中午|下午|晚上|出門前?)?(?:我)?(?:一定)?(?:要|得)?記得(?:要)?(?P<x>[^，,。？?嗎]{2,16}?)(?:喔|哦|吧|啦)?[。！! ]*", user.strip())) and not re.search(r"提醒|叫我|記得我|說過|什麼", user):           # 「明天要記得帶健保卡」
+            user = f"{m['d']}{'早上' if m['t'] and m['t'][0] == '出' else m['t'] or ''}提醒我{m['x']}"
         half, self.half = self.half, ""
         drop, self.drop = self.drop, []
         if drop and _YES.match(user):
@@ -571,7 +573,7 @@ class Talk:
         if not e or len(user) > 30 or re.search(r"[？?嗎]", user):
             return None
         e, card = dict(e), lambda: [{"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE id=?", (e["id"],)))], "added": True}]
-        if re.fullmatch(r"(.{1,10}[，, ])?(那|就|先|幫我)*(取消|不去了|拿掉|刪掉|不用了)(好了|吧|掉|它)*[。！! ]*", user) and not re.search(r"提醒|鬧鐘", user):
+        if re.fullmatch(r"(.{1,10}[，, ])?(那|就|先|幫我)*(把)?((剛剛|剛才|上面)?(那|這)(個|筆|件|一筆|一件))?(取消|不去了|拿掉|刪掉|不用了)(好了|吧|掉|它)*[。！! ]*", user) and not re.search(r"提醒|鬧鐘", user):
             self.drop = [e["id"]]
             return f"要把{self._row(e)}從行事曆拿掉嗎？說「對」我就拿掉。", []
         m = re.fullmatch(r"(不對|不是|喔|那|還是)*[，, ]*(改成|改到|改為|改在|換成)?(?P<d>當天|那天|前一天|前一晚|前晚)的?(?P<t>.{2,8}?)(就好|好了|再)?(提醒我?|叫我)?(就好|好了|吧)*[。！! ]*", user)       # 「改成當天早上八點」：改的是什麼時候說，不是那件事的時間

@@ -416,6 +416,7 @@ class Agent:
             if msg := self._note_events(clean, on_card):
                 on_text(msg)
                 return self._finish(clean, msg)
+        self.book.older = any(c["type"] == "events" for c in self._before[2])            # 上一句記的是行事曆，「剛剛那個取消」就不是說本子裡的
         if not self.scene and not hidden and not care.risky(clean) and not work.DOC.search(clean) and (msg := self.book.hear(clean)):       # 待辦、購物、記帳、血壓、借錢、東西放哪：說一句就記一筆
             if self.book.table:
                 self._work = {"last": work.T(self.book.table[0], self.book.table[1:]), "user": clean, "say": msg, "ask": False, "events": [], "age": 0}

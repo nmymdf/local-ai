@@ -129,6 +129,8 @@ def _units(user):
         if {a, b} == {"公頃", "坪"} or {a, b} == {"平方公尺", "坪"}:
             say += "\n1 坪大約是 3.3 平方公尺，差不多兩張榻榻米大。" + ("1 公頃是 10,000 平方公尺，也就是一百公尺見方。" if "公頃" in (a, b) else "")
         return say
+    if (m := re.fullmatch(r"(?:請問)?(華氏|攝氏)\s*(-?\d+(?:\.\d+)?)\s*度(?:是|等於)?(?:幾|多少)度?[？?。 ]*", user)):          # 沒說換成哪一種：就是另一種
+        return _units(f"{m[1]}{m[2]}度是{'攝氏' if m[1] == '華氏' else '華氏'}幾度")
     if m := re.fullmatch(r"[，, ]*(?:請問)?\s*(華氏|攝氏)?\s*(-?\d+(?:\.\d+)?)\s*(?:度)?\s*(?:°?([FC]))?\s*(?:是|等於)\s*(攝氏|華氏)\s*(?:幾|多少)\s*度?[？?。 ]*", user, re.I):
         x, to = float(m[2]), m[4]
         y = (x - 32) * 5 / 9 if to == "攝氏" else x * 9 / 5 + 32
@@ -375,6 +377,73 @@ def shift(user, before, today=None) -> str | None:
     return _say_day(d, today)
 
 
+def _span_day(user, today):
+    """「下禮拜三是幾號」。"""
+    from .think import span
+    m = re.fullmatch(r"(?:請問|那)?(?P<d>(?:這|下下?|上)個?(?:週|周|星期|禮拜)[一二三四五六日天]|大後天|後天|明天|昨天|前天)(?:是|會是)?(?:幾月)?(?:幾[號日]|哪一?天)(?:呢|啊)?[？?。 ]*", user)
+    got = span(m["d"], today) if m else None
+    return _say_day(got[0], today) if got and got[0] == got[1] else None
+
+
+def _shop(user):
+    """「2000 打八折」「三個人平分 2450」「50 萬存一年利率 1.7 利息多少」。"""
+    show = lambda v: f"{v:,.0f}" if abs(v - round(v)) < 1e-9 else f"{v:,.2f}".rstrip("0").rstrip(".")
+    s = re.sub(r"[？?。！! ，,]+$|^(請問|那|幫我算一?下?)[，, ]*", "", user.strip())
+    s = re.sub(r"(?<=\d)\s+(?=[萬千百])", "", s)
+    if m := re.fullmatch(rf"(?P<n>{_NUMS})\s*(?:元|塊)?(?:的東西)?(?:的|打|，打|,打)\s*(?P<d>[一二兩三四五六七八九]{{1,2}}|[1-9]\d?)\s*折(?:後|完)?(?:是|要|等於|變)?(?:多少|幾)?(?:錢|元|塊)?", s):
+        k = m["n"]
+        n = float(k[:-1].replace(",", "")) * {"萬": 10000, "千": 1000, "百": 100}[k[-1]] if k[0].isdigit() and k[-1] in "萬千百" else _big(k)
+        x = "".join(str("零一二三四五六七八九".index(c.replace("兩", "二"))) for c in m["d"]) if not m["d"].isdigit() else m["d"]
+        r = int(x) / (10 if len(x) == 1 else 100)
+        return f"{show(n)} 打{' ' + m['d'] + ' ' if m['d'].isdigit() else m['d']}折是 {show(round(n * r, 2))} 元，省 {show(round(n * (1 - r), 2))} 元。" if n else None
+    a = re.fullmatch(rf"(?P<p>\d{{1,3}}|[二兩三四五六七八九十]{{1,3}})\s*個?(?:人|家)\s*(?:平分|分攤|平均分|分)\s*(?P<n>{_NUMS})\s*(?:元|塊)?(?:一個?人|每個?人|一人)?(?:要|付|出|是|多少|錢|幾)*", s) or \
+        re.fullmatch(rf"(?P<n>{_NUMS})\s*(?:元|塊)?[，, ]*(?P<p>\d{{1,3}}|[二兩三四五六七八九十]{{1,3}})\s*個?(?:人|家)\s*(?:平分|分攤|平均分|分)[，, ]*(?:一個?人|每個?人|一人)?(?:要|付|出|是|多少|錢|幾)*", s)
+    if a:
+        k = a["n"]
+        n = float(k[:-1].replace(",", "")) * {"萬": 10000, "千": 1000, "百": 100}[k[-1]] if k[0].isdigit() and k[-1] in "萬千百" else _big(k)
+        q = int(_cn(a["p"].replace("兩", "二")) or 0)
+        if not n or q < 2:
+            return None
+        if n != int(n) or n % q == 0:
+            return f"一個人 {show(round(n / q, 2))} 元。"
+        x, more = int(n // q), int(n % q)
+        return f"一個人 {x:,} 元，還多 {more} 元。\n最簡單：{more} 個人付 {x + 1:,} 元，其他 {q - more} 個人付 {x:,} 元。"
+    m = re.fullmatch(rf"(?:存|定存)?\s*(?P<n>{_NUMS})\s*(?:元|塊)?(?:定存|存)?[，, ]*(?:年?利率)\s*(?:是|為)?\s*(?P<r>\d{{1,2}}(?:\.\d+)?)\s*[%％]?[，, ]*(?:存|放)?\s*(?P<y>\d{{1,2}}|[一二兩三四五六七八九十]|半)\s*年(?:的)?[，, ]*(?:利息|可以(?:拿|領)|會有)+(?:是|有|會)*(?:多少|幾)(?:利息|錢|元)*", s)
+    if m:
+        k = m["n"]
+        n = float(k[:-1].replace(",", "")) * {"萬": 10000, "千": 1000, "百": 100}[k[-1]] if k[0].isdigit() and k[-1] in "萬千百" else _big(k)
+        y, r = .5 if m["y"] == "半" else float(_cn(m["y"].replace("兩", "二")) or 0), float(m["r"])
+        if not n or not y or r > 20:
+            return None
+        return f"{show(n)} × {show(r)}% × {show(y)} 年 ＝ 利息 {n * r / 100 * y:,.0f} 元。" + ("\n這是每年把利息領出來的算法；利滾利會再多一點。" if y > 1 else "") + "\n要不要繳稅、會不會扣二代健保，看你全部的利息加起來多少。"
+    return None
+
+
+def _between(user):
+    """「兩點到五點四十中間幾個小時」「十一點半睡到六點十分，睡了幾個小時」。"""
+    t = r"(早上|上午|凌晨|清晨|中午|下午|傍晚|晚上|半夜)?\s*(\d{1,2}|十[一二]?|[一二兩三四五六七八九])\s*[點:：]\s*(半|整|\d{1,2}|[一二三四五]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九]|[一二三四五六七八九])?\s*分?"
+    m = re.search(rf"{t}\s*(?P<v>[\u4e00-\u9fff]{{0,4}}?)(?:到|至|睡到|做到|~|～|-)\s*{t}", user)
+    if not m or len(user) > 40 or not re.search(r"(幾|多少)個?(小時|鐘頭)|多久|多少時間", user) or not re.search(r"睡|中間|一共|總共|是|有|等於|多久|幾個|多少", user):
+        return None
+    num = lambda x: 30 if x == "半" else 0 if not x or x == "整" else int(_cn(x.lstrip("零〇").replace("兩", "二")) or 0)
+    def at(p, h, n):
+        h = num(h)
+        return (h % 12 + 12 if p in ("下午", "傍晚", "晚上") or p == "中午" and h < 11 else 0 if p in ("半夜", "凌晨") and h == 12 else h) * 60 + num(n)
+    g = m.groups()
+    x, y = at(*g[0:3]), at(*g[-3:])
+    if max(x, y) >= 1500:
+        return None
+    sleep = "睡" in user
+    if sleep and not g[0] and 7 <= x // 60 <= 11:
+        x += 720
+    if not sleep and g[0] and not g[-3] and y < x and y + 720 > x:          # 「下午兩點到五點」
+        y += 720
+    d = y - x
+    d += 1440 if sleep and d <= 0 else 720 if d <= 0 else 0
+    d %= 1440
+    return (f"{'睡了' if sleep else '中間'} {d // 60} 小時" if d >= 60 else f"{'睡了' if sleep else '中間'}") + (f" {d % 60} 分鐘" if d % 60 or d < 60 else "") + "。"
+
+
 def hear(user, today=None):
     today = today or dt.date.today()
-    return _now(user) or sums(user) or weekday(user, today) or _festival(user, today) or _fractions(user) or _units(user) or _later(user, today) or _calendar(user, today)
+    return _span_day(user, today) or _shop(user) or _between(user) or _now(user) or sums(user) or weekday(user, today) or _festival(user, today) or _fractions(user) or _units(user) or _later(user, today) or _calendar(user, today)

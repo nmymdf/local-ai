@@ -140,3 +140,22 @@ def test_birthday_and_money_said_in_passing(tmp_path):
     h = lambda q: remind.Talk(db).hear(q, dt.datetime(2027, 1, 2, 9))[0]
     for q in ("媽媽今年 3 月 5 日生日怎麼過", "誰下個月八號生日", "媽媽農曆三月五日生日"): assert "記到行事曆了" not in h(q), q
     assert "119" in a.ask("今天量血壓 185/122").split("\n")[0]
+
+
+def test_small_sums(tmp_path):
+    from butler import everyday as e, trip, book
+    T0 = dt.date(2027, 1, 2); h = lambda q: e.hear(q, T0) or ""
+    for q, w in (("200 的八折是多少", "160 元"), ("1280 打 85 折多少", "1,088 元"), ("三個人平分 2450", "816 元，還多 2 元"), ("2400 三個人分", "一個人 800 元"), ("存 50 萬利率 1.7 一年利息多少", "8,500 元"), ("下禮拜三是幾號", "1 月 6 日"), ("兩點到五點四十中間幾個小時", "3 小時 40 分鐘"),
+                 ("昨天十一點半睡到六點十分，睡了幾個小時", "6 小時 40 分鐘"), ("下午兩點到晚上八點總共幾個小時", "6 小時"), ("十點到一點是幾個小時", "3 小時"), ("早上九點到下午五點半是幾個小時", "8 小時 30 分鐘"), ("凌晨一點睡到七點，睡多久", "6 小時"), ("華氏 100 度是幾度", "37.8")): assert w in h(q), (q, h(q))
+    for q in ("三個人去吃飯", "打折的東西可以退嗎", "三點到五點有空嗎", "從兩點等到五點好累", "八折卡放在哪"): assert not h(q), (q, h(q))
+    assert "下午 2 點 40 分" in trip.rise("三點二十到高鐵站，車程半小時，幾點出門")
+    assert book.items("牛奶雞蛋") == ["牛奶", "雞蛋"] and book.items("雞蛋麵包") == ["雞蛋", "麵包"] and book.items("雞蛋糕") == ["雞蛋糕"] and book.items("牛肉麵") == ["牛肉麵"] and book.items("咖啡牛奶") != []
+
+
+def test_cancel_means_the_last_thing(tmp_path):
+    """「剛剛那個取消」：上一句記的是提醒，不可以把更早記的步數拿掉。"""
+    db, a = _ask(tmp_path, {"x": "y"}); a.ask("幫我記今天走了 6500 步"); a.ask("每個月 5 號提醒我繳管理費")
+    assert "繳管理費" in a.ask("剛剛那個取消"); a.ask("對")
+    assert db.one("SELECT COUNT(*) n FROM notes")["n"] == 1 and not db.one("SELECT 1 FROM events")
+    assert "健保卡" in a.ask("明天要記得帶健保卡") and db.one("SELECT title FROM events")["title"] == "帶健保卡"
+    a.ask("買菜花了 300，記一下"); a.ask("剛剛那筆取消"); assert db.one("SELECT COUNT(*) n FROM notes WHERE kind='記帳'")["n"] == 0
