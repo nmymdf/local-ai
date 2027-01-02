@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import facts, bills, book, care, clinic, desk, everyday, digest, expiry, finder, gather, hands, hardware, health, heard, ics, kids, learn, lead, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, warranty, work
+from . import ages, facts, bills, book, care, clinic, desk, everyday, digest, expiry, finder, gather, hands, hardware, health, heard, ics, kids, learn, lead, lease, models, monthly, pc, practice, quotes, refill, remind, revise, rules, trip, tube, turns, warranty, work
 from .letters import dates_in, no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -210,6 +210,7 @@ class Agent:
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
         self.clinic, self._pills = clinic.Clinic(db), ""
         self.lead = lead.Lead(db)
+        self.refill, self.turns = refill.Refill(db), turns.Turns(db)
         self._lease, self._cars, self._meet, self.budget, self.gifts = None, False, "", everyday.Budget(), everyday.Gifts()
         self._work = None                           # 剛做完的那件事：{"last" 做好的表或文字, "user" 他說的, "say" 我說的, "ask" 在等他補充, "events" 等他說好才記, "age"}
         self.book = book.Book(db, self._keep)
@@ -229,6 +230,7 @@ class Agent:
         self.reminds, self.dues, self._draft = remind.Talk(self.db), expiry.Dues(self.db), None
         self.clinic, self._pills = clinic.Clinic(self.db), ""
         self.lead = lead.Lead(self.db)
+        self.refill, self.turns = refill.Refill(self.db), turns.Turns(self.db)
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
             self.scene = r["practice"] if r else ""
@@ -370,6 +372,9 @@ class Agent:
             self.looked = 6
             on_text(got[0])
             return self._finish(clean, got[0])
+        if not self.scene and (msg := care.parcel(clean, self.history[-1]["content"] if self.history else "")):
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and care.scam(clean):
             on_text(msg := care.scam_say(clean))
             return self._finish(clean, msg)
@@ -448,6 +453,19 @@ class Agent:
         if got:
             for c in got[1]:
                 on_card(c)
+            self.looked = 6
+            on_text(got[0])
+            return self._finish(clean, got[0])
+        if not self.scene and not hidden and (got := self.refill.hear(clean)):       # 「血壓藥什麼時候可以去拿」「剩幾次」「提醒我去拿」
+            if (e := got[2]) and not self.db.one("SELECT 1 FROM events WHERE day=? AND title=?", (e["day"], e["title"])):
+                self.db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,'',?,'',?,'',?)", (e["day"], e["title"], e["remind"], dt.datetime.now().strftime(remind.F)))
+            on_card({"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE day=? AND title=?", (e["day"], e["title"])))], "added": True} if e else {"type": "files", "total": 1, "bytes": got[1][0]["size"], "rows": got[1]})
+            self.looked = 6
+            on_text(got[0])
+            return self._finish(clean, got[0])
+        if not self.scene and not hidden and (got := self.turns.hear(clean) or ages.hear(self.db, clean, next((m["content"] for m in reversed(self.history) if m["role"] == "user"), ""))):       # 「這禮拜我哪幾天要顧媽媽」「媽媽今年幾歲」
+            if got[1]:
+                on_card({"type": "files", "total": len(got[1]), "bytes": sum(f["size"] for f in got[1]), "rows": got[1]})
             self.looked = 6
             on_text(got[0])
             return self._finish(clean, got[0])
@@ -594,6 +612,8 @@ class Agent:
                     self.looked = 6
                     on_text(msg)
                     return self._finish(clean, msg)
+            if len(self.history) > 1 and (q := re.search(r"^我(?:家|們家)?的?([\u4e00-\u9fff]{1,6}?)(?:叫|是)(?:什麼|誰|哪一?家|哪位)(?:名字)?[？?]?$", self.history[-2]["content"])) and (m := re.fullmatch(r"(?:牠|他|她|它)?(?:的名字)?(叫做?|是)([^，,。！! ]{1,12})[，,。！! ]*(?:(?:幫我|請)?(?:記|記住)(?:起來|下來|一下|好|住)?)?[。！! ]*", clean)):
+                clean = f"記住，我的{q[1]}{m[1]}{m[2]}"                  # 「我的狗叫什麼？」「牠叫小黑，記起來」：記的是「我的狗叫小黑」，不是「牠」
             if (t := self._to_remember(clean)) and not hint:       # 「記住，…」：程式直接記，不靠 AI 記得要記
                 old = self._like(t)
                 res, _ = self.tools.run("remember", {"text": t})
@@ -1642,6 +1662,7 @@ class Agent:
     def _to_remember(user) -> str:
         """明白說「記住」的一般事實。有日期時間的是行程，走別條路。"""
         m = re.match(r"^\s*(小管家)?[，, ]*(請|麻煩)?(你)?(幫我|替我)?(要)?(記住|記得|記一下|記下來?|別忘了?|不要忘記?)(一件事)?[，,：:、 ]*(?P<t>.{4,200}?)[。！!]*\s*$", user, re.S)
+        m = m or re.match(r"^\s*(?P<t>[^，,。？?]{4,60}?)[，,、 ]+(請|麻煩)?(你)?(幫我|替我)?(記住|記一下|記起來|記下來)(喔|哦|吧)?[。！! ]*$", user)       # 「客廳的燈泡是 E27 的，記一下」
         t = m["t"].strip() if m else ""
         return "" if not t or re.search(r"[嗎呢？?]|什麼|怎麼|如何|好難|很難|感覺$|\d\s*[月/點:：]|[一二兩三四五六七八九十]點|今天|明天|後天|(週|周|星期|禮拜)[一二三四五六日天]|日(?=要|早|晚|上|下|去|$)|提醒|時候要", t) or (re.search(r"\d\s*號", t) and not re.search(r"車位|號[樓房桌櫃]|門牌|[路街巷弄樓]|座位|病歷|鞋|尺寸|電池", t)) else t
 

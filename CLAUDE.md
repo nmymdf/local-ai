@@ -92,7 +92,7 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 **檔案**：scan 掃描、重複、核對備份｜classify 分類｜dates 日期｜organize 產生建議｜plans 計畫／同意／搬／復原／斷電修復｜inside 文件內容搜尋｜reader 讀文件（另一個行程）｜oldoffice 舊 Office｜eyes 認照片和掃描件的字（另一個行程）｜hands 打開、產生 Word/Excel/PDF/文字檔｜desk 合併拆開 PDF、縮圖轉檔、複製、改名、比較、抓重點、一句話好幾步
 **助理**：agent 對話總流程（`ask()` 由上往下，先給程式判斷，最後才問模型）｜think 先看全再答、核對答案｜wisdom 常見決定的方向｜remind 提醒與行程（和行事曆同一份）｜expiry 到期清單｜ics 匯入行事曆檔｜trip 出國行程、幾點出門｜lease 租約、搬家清單｜quotes 比報價、比電費｜gather 聚會名單、提醒付錢｜kids 小孩問的為什麼｜everyday 農曆、單位、分數、每月可存多少｜revise 改稿｜lead 帶著他做事（「我現在該做什麼」，一次一件）｜facts 緊急狀況、查過的規定和數字（出處 `docs/知識來源.md`，每年 1 月、5 月重查）｜care 安全與關懷（詐騙、報稅、護照、藥吃到哪天）｜learn 學習慣｜practice 練英文｜words 相關字｜tools 給 AI 的工具｜rules 沒有模型時的基本對話
 **做事情**：work 沒寫死的事拆步驟、一步一步做｜sheet 表格運算｜blank 填範本空格｜digest 長文章摘要｜book 小管家的本子（待辦、購物、記帳、血壓、借還）｜tube 找 YouTube
-**日常**：finder 用隨便的話找照片檔案、硬碟快滿｜heard 聽懂錯字和改口、一句話拆兩件｜clinic 看診那天｜health 檢驗報告、血壓、疫苗｜bills 繳過的單子｜monthly 月租和解約｜warranty 還在不在保固｜pc 電腦怎麼用
+**日常**：finder 用隨便的話找照片檔案、硬碟快滿｜heard 聽懂錯字和改口、一句話拆兩件｜clinic 看診那天｜health 檢驗報告、血壓、疫苗｜bills 繳過的單子｜monthly 月租和解約｜warranty 還在不在保固｜ages 歲數、民國年、屬什麼｜turns 輪流照顧、值班｜refill 慢性病領藥｜pc 電腦怎麼用
 **信件**：letters 分類與可疑判斷｜letters_ai 看重點、草擬回信｜post 和收信員交換
 **模型與聲音**：llm 連 llama-server（斷掉會自己重開一次）｜hardware、models 偵測顯卡、挑模型、安裝｜voice、speak 聽和說
 **畫面**：ui/app 主視窗｜ui/table 表格｜ui/mail 信件｜ui/talk 語音對話｜ui/nudge 右下角提醒、待命、開機啟動｜ui/theme 顏色
@@ -117,7 +117,7 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 - 只改文件：commit 訊息加 `[skip ci]`。
 - 畫面：`python tests/shots.py 資料夾 dark|light 1360x860`、`tests/shots_mail.py`（同樣參數）、`tests/shots_remind.py 資料夾`；真的操作一遍並截圖，**每張都要自己看過**。`tools/sheet.py` 可以拼成一張看。
 - 真模型考試：`python tests/eval_model.py llama-server 模型.gguf [關鍵字]`；同樣用法的還有 eval_hard（32 題）、eval_think（20）、eval_mail（11）、eval_inside（12）、eval_practice。
-- 盤點（沒有自動判對錯，要讀）：`tests/ai/day.py`、`day2.py`、`day3.py`、`day4.py`～`day9.py`、`know.py`（九科知識 72 題）、`lead.py`（帶著做事）、`papers.py`、`work.py`、`work2.py`（沒準備過的事；work2 是跨檔案、好幾步）、`read.py`（摘要）。
+- 盤點（沒有自動判對錯，要讀）：`tests/ai/day.py`、`day2.py`、`day3.py`、`day4.py`～`day10.py`、`know.py`（九科知識 72 題）、`lead.py`（帶著做事）、`papers.py`、`work.py`、`work2.py`（沒準備過的事；work2 是跨檔案、好幾步）、`read.py`（摘要）。
 - 監看有沒有對外連線：`tests/ai/watch_net.py`（檔案開頭有用法）。
 - 大量檔案：`tests/big.py 300000`。
 

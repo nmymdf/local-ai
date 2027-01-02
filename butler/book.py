@@ -212,6 +212,16 @@ class Book:
         m = re.match(r"(?:幫我|記得|記一下|記下來?|提醒我|別忘了|要|我|，|,| )*(?:記得?|記一下|記下來?)(?:一下)?[，,：: ]*(?:我|今天|明天|等一下|待會)?(?:還)?(?:要|得|該)?去?買(?P<x>[^？?]{1,80})$", s)
         if m and not re.search(r"\d\s*[點:：]|[早晚]上|下午|元|塊", s):
             return self.put([{"kind": "購物", "title": x} for x in items(m["x"])])
+        m = re.match(r"(?:幫我|請)?(?:列|記|排)(?:一下|出|下)?(?:我)?(?:今天|明天|等一下|待會)?(?:我)?(?:要|該)(?P<k>打的?電話|聯絡的人?|做的事情?|辦的事情?|買的東西)(?:清單)?[：:，, ]\s*(?P<x>[^？?]{2,120})$", s)
+        if m and items(m["x"]):
+            call = m["k"][0] in "打聯"
+            return self.put([{"kind": "購物" if "買" in m["k"] else "待辦", "title": ("打電話給" if call and not x.startswith("打") else "") + x} for x in items(m["x"])])
+        if re.fullmatch(r"(還有|還剩|剩)?(誰|哪些人|哪幾個)(還)?沒(有)?(打|聯絡)(電話)?(了)?[？?呢啊]*", s) and (left := [r for r in self.rows("待辦", more=" AND done=''") if "打電話" in r["title"]]):
+            return f"還有 {len(left)} 個沒打：" + "、".join(r["title"].replace("打電話給", "") for r in left) + "。"
+        if (m := re.fullmatch(r"(?:我)?(?:已經)?(?:打|聯絡)(?:完|好|過)(?:電話)?(?:給)?(?P<x>[^，,？?]{1,16}?)(?:的電話)?了[。！!]*|(?P<y>[^，,？?]{1,16}?)(?:的電話)?(?:已經)?(?:打|聯絡)(?:完|好|過)(?:電話)?了[。！!]*", s)) and (hit := [r for r in self.rows("待辦", more=" AND done=''") if "打電話" in r["title"] and (m["x"] or m["y"]) in r["title"]]):
+            self.db.run("UPDATE notes SET done=? WHERE id=?", (dt.date.today().isoformat(), hit[0]["id"]))
+            left = [r for r in self.rows("待辦", more=" AND done=''") if "打電話" in r["title"]]
+            return f"好，{m['x'] or m['y']}畫掉了。" + (f"還剩 {len(left)} 個：{'、'.join(r['title'].replace('打電話給', '') for r in left)}。" if left else "電話都打完了。")
         # 看
         q = s.rstrip("？?。！!呢啊嗎 ")
         if m := re.fullmatch(r"(我|看一下|看看|列出|列一下|給我看|唸一下)*(的)?(?P<k>待辦(事項|清單)?|購物清單|採買清單|買菜清單|[\u4e00-\u9fff]{1,8}清單)(裡|上)?(還|裡面|現在)*(有|剩)?(什麼|哪些|哪幾樣|列出來|給我看|是什麼)?", q):

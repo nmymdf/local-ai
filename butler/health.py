@@ -171,5 +171,28 @@ def sleep(t) -> str:
             "一個禮拜有三天以上這樣、超過一個月，或打呼很大聲、白天一直想睡，就去看家醫科。不要自己買安眠藥，也不要吃別人的。\n是有心事，還是身體哪裡不舒服？想說的話我在聽。")
 
 
+def again(db, t, today=None):
+    """「牠狂犬病疫苗什麼時候要再打」：單子上寫了上次哪天、「每年一次」。"""
+    today = today or dt.date.today()
+    m = re.search(r"(?P<w>[\u4e00-\u9fff]{2,7})疫苗", t)
+    if not m or len(t) > 30 or re.search(r"第[一二三兩123]劑", t) or not re.search(r"再打|下次|要打|該打|到期", t) or not re.search(r"什麼時候|哪一?天|幾月|幾號|多久|了嗎|了沒", t):
+        return None
+    w = re.sub(r"^(我家的?|我的?|牠的?|他的?|她的?|[\u4e00-\u9fff]{2}的|小[\u4e00-\u9fff]的?|請問|那)", "", m["w"]) or m["w"]
+    if not inside.ready(db):
+        return None
+    for r in db.q("SELECT DISTINCT p.file FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 50", (inside._phrase("疫苗"),)):
+        f = db.one("SELECT * FROM files WHERE id=? AND locked=''", (r["file"],))
+        x = no_orders("\n".join(k["text"] for k in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 6", (r["file"],))))[0] if f else ""
+        for s in x.split("\n"):
+            if w[:2] not in s or not (g := re.search(r"每\s*(\d{1,2}|[一二兩三四五六七八九十]{1,2})?\s*個?\s*(年|月)", s)) or not (d := dates_in(s, today)):
+                continue
+            n = int(_cn(g[1]) or 1) if g[1] else 1
+            last = max(y[1] for y in d)
+            nxt = _month(last, n * (12 if g[2] == "年" else 1))
+            k = (nxt - today).days
+            return (f"{nice(nxt, today)}以前要再打，" + (f"還有 {k} 天。" if k > 0 else "就是今天。" if k == 0 else f"已經過了 {-k} 天，早點去補。") + f"\n單子上寫上次是 {last.year} 年 {last.month} 月 {last.day} 日打的，{g[0]}一次。" + ("先打電話預約。" if k < 45 else "")), [dict(f)]
+    return None
+
+
 def hear(db, t, today=None):
-    return labs(db, t, today) or pressure(db, t, today) or dose(db, t, today)
+    return again(db, t, today) or labs(db, t, today) or pressure(db, t, today) or dose(db, t, today)

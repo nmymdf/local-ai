@@ -93,7 +93,7 @@ def test_second_dose(tmp_path):
     assert "最早 2027 年 1 月 15 日，最晚 2027 年 5 月 15 日" in got
     a.history = [{"role": "user", "content": "帶狀皰疹第二劑什麼時候要打？"}, {"role": "assistant", "content": got.replace("2027", str(dt.date.today().year + 1))}]
     assert "1 月 15 日" in a.ask("幫我記最早那天")
-    assert db.one("SELECT title FROM events")["title"].startswith("帶狀皰疹第二劑")
+    assert db.one("SELECT title FROM events")["title"] == "打帶狀皰疹第二劑"
 
 
 def test_anything_else_that_day(tmp_path):

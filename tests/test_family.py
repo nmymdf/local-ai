@@ -1,0 +1,77 @@
+"""歲數、輪流照顧、領藥、詐騙簡訊、提早叫我、要打的電話：日期和數字由程式算。"""
+import datetime as dt, sys; from pathlib import Path
+import pytest
+ROOT = Path(__file__).parent.parent; sys.path[:0] = [str(ROOT), str(ROOT / "tests" / "ai")]
+from butler import hands; keep = hands.folder
+import day10; hands.folder = keep
+from butler import ages, care, health, inside, refill, remind, scan, turns
+from butler.agent import Agent
+from butler.db import DB
+T = dt.date.today(); zh = lambda n: (lambda d: f"{d.month} 月 {d.day} 日")(T + dt.timedelta(days=n))
+
+
+@pytest.fixture(scope="module")
+def db(tmp_path_factory):
+    r = tmp_path_factory.mktemp("碟"); d = DB(tmp_path_factory.mktemp("db") / "x.db")
+    for n, t in day10.FILES.items(): (r / n).parent.mkdir(exist_ok=True); (r / n).write_text(t, encoding="utf-8")
+    scan.scan(d, r); inside.build(d); return d
+
+
+@pytest.mark.parametrize("q,want", [("媽媽今年幾歲", "滿 84 歲，今年 10 月 12 日滿 85 歲"), ("爸爸跟媽媽差幾歲", "差 3 歲"), ("大姊屬什麼", "屬兔"), ("民國 48 年是西元幾年", "1959"), ("西元 1959 年是民國幾年", "48"), ("我 1959 年生，今年幾歲", "67 歲"), ("媽媽生日還有多久", "283 天"), ("小黑幾歲了？", "滿 7 歲"), ("我民國 48 年 1 月 5 日生，屬什麼", "屬狗")])
+def test_ages(db, q, want): r = ages.hear(db, q, "", dt.date(2027, 1, 2)); assert r and want in r[0], (q, r)
+
+
+@pytest.mark.parametrize("q", ["你幾歲", "孫子幾歲可以喝咖啡", "表哥幾歲", "提醒我媽媽生日", "這棟房子幾歲了", "小孩幾歲開始換牙"])
+def test_not_ages(db, q): assert ages.hear(db, q) is None, q
+
+
+def test_taking_turns(db):
+    d, x = T + dt.timedelta(days=5), turns.Turns(db); w = "一二三四五六日"[d.weekday()]
+    assert zh(2) in x.hear("接下來我哪幾天要顧媽媽")[0] and zh(5) in x.hear("我什麼時候輪到顧媽媽")[0]
+    r = x.hear(f"{d.month}月{d.day}日我有事，跟誰換好")[0]; assert "是輪到你" in r and f"大姊：{zh(4)}" in r.replace("（", "：").replace("：：", "：") or "大姊" in r and zh(4) in r and zh(6) in r, r
+    r = x.hear("幫我寫給大姊，問她能不能換")[0]; assert zh(5) in r and zh(4) in r and "小弟" in r and "我不會寄" in r, r
+    d = T + dt.timedelta(days=3); assert "不是你" in x.hear(f"{d.month}月{d.day}日我有事，要跟誰換")[0] and x.hear("跟誰換手機比較好") is None and x.hear("幫我寫給大姊，問她好不好") is None
+
+
+def test_refills(db):
+    x = refill.Refill(db); assert "第二次" in x.hear("我的血壓藥什麼時候可以去拿？")[0]; assert "還可以領 2 次" in x.hear("剩幾次可以領")[0]
+    r = x.hear("提醒我最後一天以前去拿"); assert r[2]["day"] == (T + dt.timedelta(days=8)).isoformat() and r[2]["remind"] == "3 天前"
+    assert "8 天份" in refill.Refill(db).hear("藥還剩幾顆？")[0] and refill.Refill(db).hear("忘記吃藥怎麼辦") is None and refill.Refill(db).hear("血糖藥什麼時候可以拿") is None
+
+
+def test_yearly_shot(db): r = health.hear(db, "牠狂犬病疫苗什麼時候要再打"); assert "還有 25 天" in r[0] or "還有 26 天" in r[0], r[0]
+
+
+def test_parcel_messages():
+    a = care.parcel("我收到一個簡訊說包裹地址錯誤要我點連結"); assert "不要點" in a and "不要從那個連結" in care.parcel("可是我真的有買東西", a)
+    assert care.scam("有人加我 LINE 說是我同學要借錢") and "不要在那裡回" in care.scam_say("有人加我 LINE 說是我同學要借錢") and care.scam("銀行打來說我的帳戶有問題，要我去提款機操作")
+    for q in ("幫我寫一個簡訊給宅配問包裹", "包裹到了嗎", "我同學說要借錢給我", "可是我真的有買東西"): assert not care.parcel(q) and not care.scam(q), q
+
+
+def test_call_me_early(tmp_path):
+    d = DB(tmp_path / "x.db"); n = dt.datetime(2027, 1, 2, 9, 0); t = remind.Talk(d)
+    r = t.hear("三點半要去接孫子，提早十五分鐘叫我", n)[0]; e = d.one("SELECT * FROM events"); assert "下午 3 點 15 分" in r and e["time"] == "15:30" and "接孫子" in e["title"] and not remind.due(d, n.replace(hour=15, minute=10)) and remind.due(d, n.replace(hour=15, minute=15)), (r, dict(e))
+    assert "5 分鐘後" in t.hear("等等提醒我關瓦斯", n)[0] and d.one("SELECT time FROM events WHERE title='關瓦斯'")["time"] == "09:05"
+    assert "30 分鐘" in t.hear("明天早上十點看牙醫，提前半小時提醒我", n)[0]
+
+
+class E:
+    port, exe, turn, ctx = 0, None, 0, 8192
+    def __getattr__(s, n): return lambda *a, **k: None
+    def chat(s, m, tools=None, *a, **k): return {"text": "〔模型〕", "calls": []}
+
+
+def test_calls_to_make(tmp_path):
+    a = Agent(DB(tmp_path / "x.db"), E()); a.ask("幫我列今天要打的電話：水電行、大姊、銀行"); assert "還剩 2 個" in a.ask("打完水電行了") and a.ask("還有誰沒打") == "還有 2 個沒打：大姊、銀行。"
+    assert "記住了" in a.ask("客廳的燈泡是 E27 的，記一下"); a.ask("我的狗叫什麼名字？"); assert "我的狗叫小黑" in a.ask("牠叫小黑，記起來")
+
+
+def test_pills_left(db): assert "天份" in Agent(db, E()).ask("藥還剩幾顆？")
+
+
+def test_one_plain_plan(tmp_path):
+    d = DB(tmp_path / "x.db"); n = dt.datetime(2027, 1, 2, 9, 0); h = lambda q: remind.Talk(d).hear(q, n)[0]
+    assert "1 月 4 日（後天）下午「去剪頭髮」" in h("後天要去剪頭髮，下午") and "早上 10 點「去看牙」" in h("下週三要去看牙，早上十點") and "下午 3 點" in h("明天下午三點要去銀行")
+    k = d.one("SELECT COUNT(*) n FROM events")["n"]; assert k == 3
+    for q in ("明天下午要去爬山好期待", "後天要去剪頭髮嗎", "明天早上可能要去銀行", "明天要去哪裡玩", "下週三要去看牙，好緊張", "明天下午會去下雨的地方嗎", "明天下午要去做什麼"): assert not h(q), q
+    assert d.one("SELECT COUNT(*) n FROM events")["n"] == k
