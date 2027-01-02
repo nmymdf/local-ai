@@ -223,7 +223,8 @@ def test_odds():
     from butler import everyday as e
     h = lambda q: e.hear(q, dt.date(2027, 1, 2)) or ""
     for q, w in (("幫我算 BMI，168 公分 72 公斤", "25.5"), ("美金 300 元，匯率 31.5 是多少台幣", "9,450"), ("油價一公升 29.8，加 35 公升多少錢", "1,043"), ("我要存一年 12 萬，一個月要存多少", "10,000"), ("2 月有幾天", "28 天"), ("今年是閏年嗎", "2028"), ("兩打是幾個", "24")): assert w in h(q), (q, h(q))
-    assert any(x in h("幫我抽籤，小明 小華 小美 選一個") for x in ("小明", "小華", "小美")) and not h("抽菸對身體好嗎") and not h("美金現在匯率多少")
+    one = h("幫我抽籤，小明 小華 小美 選一個")             # 只抽一次再看，抽三次當然會不一樣
+    assert any(x in one for x in ("小明", "小華", "小美")) and not h("抽菸對身體好嗎") and not h("美金現在匯率多少")
 
 
 def test_noon_and_half_past_six():
