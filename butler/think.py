@@ -438,6 +438,30 @@ def again(db, rows):
     return got
 
 
+_PHONE = re.compile(r"(?<![\d-])(?:\+886[-\s]?\d{1,2}[-\s]?\d{3,4}[-\s]?\d{3,4}|0\d{1,3}[-\s)）]\s?\d{3,4}[-\s]?\d{3,4}|09\d{8}|0800[-\s]?\d{3}[-\s]?\d{3})(?:\s*(?:#|轉|分機)\s*\d{1,5})?(?![\d-])")
+
+
+def phone(db, user):
+    """「動物醫院電話」「小明電話幾號」：同一行寫著他說的名字和一支電話，而且只有一支，才直接答；26B 要兩分多鐘。"""
+    m = re.fullmatch(r"[，, ]*(?:請問|幫我找|幫我查|查一下)?(?:一下)?(?P<w>[\u4e00-\u9fffA-Za-z]{2,10}?)的?(?:聯絡)?(?:電話|手機)(?:號碼)?(?:是|有)?(?:幾號|多少|什麼)?[呢啊]?[？?。 ]*", user)
+    if not m or not inside.ready(db) or re.search(r"怎麼|哪|誰|我的|打|換|壞|那|這|沒|有$", m["w"]):
+        return None
+    w, got = re.sub(r"^(我們?家?的?|家裡的?)", "", m["w"]), {}
+    if len(w) < 2:
+        return None
+    for r in db.q("SELECT p.text,p.file FROM grams JOIN pieces p ON p.id=grams.rowid JOIN files f ON f.id=p.file WHERE grams MATCH ? AND f.locked='' LIMIT 200", (inside._phrase(w),)):
+        for x in no_orders(r["text"])[0].splitlines():
+            if w in x and (ps := _PHONE.findall(x)):
+                for p in ps:
+                    got.setdefault(re.sub(r"\D", "", p), (p.strip(), x.strip(), r["file"]))
+    if len(got) != 1:
+        return None
+    p, x, i = next(iter(got.values()))
+    f = dict(db.one("SELECT * FROM files WHERE id=?", (i,)))
+    name = re.sub(r"[\s：:，,]*(電話|手機|TEL)?[\s：:]*$", "", x[:x.find(p)], flags=re.I).strip(" ：:，,・-")
+    return f"{scrub(name)[0][-16:] if w in name else w}的電話是 {p}。\n寫在「{f['name']}」。", f
+
+
 def secret(db, user):
     """「家裡 wifi 密碼多少」：密碼讀進來就遮掉了，說在哪一份，請他自己打開看。"""
     m = re.fullmatch(r"[，, ]*(請問|那)?(?P<w>[^，,。？?]{2,14}?)的?密碼(是|有)?(多少|什麼|幾號|是多少|在哪裡?|寫在哪裡?|忘了|記得嗎)?[呢啊]?[？?。 ]*", user)

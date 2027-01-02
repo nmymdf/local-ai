@@ -342,6 +342,10 @@ class Agent:
         if not self.scene and not hidden and (msg := trip.rise(clean, [m["content"] for m in reversed(self.history) if m["role"] == "assistant"])):
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not hidden and not think.remembered(self.db, clean) and (got := think.phone(self.db, clean)):
+            on_card({"type": "files", "total": 1, "bytes": got[1]["size"], "rows": [got[1]]})
+            on_text(got[0])
+            return self._finish(clean, got[0])
         if not self.scene and not hidden and (got := think.secret(self.db, clean)):       # 「wifi 密碼多少」：我看到的是遮住的，帶他去開檔案
             on_card({"type": "files", "total": len(got[1]), "bytes": sum(f["size"] for f in got[1]), "rows": got[1]})
             on_text(got[0])

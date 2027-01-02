@@ -236,3 +236,9 @@ def test_rsvp():
     from butler.gather import rsvp
     b = "喜酒是 1 月 17 日"; got = rsvp("幫我回覆說兩個人去，有一個吃素", b)
     assert "我們兩個人會到" in got and "一位吃素" in got and not rsvp("幫我回覆說兩個人去", "天氣") and "沒辦法到" in rsvp("幫我回覆說不能去", b) and not rsvp("我兩個人去可以嗎", b)
+
+
+def test_phone_on_the_same_line(tmp_path):
+    db, a = _ask(tmp_path, {"會員名單": "王小明 0911-000-111\n李大華 0922-000-222", "健康手冊": "仁愛動物醫院 02-2345-1111\n體重 12 公斤", "兩支": "水電行 02-1111-2222\n水電行 0933-111-222"})
+    assert "0911-000-111" in a.ask("小明電話") and "02-2345-1111" in a.ask("動物醫院電話幾號？")
+    for q in ("水電行電話", "林先生電話", "我的電話", "電話怎麼打"): assert not think.phone(db, q), q
