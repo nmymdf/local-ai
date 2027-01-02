@@ -336,6 +336,9 @@ class Agent:
             msg = self.history[-1]["content"]
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not hidden and self.history and (msg := gather.rsvp(clean, " ".join(m["content"] for m in self.history[-6:]))):
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and not hidden and (msg := trip.rise(clean, [m["content"] for m in reversed(self.history) if m["role"] == "assistant"])):
             on_text(msg)
             return self._finish(clean, msg)

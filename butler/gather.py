@@ -106,6 +106,24 @@ def ask_money(db, user, name="", today=None):
     return msg + f"\n\n（金額和時間是照名單和訂位的單子寫的。要改口氣，跟我說「再短一點」或「再正式一點」。）", [_card([f] + ([x for x in got[1][0]["rows"]] if got else []))], what
 
 
+def rsvp(user, before="") -> str:
+    """「幫我回覆說兩個人去，有一個吃素」：喜帖、聚會的回覆，照他說的寫一句就好。"""
+    m = re.fullmatch(r"(?:幫我)?(?:回覆|回|跟(?:他|她|對方|他們)說|寫)(?:他|她|他們|對方)?(?:一下)?(?:說|：|:|，)?(?:我們?)?(?:會)?(?P<n>\d{1,2}|[一二兩三四五六七八九十]|全家)?個?(?:人|大人)?(?:會|要)?(?P<y>去|到|參加|出席|不去|不能去|沒辦法去|不克參加)(?P<r>[，, ].{0,20})?[。！! ]*", user)
+    if not m or not re.search(r"喜酒|喜宴|婚宴|喜帖|壽宴|聚餐|聚會|同學會|尾牙|春酒", before):
+        return ""
+    joy = bool(re.search(r"喜酒|喜宴|婚宴|喜帖", before))
+    no, n = re.search(r"不|沒", m["y"]), m["n"] or ""
+    rest = (m["r"] or "").strip(" ，,。")
+    if rest and not (v := re.fullmatch(r"(?:其中)?(?:有)?(?P<k>\d|[一二兩三四五六七八九])?(?:個|位)?(?:人)?(?:是|要)?吃?(?P<w>素|全素|蛋奶素)(?:的)?", rest)):
+        return ""
+    if no:
+        t = ("恭喜恭喜！很可惜那天我有事，沒辦法到。祝你們幸福美滿！" if joy else "謝謝邀請！很可惜那天我有事，沒辦法到，下次再聚，你們玩得開心。")
+    else:
+        who = "我們全家" if n == "全家" else f"我們 {n} 個人" if n.isdigit() else f"我們{n}個人" if n and n != "一" else "我"
+        t = ("恭喜恭喜！" if joy else "謝謝邀請！") + f"{who}會到" + (f"，其中{(v['k'] or '一').replace('兩', '兩')}位吃{v['w']}，再麻煩你幫忙安排" if rest and who != "我" else f"，我吃{v['w']}，再麻煩你幫忙安排" if rest else "") + "。謝謝！"
+    return f"這樣寫好嗎？\n\n{t}\n\n（這是草稿，我不會寄，你自己貼給他。要改口氣，跟我說「再客氣一點」。）"
+
+
 def when(db, user, today=None, again=False):
     """「同學會是哪一天？幾點？前一天提醒我帶舊照片」：文件裡只寫了一天才答。"""
     today = today or dt.date.today()

@@ -1131,7 +1131,9 @@ def one_day(t, today=None):
     near = re.match(r"\s*(?:[（(][^）)]{0,6}[）)])?\s*的?(早上|上午|中午|下午|晚上)?\s*(\d{1,2}|[一二兩三四五六七八九十]+)\s*(?:[點:：]\s*(?:\d{1,2}(?!\s*點)\s*分?|半)?)", t[at:at + 30])
     tm = sorted(values(near[0])["times"]) if near else []          # 「早上 9 點到下午 5 點」：記的是開始那個
     h = tm[0] if tm else None
-    return d, f"{h[0] + (12 if near[1] in ('下午', '晚上') and h[0] < 12 else 0):02d}:{h[1]:02d}" if h else ""
+    if h and (n := int(_cn(near[2]) or 0)) <= 23:                 # values 是拿來核對的，只記到 12；「18:30」「中午 12 點」要照原本說的
+        h = (n + 12 if near[1] in ("下午", "晚上") and n < 12 else 0 if near[1] == "晚上" and n == 12 else n, h[1])
+    return d, f"{h[0]:02d}:{h[1]:02d}" if h else ""
 
 
 def commas(user, t) -> str:
