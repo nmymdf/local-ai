@@ -94,6 +94,7 @@ def test_fake_virus_warning(tmp_path):
 def test_bill_deadline_is_noted_by_the_program(tmp_path):
     d = dt.date.today() + dt.timedelta(days=6); db = _home(tmp_path, 手機帳單=f"電信費帳單\n合計 1,449 元\n繳費期限 {d.year} 年 {d.month} 月 {d.day} 日")
     r = Agent(db).ask("幫我把手機帳單的繳費期限記起來"); e = db.one("SELECT * FROM events"); assert "3 天前" in r and e["day"] == d.isoformat() and e["title"] == "繳手機帳單"
+    r = Agent(db).ask("把手機帳單的繳費期限記起來，順便跟我說一共多少錢"); assert "上寫的合計是 1,449 元" in r
     assert "之前就記過了" in Agent(db).ask("幫我把手機帳單的繳費期限記起來") and len(db.q("SELECT 1 FROM events")) == 1
 
 

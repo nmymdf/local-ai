@@ -83,7 +83,7 @@ def apart(t) -> list[str]:
         return [t]
     p = [x.strip("，,。；; ") for x in re.split(r"[，,。；; ]*(?:然後|順便|另外|還有)(?:再|也|就)?[，, ]*", t)]
     p = [x for x in p if x]
-    if not 2 <= len(p) <= 4 or not re.search(r"提醒|記|幫我|告訴|跟我說", p[0]) or any(len(x) < 4 or not _ALONE.search(x) or _LATER.search(x) for x in p[1:]) or _LATER.search(p[0]):
+    if not 2 <= len(p) <= 4 or not re.search(r"提醒|記|幫我|告訴|跟我說", p[0]) or any(len(x) < 4 or not _ALONE.search(x) or _LATER.search(x) for x in p[1:]) or re.search(r"寫|整理|轉成|做成", p[0]):
         return [t]
     if not (ASK.search(p[0]) or re.search(r"記(一下|起來|下來|住)", p[0])):
         return [t]

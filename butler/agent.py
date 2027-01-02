@@ -328,6 +328,9 @@ class Agent:
         if not self.scene and (msg := care.sure_win(clean)):
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and (msg := self._bill_total(clean)):
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and (got := self._due_of(clean, on_card)):       # 「把手機帳單的繳費期限記起來」
             self.looked = 6
             on_text(got)
@@ -867,6 +870,14 @@ class Agent:
             return f"沒有存成功：{e}"
         on_card({"type": "files", "title": "存好了", "total": 1, "bytes": p.stat().st_size, "rows": [{"name": p.name, "folder": str(p.parent), "root": str(p.parent.parent), "path": str(p), "taken": None, "important": "", "size": p.stat().st_size}]})
         return f"存好了：「{p.name}」，{hands.place(p.parent)}。" + more + hands.why_there(p.parent)
+
+    def _bill_total(self, user) -> str:
+        """剛說完手機帳單，接著問「一共多少錢」：單子上的合計照抄。"""
+        if not re.fullmatch(r"(那|喔|好)?[，, ]*(跟我說|告訴我)?(一下)?(這張|那張|它)?(一共|總共|合計|全部|要繳|應繳|要付)+(是)?多少(錢)?(呢|啊)?[？?。！! ]*", user) or len(fs := self._last_files()) != 1 or not fs[0].get("id") or not inside.ready(self.db):
+            return ""
+        t = scrub(no_orders("\n".join(r["text"] for r in self.db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 4", (fs[0]["id"],))))[0])[0]
+        got = {x for x in re.findall(r"(?:應繳總?金額|本期應繳|應付總?金額|合計|總計|總金額|總價)[^\d\n，,]{0,6}(\d{1,3}(?:,\d{3})+|\d+)\s*元", t)}
+        return f"「{fs[0]['name']}」上寫的合計是 {int(got.pop().replace(',', '')):,} 元。" if len(got) == 1 else ""
 
     def _due_of(self, user, on_card) -> str:
         """「幫我把手機帳單的繳費期限記起來」「電費到期前提醒我」：日子照帳單上寫的，由程式記。"""
