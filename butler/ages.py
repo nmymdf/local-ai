@@ -75,6 +75,13 @@ def _animal(b):
     return _ANIMAL[(y - 4) % 12]
 
 
+def _in(y, d):
+    try:
+        return d.replace(year=y)
+    except ValueError:
+        return dt.date(y, 2, 28)
+
+
 def hear(db, user, before="", today=None):
     """→（回答, 檔案清單）。檔案裡沒有生日就不答，交給後面。"""
     today = today or dt.date.today()
@@ -104,6 +111,11 @@ def hear(db, user, before="", today=None):
         p, q = sorted([(x[0], m["a"]), (y[0], m["b"])], key=lambda v: (v[0][0], v[0][1] or 0, v[0][2] or 0))
         n = q[0][0] - p[0][0]
         return f"差 {n} 歲（照出生的年份算），{p[1]}比較大。\n{p[1]} {p[0][0]} 年生，{q[1]} {q[0][0]} 年生。", list({f["id"]: f for f in (x[1], y[1])}.values())
+    if k := re.fullmatch(r"(?P<w>[\u4e00-\u9fff]{2,5}?)的?生日(是|在)?(哪一?天|什麼時候|幾月幾[號日]|幾[號日]|何時|還有(多久|幾天))", s):      # 行事曆上記過的
+        if (r := db.q("SELECT DISTINCT day FROM events WHERE title=?", (f"{k['w']}生日",))) and len({x["day"][5:] for x in r}) == 1:
+            d = dt.date.fromisoformat(max(x["day"] for x in r))
+            d = d if d >= today else next((x for y in (today.year, today.year + 1) if (x := _in(y, d)) >= today))
+            return f"{k['w']}的生日是 {nice(d, today)}" + (f"，還有 {(d - today).days} 天。" if d > today else "，就是今天。") + "行事曆上記的。", []
     m = re.fullmatch(r"(?P<w>[\u4e00-\u9fff]{1,5}?)(?:的)?(?P<q>(今年|現在|到底)*(是)?(幾歲|多大|多大年紀)了?|(是)?(屬什麼|什麼生肖|生肖是?什麼)的?|(的)?生日(還有|還要)?(多久|幾天)(才到|到)?)", s)
     if not m:
         return None

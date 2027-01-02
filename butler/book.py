@@ -264,8 +264,11 @@ class Book:
             return self.put(rows)
         self.ask = rows
         r = rows[0]
+        if kind == "記帳":
+            self._late = rows
         what = f"{r['title']} {_fmt(abs(r['n']))} 元" if kind == "記帳" else f"{kind} {_fmt(r['n'])}" + (f"/{_fmt(r['n2'])}" if r.get("n2") else "") if kind in _BODY else r["title"]
-        return f"要我記下來嗎？（{what}，只存在這台電腦。）"
+        high = kind == "血壓" and (r["n"] >= 180 or (r.get("n2") or 0) >= 120)
+        return ("這個數字很高。先坐著休息五分鐘再量一次，還是這麼高就馬上聯絡醫師；有胸痛、喘不過氣、手腳沒力、講話不清楚，直接打 119。\n" if high else "") + f"要我記下來嗎？（{what}，只存在這台電腦。）"
 
     def _body(self, s):
         q = s.rstrip("？?。！!呢啊嗎 ")
@@ -360,6 +363,9 @@ class Book:
     def _money(self, s):
         q = s.rstrip("？?。！!呢啊嗎 ")
         # 問
+        if (w := getattr(self, "_late", None)) and not self.used("記帳") and re.fullmatch(r"(我)?今天(總共|一共)?花(了|掉)?多少(錢)?", q):          # 剛剛說的那筆他還沒說要不要記
+            self.ask = w
+            return f"剛剛說的是{'、'.join(r['title'] + ' ' + _fmt(r['n']) + ' 元' for r in w)}，還沒有記下來。要我記嗎？記了以後隨時可以問我花多少。"
         if self.used("記帳") and re.search(r"花(了|掉)?(多少|幾)|支出(多少|總共)|(帳本?|記帳|花費|開銷)(列出來|給我看|紀錄|明細|有哪些|多少)|花在哪|哪(個|一)?(種|類|項).{0,4}(花|最多)", q) and len(q) < 30 and not re.search(r"檔|excel|文件|裡|預計|要花|會花|旅費|報價", q, re.I):
             a, b, w = past(q)
             r = [x for x in self.rows("記帳", a, b) if x["n"] > 0]

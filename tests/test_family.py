@@ -119,3 +119,24 @@ def test_where_the_password_is(tmp_path):
     db, a = _ask(tmp_path, {"WiFi": "家裡的無線網路\n名稱：HOME-5G\n密碼：abcd1234", "水費": "水費 300 元"})
     got = a.ask("家裡 wifi 密碼多少"); assert "WiFi.txt" in got and "打開" in got and "abcd" not in got
     for q in ("電腦密碼忘了怎麼辦", "幫我想一個密碼", "銀行密碼多少", "密碼要怎麼改"): assert not think.secret(db, q), q
+
+
+def test_short_follow_up_sees_the_paper(tmp_path):
+    """「管理費一個月多少」「一年呢」：第二句也要看得到那張收據。"""
+    import test_daily
+    db, a = _ask(tmp_path, {"管理費收據": "管理費收據\n11 月、12 月 管理費 共 4,800 元"}); seen = []
+    class E:
+        def __getattr__(s, n): return lambda *k, **w: None
+        def chat(s, m, tools=None, *k, **w): seen.append(str(m)); return {"text": "照收據寫的。", "calls": []}
+    a.engine = E(); a.ask("管理費一個月多少"); n = len(seen); a.ask("一年呢")
+    assert len(seen) > n and "共 4,800 元" in seen[n]
+
+
+def test_birthday_and_money_said_in_passing(tmp_path):
+    db, a = _ask(tmp_path, {"x": "y"})
+    assert "每年" in a.ask("阿姨下個月八號生日") and "8 日" in a.ask("阿姨生日哪一天？")
+    e = db.one("SELECT * FROM events"); assert e["title"] == "阿姨生日" and e["every"] == "year"
+    a.ask("買菜花了 560"); assert "560" in a.ask("今天花多少？"); a.ask("好"); assert "560" in a.ask("今天花多少？")
+    h = lambda q: remind.Talk(db).hear(q, dt.datetime(2027, 1, 2, 9))[0]
+    for q in ("媽媽今年 3 月 5 日生日怎麼過", "誰下個月八號生日", "媽媽農曆三月五日生日"): assert "記到行事曆了" not in h(q), q
+    assert "119" in a.ask("今天量血壓 185/122").split("\n")[0]

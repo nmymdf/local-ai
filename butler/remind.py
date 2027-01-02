@@ -468,6 +468,22 @@ def _strip(s) -> str:
     return re.sub(r"[，,。！!？?\s]|了$|的$|這個|那個|我", "", s or "")
 
 
+def _that(s, today):
+    """「下個月八號」「3 月 5 日」→ 接下來的那一天；沒有這一天就是 None。"""
+    m = re.match(rf"(?:(?P<n>下個?月|這個月)|(?P<m>{_NUM})\s*[月/])\s*(?P<d>{_NUM})", s)
+    if not m:
+        return None
+    y, k, d = today.year, int(_cn(m["m"]) or 0) if m["m"] else today.month + m["n"].startswith("下"), int(_cn(m["d"]) or 0)
+    y, k = (y + 1, 1) if k == 13 else (y, k)
+    for y in (y, y + 1):
+        try:
+            if (x := dt.date(y, k, d)) >= today:
+                return x
+        except ValueError:
+            pass
+    return None
+
+
 class Talk:
     """聊天裡說的提醒。last：剛設好的那一筆，馬上說「改成九點」就改它；half：剛才問他時間，等他補。"""
 
@@ -686,11 +702,18 @@ class Talk:
     def _plain(self, user, now):
         """「後天要去剪頭髮，下午」「下週三早上十點要去看牙」：一句話就只有一件行程，直接放上行事曆。還沒決定的、在聊心情的都不算。"""
         s = re.sub(r"(喔|哦|啦|唷|囉|[。！! ])+$", "", user.strip())
+        if b := re.fullmatch(r"(?:我)?(?P<w>[\u4e00-\u9fff]{2,4}?)的?(?:生日)?(?:是|在)?(?P<d>(?:下個?月|這個月)\s*(?:\d{1,2}|[一二三四五六七八九十]{1,3})\s*[號日]?|(?:\d{1,2}|十[一二]?|[一二三四五六七八九])\s*月\s*(?:\d{1,2}|[一二三四五六七八九十]{1,3})\s*[號日]?)(?:過)?(?:是|的)?(?:生日)?", s):
+            d = _that(b["d"], now.date()) if s.count("生日") == 1 and not re.search(r"今年|去年|農曆|什麼|誰|哪|國曆", b["w"]) else None
+            if d:                                      # 「阿姨下個月八號生日」
+                title, day = f"{scrub(b['w'])[0]}生日", d
+                old = self.db.one("SELECT * FROM events WHERE day=? AND title=?", (day.isoformat(), title))
+                row = dict(old or self.db.one("SELECT * FROM events WHERE id=?", (self.db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,'',?,'','3 天前','year',?)", (day.isoformat(), title, now.strftime(F))).lastrowid,)))
+                return f"記到行事曆了：{title}，{nice(day, now.date())}，每年都會提前 3 天提醒你。是農曆的話跟我說。", [{"type": "events", "rows": [row], "added": True}]
         when = rf"(?:{_PART.pattern})?\s*(?:(?:\d{{1,2}}|{_NUM})\s*(?:點(?:鐘|整|半|\s*(?:\d{{1,2}}|{_NUM})\s*分?)?|[:：]\s*\d{{2}}))?"
         m = re.fullmatch(rf"(?:我)?(?P<d>大後天|後天|明天|(?:下下|下|這)個?(?:週|周|星期|禮拜)[一二三四五六日天]|\d{{1,2}}\s*[月/]\s*\d{{1,2}}\s*[日號]?)(?:的)?(?P<a>{when})\s*(?:我)?(?:要|得|會)(?P<x>(?:去|帶|陪|跟|開會|看|剪|繳|拿|接|洗|打)[^，,。？?！!、]{{1,16}}?)(?:[，, ]+(?P<b>{when}))?", s)
         if not m or not (m["a"] or m["b"]) or m["a"] and m["b"] or re.search(r"嗎|呢|什麼|怎麼|好煩|不想|應該|可能|好不好|期待|緊張|怕|累|天氣|下雨|變冷", s):
             return None
-        d, t = span(m["d"], now.date()), m["a"] or m["b"]
+        d, t = span(m["d"], now.date()) or ((x := _that(m["d"], now.date())) and (x, x)), m["a"] or m["b"]
         if not d or d[0] != d[1] or d[0] < now.date():
             return None
         c, title = clock(t) if re.search(r"點|[:：]", t) else None, scrub(m["x"])[0]
