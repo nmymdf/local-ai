@@ -438,6 +438,24 @@ def again(db, rows):
     return got
 
 
+def secret(db, user):
+    """「家裡 wifi 密碼多少」：密碼讀進來就遮掉了，說在哪一份，請他自己打開看。"""
+    m = re.fullmatch(r"[，, ]*(請問|那)?(?P<w>[^，,。？?]{2,14}?)的?密碼(是|有)?(多少|什麼|幾號|是多少|在哪裡?|寫在哪裡?|忘了|記得嗎)?[呢啊]?[？?。 ]*", user)
+    if not m or re.search(r"怎麼|改|換|設|忘記|電腦$|銀行|提款卡|信箱", m["w"]) or not inside.ready(db):
+        return None
+    ws = [w for w in re.findall(r"[A-Za-z]{2,}|[\u4e00-\u9fff]{2,}", re.sub(r"家裡|我們?|家|的", " ", m["w"])) ]
+    rows = {}
+    for r in db.q("SELECT f.*,p.text FROM grams JOIN pieces p ON p.id=grams.rowid JOIN files f ON f.id=p.file WHERE grams MATCH ? AND f.locked='' LIMIT 200", (inside._phrase("密碼"),)) if ws else ():
+        hay = inside.norm(r["name"] + r["text"])
+        same = lambda w: any(inside.norm(x) in hay for x in (("wifi", "wi-fi", "無線網路") if re.fullmatch(r"(?i)wi-?fi|無線(網路)?|網路", w) else (w,)))
+        if all(same(w) for w in ws):
+            rows[r["id"]] = {k: r[k] for k in r.keys() if k != "text"}
+    if not 1 <= len(rows) <= 3:
+        return None
+    fs = list(rows.values())
+    return "寫在" + "、".join(f"「{f['name']}」" for f in fs) + "裡。密碼我故意不看也不記。跟我說「打開 " + fs[0]["name"] + "」，你自己看一下。", fs
+
+
 def bring(db, user, rows):
     """「要帶什麼？」：單子上就有寫，照抄。"""
     if not re.fullmatch(r"[，, ]*(那|所以|當天|那天)*(我們?)?(需要|要|得|該)(帶|準備|自備)(些|點)?什麼(東西|去)?[呢啊嗎]?[？?。 ]*", user):

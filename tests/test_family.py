@@ -105,3 +105,17 @@ def test_bring_is_copied(tmp_path):
 def test_ticket_follow_up(tmp_path):
     db, a = _ask(tmp_path, {"x": "y"}); a.history = [{"role": "user", "content": "我那張罰單多少錢"}, {"role": "assistant", "content": "900 元"}]
     assert "強制執行" in a.ask("可以不繳嗎")
+
+
+def test_get_up():
+    from butler import trip
+    a = ["好，1 月 10 日（下週日）早上 6 點 30 分「爬山集合（準備東西）」，前一天晚上 8 點提醒你準備東西，也記到行事曆了。"]
+    got = trip.rise("那天幾點要起床？我家到車站四十分鐘", a)
+    assert got.startswith("凌晨 4 點 50 分起床，早上 5 點 40 分出門") and "路上 40 分鐘" in got
+    assert "早上 7 點 20 分出門" in trip.rise("九點要到公司，車程一個半小時，幾點要出門") and not trip.rise("幾點要起床", a) and not trip.rise("那天幾點要起床？路上四十分鐘", ["今天天氣不錯"])
+
+
+def test_where_the_password_is(tmp_path):
+    db, a = _ask(tmp_path, {"WiFi": "家裡的無線網路\n名稱：HOME-5G\n密碼：abcd1234", "水費": "水費 300 元"})
+    got = a.ask("家裡 wifi 密碼多少"); assert "WiFi.txt" in got and "打開" in got and "abcd" not in got
+    for q in ("電腦密碼忘了怎麼辦", "幫我想一個密碼", "銀行密碼多少", "密碼要怎麼改"): assert not think.secret(db, q), q

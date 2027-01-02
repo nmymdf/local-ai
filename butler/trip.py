@@ -314,6 +314,32 @@ def leave(user):
     return "\n".join(out)
 
 
+def rise(user, before=()) -> str:
+    """「那天幾點要起床？我家到車站四十分鐘」：要到的時間他說了，或剛剛才說過（before 新的在前），往回減。26B 只減了車程，起床沒說。"""
+    from .think import _cn
+    if len(user) > 50 or re.search(r"飛機|班機|航班", user) or not (q := re.search(r"幾點.{0,5}(起床|起來|出門|出發)", user)):
+        return ""
+    h = re.search(r"(\d+|[一二兩三四五六七八九十]+)\s*個?(半)?(?:小時|鐘頭)", user)
+    n = re.search(r"(\d+|[一二三四五六七八九十]+)\s*分鐘?", re.sub(r"[點:：]\s*(\d+|[一二三四五六七八九十]+)\s*分", "", user))
+    num = lambda x: int(_cn(x.replace("兩", "二")) or 0)
+    half = not h and re.search(r"半個?(小時|鐘頭)", user)
+    road = (num(h[1]) * 60 + 30 * bool(h[2]) if h else 30 if half else 0) + (num(n[1]) if n else 0)
+    if not 1 <= road <= 300:
+        return ""
+    at = _clock(re.sub(r"幾點", "", user))
+    for a in () if at else before[:3]:
+        line = next((x for x in a.splitlines() if re.search(r"集合|看診|開會|上課|報到|門診|開始|聚餐|開車|發車|要到", x)), "")
+        if line and (at := _clock(line)):
+            break
+    if not at:
+        return ""
+    base = dt.datetime.combine(dt.date(2000, 1, 2), at)
+    go = base - dt.timedelta(minutes=road + 10)
+    up = go - dt.timedelta(minutes=50)
+    say = lambda x: ("凌晨" if x.hour < 5 else "早上" if x.hour < 11 else "中午" if x.hour < 13 else "下午" if x.hour < 18 else "晚上") + f" {x.hour if x.hour <= 12 else x.hour - 12} 點" + (f" {x.minute} 分" if x.minute else "")
+    return (f"{say(up)}起床，{say(go)}出門。" if re.search(r"起", q[1]) else f"{say(go)}出門。") + f"\n{say(base)}要到，路上 {road} 分鐘，多留 10 分鐘" + ("，出門前抓 50 分鐘梳洗、吃早餐。你平常比較快或比較慢，自己加減一下。" if re.search(r"起", q[1]) else "。") + ("\n要叫你的話，手機鬧鐘也設一個，不要只靠我。" if up.hour < 7 and re.search(r"起", q[1]) else "")
+
+
 def gap(db, user, today=None) -> str:
     """「到了宜蘭離可以入住還有多久」「退房到上車中間幾個小時」：兩個時間由程式減。"""
     today = today or dt.date.today()
