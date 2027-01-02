@@ -427,6 +427,29 @@ def own(db, *said, today=None) -> str:
     return ""
 
 
+def again(db, rows):
+    """接著問剛剛那一份（「要帶什麼？」）：把那一兩份的內容再拿出來。只給檔名的話，26B 會自己編一張清單，還說是照文件寫的。"""
+    got = []
+    for r in rows[:2]:
+        f = db.one("SELECT * FROM files WHERE id=? AND locked=''", (r.get("id"),))
+        t = "\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 4", (f["id"],))) if f else ""
+        if t:
+            got.append((dict(f), scrub(no_orders(t[:1500])[0])[0]))
+    return got
+
+
+def bring(db, user, rows):
+    """「要帶什麼？」：單子上就有寫，照抄。"""
+    if not re.fullmatch(r"[，, ]*(那|所以|當天|那天)*(我們?)?(需要|要|得|該)(帶|準備|自備)(些|點)?什麼(東西|去)?[呢啊嗎]?[？?。 ]*", user):
+        return None
+    got = [(f, [m[0].strip(" ：:，,") for x in t.splitlines() if not re.search(r"不要帶|勿帶|禁止", x) and (m := re.search(r"(請|要|需|記得|務必)?(自備|攜帶|帶|準備|自行準備)(?!回|來的)[^。；;]{1,60}", x))]) for f, t in again(db, rows)]
+    got = [(f, x) for f, x in got if x]
+    if len(got) != 1:
+        return None
+    f, x = got[0]
+    return f"「{f['name']}」上寫的是：" + ("\n" + "\n".join("・" + i for i in x) if len(x) > 1 else x[0] + "。") + "\n別的它沒有寫。要我幫你想還可以帶什麼，跟我說一聲。", [f]
+
+
 def look_up(db, user):
     """問一件具體的事（「車險跟信用卡加起來多少」）：他說的詞，文件和信都先由程式翻過。沒有就回傳 None。"""
     docs = inside.mentioned(db, user) if inside.ready(db) else []

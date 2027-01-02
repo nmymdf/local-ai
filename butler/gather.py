@@ -19,7 +19,7 @@ def _files(db, what):
     """檔名、資料夾或內容寫到這件事的文件。"""
     for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件'"):
         t = scrub(no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 30", (f["id"],))))[0])[0]
-        if what in f["name"] or what in os.path.basename(f["folder"] or "") or what in t[:200]:
+        if re.match(r"喜|婚", what) and re.search(r"喜帖|喜宴|婚宴|喜酒", f["name"] + t[:60]) or what in f["name"] or what in os.path.basename(f["folder"] or "") or what in t[:200]:
             yield dict(f), t
 
 
@@ -109,7 +109,7 @@ def ask_money(db, user, name="", today=None):
 def when(db, user, today=None, again=False):
     """「同學會是哪一天？幾點？前一天提醒我帶舊照片」：文件裡只寫了一天才答。"""
     today = today or dt.date.today()
-    m = re.match(rf"[，, ]*(?:請問|那)?(?:我們?|這次)?的?(?P<w>{_WHAT})(?:的時間)?(?:是|在|訂在)?(?:哪一?天|什麼時候|幾月幾[號日]|幾[號日])(?P<r>.*)$", user)
+    m = re.match(rf"[，, ]*(?:請問|那)?(?:我們?|這次)?的?(?:(?P<of>[\u4e00-\u9fff]{{2,4}})(?:家|要)?的)?(?P<w>{_WHAT})(?:的時間)?(?:是|在|訂在)?(?:哪一?天|什麼時候|幾月幾[號日]|幾[號日])(?P<r>.*)$", user)
     if not m or len(user) > 40 or not inside.ready(db) or not again and db.one("SELECT 1 FROM events WHERE day>=? AND title LIKE ?", (today.isoformat(), f"%{m['w']}%")):
         return None
     rest = re.sub(r"[，,？?。！! ]|幾點(鐘|開始)?|在哪裡?|是|呢|啊", "", m["r"])
@@ -117,15 +117,22 @@ def when(db, user, today=None, again=False):
     if rest and not ask:
         return None
     days, used, place, note = {}, [], "", ""
+    of = m["of"] or ""
     for f, t in _files(db, m["w"]):
+        if of and of not in t and of not in f["name"] and not (len(of) == 2 and of[0] == "阿" and of[1] in t + f["name"]):
+            continue
         for x in _DAY.finditer(t):
             if _ok(x.groups()) and (d := dt.date(*map(int, x.groups()))) >= today:
                 line = t[t.rfind("\n", 0, x.start()) + 1:(t + "\n").find("\n", x.end())]
+                if re.search(r"前(請)?(回覆|回復|告知|繳|報名|取消)|(回覆|報名|繳費|取消).{0,6}(期限|截止)|截止", line):          # 「1 月 8 日前回覆人數」不是那一天
+                    continue
                 h = _TIME.search(line[line.find(x[0]) + len(x[0]):])
-                days[d] = days.get(d) or (f"{int(h[1]):02d}:{h[2]}" if h else "")
+                c = None if h else re.search(r"(早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*[時點](半|\s*(\d{1,2})\s*分)?", line[line.find(x[0]) + len(x[0]):])
+                hh = (int(c[2]) + 12 * (c[1] in ("下午", "晚上") and int(c[2]) < 12)) if c else 99          # 「中午 12 時」「下午 5 點半」
+                days[d] = days.get(d) or (f"{int(h[1]):02d}:{h[2]}" if h else f"{hh:02d}:{'30' if c[3] == '半' else (c[4] or '00').zfill(2)}" if hh < 24 else "")
                 if f not in used:
                     used.append(f)
-                    place = place or next((s.strip() for s in t.splitlines()[:4] if re.search(r"(餐廳|飯店|酒樓|會館|活動中心|小館|食堂|餐館)$", s.strip()) and len(s) < 20), "")
+                    place = place or next((p[1].strip() for p in re.finditer(r"(?:席設|設席|地點|地址)[：:\s]*([^\n，。]{2,24})", t)), "") or next((s.strip() for s in t.splitlines()[:4] if re.search(r"(餐廳|飯店|酒樓|會館|活動中心|小館|食堂|餐館)$", s.strip()) and len(s) < 20), "")
                     note = note or next((s.strip() for s in re.split(r"[\n。]", t) if "取消" in s and len(s) < 40), "")
     if len(days) != 1:
         return None

@@ -2,7 +2,7 @@
 import datetime as dt, sys; from pathlib import Path
 import pytest
 ROOT = Path(__file__).parent.parent; sys.path[:0] = [str(ROOT), str(ROOT / "tests" / "ai")]
-from butler import hands; keep = hands.folder
+from butler import think, hands; keep = hands.folder
 import day10; hands.folder = keep
 from butler import ages, care, health, inside, refill, remind, scan, turns
 from butler.agent import Agent
@@ -75,3 +75,33 @@ def test_one_plain_plan(tmp_path):
     k = d.one("SELECT COUNT(*) n FROM events")["n"]; assert k == 3
     for q in ("明天下午要去爬山好期待", "後天要去剪頭髮嗎", "明天早上可能要去銀行", "明天要去哪裡玩", "下週三要去看牙，好緊張", "明天下午會去下雨的地方嗎", "明天下午要去做什麼"): assert not h(q), q
     assert d.one("SELECT COUNT(*) n FROM events")["n"] == k
+
+
+def _ask(tmp_path, files):
+    """沒有 AI 也要答得出來的：用真的檔案。"""
+    import test_daily
+    return test_daily._desk(tmp_path, files)
+
+
+def test_wedding_then_eve(tmp_path):
+    z = lambda n: (lambda d: f"{d.year} 年 {d.month} 月 {d.day} 日")(dt.date.today() + dt.timedelta(days=n))
+    db, a = _ask(tmp_path, {"喜帖 阿德": f"喜帖\n長子 志德 與 雅婷 小姐\n謹訂於 {z(15)} 中午 12 時\n席設：福華飯店 3 樓\n敬請 {z(6)} 前回覆人數", "喜帖 小玲": f"喜帖\n長女 小玲\n謹訂於 {z(40)} 中午 12 時\n席設：君悅"})
+    got = a.ask("阿德的喜酒是哪一天？在哪裡？"); d = dt.date.today() + dt.timedelta(days=15)
+    assert f"{d.month} 月 {d.day} 日" in got and "福華飯店 3 樓" in got and "12:00" in got and "君悅" not in got
+    assert "3,600" in a.ask("紅包要包多少？")
+    assert "前一天" in a.ask("提醒我前一天去領錢")
+    e = db.one("SELECT * FROM events"); assert e["day"] == d.isoformat() and "領錢" in e["title"] and e["remind"] == "前一天 08:00"
+
+
+def test_bring_is_copied(tmp_path):
+    """26B 沒有再看一次通知，就編了登山鞋、1.5 公升的水，還說是照文件寫的。"""
+    db, a = _ask(tmp_path, {"登山隊通知": "登山隊通知\n車站集合\n費用 350 元\n帶水、雨衣、午餐"})
+    f = db.one("SELECT * FROM files"); a._before = ("", "", [{"type": "files", "rows": [dict(f)]}]); a._cards = a._before[2]
+    got = __import__("butler.think", fromlist=["x"]).bring(db, "要帶什麼？", [dict(f)])
+    assert "水、雨衣、午餐" in got[0] and "登山鞋" not in got[0]
+    assert think.again(db, [dict(f)])[0][1].startswith("登山隊通知")
+
+
+def test_ticket_follow_up(tmp_path):
+    db, a = _ask(tmp_path, {"x": "y"}); a.history = [{"role": "user", "content": "我那張罰單多少錢"}, {"role": "assistant", "content": "900 元"}]
+    assert "強制執行" in a.ask("可以不繳嗎")
