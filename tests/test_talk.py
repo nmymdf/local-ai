@@ -23,7 +23,7 @@ class Ear:
 
 
 class Mouth:
-    def __init__(self, home, play, *a): self.said, self.idle, self.speed = [], threading.Event(), 1.0; self.idle.set()
+    def __init__(self, home, play, *a, engine=None): self.said, self.idle, self.speed = [], threading.Event(), 1.0; self.idle.set()
     def say(self, t): self.said.append(t); self.idle.clear()
     def stop(self): self.idle.set()
     def close(self): pass

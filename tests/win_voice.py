@@ -1,4 +1,4 @@
-"""用打包好的程式，在有中文和空白的資料夾裡，真的講一句、再真的聽回來。用法：python tests/win_voice.py 程式.exe 模型資料夾 輸出資料夾"""
+"""用打包好的程式，在有中文和空白的資料夾裡，真的講一句、再真的聽回來。用法：python tests/win_voice.py 程式.exe 模型資料夾 輸出資料夾 引擎"""
 import os, re, shutil, sys, tempfile, time, wave
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -7,7 +7,7 @@ from butler import voice as v
 exe, src, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(sys.argv[3]); out.mkdir(parents=True, exist_ok=True)
 home = Path(tempfile.mkdtemp()) / "王小明 的電腦"; shutil.copytree(src, home / "voice"); assert not v.missing(home), v.missing(home)
 if exe.suffix == ".exe": sys.frozen = True; sys.executable = str(exe)
-t = time.time(); m = v.Mouth(home); print("聲音載入", round(time.time() - t, 1), "秒"); e = v.Ear(home)
+t = time.time(); m = v.Mouth(home, engine=str(Path(sys.argv[4]).resolve())); print("聲音載入", round(time.time() - t, 1), "秒"); e = v.Ear(home)
 def hear(a, r):
     n = int(len(a) * v.RATE / r); return e.hear(np.interp(np.arange(n) * r / v.RATE, np.arange(len(a)), a).astype(np.float32))
 for k, x, want in (("中文", "上個月你去首爾拍的照片，我幫你找到了，一共三百多張。要不要我陪你慢慢看？", "照片"), ("英文", "Good morning, Archie! How did you sleep last night?", "morning")):

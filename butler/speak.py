@@ -1,5 +1,5 @@
 """說話的小程式：自己一個行程，用 Qwen3-TTS 官方程式把文字變成聲音。只從 stdin 收文字、從 stdout 交回聲音，不上網。
-中文是 Archie 選定的 Serena，英文是 Claire；起始值固定，同一句話每次都一樣。
+只說中文，是 Archie 選定的 Serena；起始值固定，同一句話每次都一樣。英文是 Savannah，見 voice.Teacher。
 要改這裡之前先看 CLAUDE.md「聲音」：任何改動都要和他選的錄音對照。"""
 from __future__ import annotations
 import json
@@ -11,8 +11,7 @@ import types
 from pathlib import Path
 
 SEED = 1
-CLAIRE = 3070
-WHO = {"zh": ("serena", "Chinese"), "en": ("claire", "English")}
+WHO = {"zh": ("serena", "Chinese")}
 
 
 class Cancel(Exception):
@@ -42,16 +41,12 @@ class Voice:
     def __init__(self, folder):
         os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
         _slim()
-        import numpy as np
         import torch
         from qwen_tts import Qwen3TTSModel
         self.t = torch
         torch.set_num_threads(max(1, min(6, (os.cpu_count() or 4) // 2)))
         self.m = Qwen3TTSModel.from_pretrained(str(folder), device_map="cpu", dtype=torch.float32)
         tk = self.m.model.talker
-        w = tk.model.codec_embedding.weight
-        with torch.no_grad():
-            w[CLAIRE] = torch.from_numpy(np.load(Path(__file__).parent / "assets" / "speak" / "claire.npy")).to(w.dtype)
         self.halt = False
         step = tk.code_predictor.generate
 
@@ -66,7 +61,7 @@ class Voice:
         self.halt = False
         self.t.manual_seed(SEED)
         # 每個字最多給 0.6 秒，再加 3 秒；免得偶爾停不下來
-        most = int((len(text) * (0.6 if lang == "zh" else 0.15) + 3) * 12.5)
+        most = int((len(text) * 0.6 + 3) * 12.5)
         with self.t.inference_mode():
             w, sr = self.m.generate_custom_voice(text=text, language=language, speaker=who, max_new_tokens=most)
         return w[0].astype("float32"), sr

@@ -824,7 +824,7 @@ class Main(QMainWindow):
         self._talk_go(first)
 
     def make_talk(self):
-        return Talk(self.data_dir, float(self.db.get("speed", "1.0")))
+        return Talk(self.data_dir, float(self.db.get("speed", "1.0")), engine=self.engine_exe or (self.hw.exe if self.hw else None))
 
     def _talk_ready(self, t, first):
         t.moveToThread(self.thread())
@@ -883,7 +883,7 @@ class Main(QMainWindow):
         w = Card("裝上聲音")
         w.v.addWidget(lab(f"要下載 {len(need)} 個檔案，共 {human(sum(p.mib for p in need) << 20)}，只要一次。裝好就能用講的，也能練英文，一樣不用上網。", wrap=True))
         w.v.addWidget(lab("1. 按「打開下載」，瀏覽器會開始下載。如果它問能不能下載多個檔案，請按允許。\n2. 全部下載完，回來按「我下載好了」。", wrap=True))
-        msg = lab("聽：SenseVoice（FunASR，阿里巴巴）　說：Qwen3-TTS（Qwen，Apache-2.0）", "sub", True)
+        msg = lab("聽：SenseVoice（FunASR，阿里巴巴）　說中文：Qwen3-TTS（Qwen，Apache-2.0）　說英文：ZONOS3（美國 Zyphra，Apache-2.0）", "sub", True)
         w.v.addWidget(msg)
         def go():
             for i, p in enumerate(voice.missing(self.data_dir)):
@@ -1545,7 +1545,7 @@ class Main(QMainWindow):
         if voice.missing(self.data_dir):
             c.v.addWidget(lab("還沒裝聲音。在聊天按「用講的」就會教你怎麼裝。", "sub", True))
         else:
-            c.v.addWidget(lab("中文是 Serena，英文老師是 Claire。", wrap=True))
+            c.v.addWidget(lab("中文是 Serena，英文老師是 Savannah。", wrap=True))
             self.voice_msg = lab(self.VOICE_HINT, "sub", True)
             c.v.addWidget(self.voice_msg)
             c.buttons(btn("試聽中文", lambda: self.try_voice("zh")), btn("試聽英文", lambda: self.try_voice("en")))

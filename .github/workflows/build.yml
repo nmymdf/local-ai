@@ -73,13 +73,13 @@ jobs:
       - uses: actions/cache@v4
         id: v
         if: github.event_name == 'workflow_dispatch'
-        with: { path: vmodels, key: voice-qwen3tts-06-cv-1 }
+        with: { path: vmodels, key: voice-serena-savannah-1 }
       - if: github.event_name == 'workflow_dispatch' && steps.v.outputs.cache-hit != 'true'
         shell: bash
         run: python tools/get_voice.py vmodels
       - name: Packaged exe speaks (Chinese folder name)
         if: github.event_name == 'workflow_dispatch'
-        run: python tests/win_voice.py dist/LocalButler/LocalButler.exe vmodels/voice shots/voice
+        run: python tests/win_voice.py dist/LocalButler/LocalButler.exe vmodels/voice shots/voice dist/LocalButler/engine/vulkan/llama-server.exe
       - name: Publish
         if: always() && github.ref == 'refs/heads/main'
         shell: bash

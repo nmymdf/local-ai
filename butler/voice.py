@@ -1,4 +1,4 @@
-"""離線語音：聽（SenseVoice）、判斷講完沒（silero）、說（Qwen3-TTS，見 speak.py）。聲音只在記憶體裡，不存檔、不上網。
+"""離線語音：聽（SenseVoice）、判斷講完沒（silero）、說中文（Qwen3-TTS，見 speak.py）、說英文（ZONOS3，見 Teacher）。聲音只在記憶體裡，不存檔、不上網。
 這個檔案不碰畫面，也不碰麥克風和喇叭本身，所以可以自動測試。"""
 from __future__ import annotations
 import hashlib
@@ -7,6 +7,7 @@ import os
 import queue
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -39,7 +40,12 @@ SPEAK = Pack("model.safetensors", "開口說話（一）", 1727, "bc3c7e785eb961
              _Q + "model.safetensors?download=true", "speak", ("model.safetensors",))
 SOUND = Pack("model.safetensors", "開口說話（二）", 650, "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
              _Q + "speech_tokenizer/model.safetensors?download=true", "speak/speech_tokenizer", ("model.safetensors",))
-PACKS = (HEAR, SPEAK, SOUND)
+_Z = "https://huggingface.co/ggml-org/ZONOS3-Mini-GGUF/resolve/932e429e3c75b5eda8325bf9c21f6c3d2b3059e2/"
+TEACH = Pack("ZONOS3-Mini-Q8_0.gguf", "說英文（一）", 816, "60568efc88e2f9231f4f5c061e246421f575986642d72ab9ae68f77d6cf76be4",
+             _Z + "ZONOS3-Mini-Q8_0.gguf?download=true", "english", ("ZONOS3-Mini-Q8_0.gguf",))
+TEACH2 = Pack("mmproj-ZONOS3-Mini-F32.gguf", "說英文（二）", 1090, "aeeb92325b4b6927bef656390b78e1246148065f947d8b59c2663557a809414d",
+              _Z + "mmproj-ZONOS3-Mini-F32.gguf?download=true", "english", ("mmproj-ZONOS3-Mini-F32.gguf",))
+PACKS = (HEAR, SPEAK, SOUND, TEACH, TEACH2)
 
 
 def where(home, p: Pack) -> Path:
@@ -247,11 +253,74 @@ def stretch(a, rate, speed):
     return out[:total].astype(np.float32)
 
 
+class Teacher:
+    """說英文的 Savannah（ZONOS3-Mini）。用小管家自己的引擎開一個只做聲音的，只聽 127.0.0.1；第一次要說英文才開。
+    只用處理器，不跟聊天的模型搶顯示卡。聲音、起始值都固定，同一句話每次都和 Archie 選的那段一樣。"""
+    VOICE, SEED = "Savannah_en-American_F_1", 1
+
+    def __init__(self, home, exe):
+        self.home, self.exe, self.e, self.c = home, exe, None, None
+        self.lock = threading.Lock()                # 開和關不可以同時做，免得關了又留下一個沒人管的引擎
+        self.over = False
+
+    def _open(self):
+        from .llm import Engine
+        with self.lock:
+            if self.over or (self.e and self.e.proc and self.e.proc.poll() is None):
+                return
+            if not self.exe:
+                raise Problem("找不到說英文要用的引擎")
+            d = where(self.home, TEACH)
+            self.e = Engine(self.exe, str(d / TEACH.file), extra=["-mm", str(d / TEACH2.file), "-ngl", "0", "--no-mmproj-offload"])
+        self.e.start(stop=lambda: self.over)
+
+    def make(self, text, still=lambda: True):
+        """回傳（聲音, 取樣率）。still() 變成 False 就是中途被叫停，回傳（None, 0）。"""
+        import http.client
+        import io
+        import wave
+        import numpy as np
+        self._open()
+        if self.over or not still():
+            return None, 0
+        self.c = c = http.client.HTTPConnection("127.0.0.1", self.e.port, timeout=120)
+        try:
+            c.request("POST", "/tts", json.dumps({"input": text, "lang": "en", "voice": self.VOICE, "seed": self.SEED, "response_format": "wav"}).encode(),
+                      {"Content-Type": "application/json", "Authorization": "Bearer " + self.e.key})
+            r = c.getresponse()
+            data = r.read()
+            if r.status != 200:
+                raise Problem("說英文的引擎回報錯誤")
+            with wave.open(io.BytesIO(data)) as w:
+                return np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768, w.getframerate()
+        except Exception:
+            if self.over or not still():
+                return None, 0
+            raise
+        finally:
+            c.close()
+
+    def stop(self):
+        """把連線切斷，引擎就不會再算下去。"""
+        try:
+            self.c.sock.shutdown(socket.SHUT_RDWR)
+        except (AttributeError, OSError):
+            pass
+
+    def close(self):
+        self.over = True
+        self.stop()
+        with self.lock:
+            if self.e:
+                self.e.close()
+
+
 class Mouth:
     """排隊說話。真正算聲音的是另一個行程（speak.py），它出錯或很慢都不會拖累畫面。
     stop() 之後，正在做的那一句會中斷，也不會播出來。"""
 
-    def __init__(self, home, play=lambda samples, rate: None, speed=1.0, wait=240):
+    def __init__(self, home, play=lambda samples, rate: None, speed=1.0, wait=240, engine=None):
+        self.teacher = Teacher(home, engine)
         d = where(home, SPEAK)
         shutil.copytree(ASSETS / "speak", d, dirs_exist_ok=True)       # 設定小檔跟著程式走
         if getattr(sys, "frozen", False):
@@ -291,16 +360,20 @@ class Mouth:
         except OSError:
             pass
 
-    def make(self, text):
+    def make(self, text, turn=None):
         """回傳（聲音, 取樣率）；做不出來是（None, 0）。"""
         import numpy as np
+        turn = self.turn if turn is None else turn
         t = spoken(text)
         if not re.search(r"\w", t):
             return None, 0
+        if english(t):
+            a, r = self.teacher.make(t, lambda: turn == self.turn)
+            return (stretch(a, r, self.speed), r) if r else (None, 0)
         with self.lock:
             self.n += 1
             n = self.n
-            self._send({"n": n, "text": t, "lang": "en" if english(t) else "zh"})
+            self._send({"n": n, "text": t, "lang": "zh"})
         while True:
             x = self.back.get()
             if x is None:
@@ -319,9 +392,11 @@ class Mouth:
         with self.lock:
             self.turn += 1
             self._send({"stop": 1})
+            self.teacher.stop()
 
     def close(self):
         self.turn += 1
+        self.teacher.close()
         for f in (lambda: self.p.stdin.close(), lambda: self.p.wait(3)):
             try:
                 f()
@@ -335,7 +410,7 @@ class Mouth:
             turn, s = self.q.get()
             if turn == self.turn:
                 try:
-                    a, r = self.make(s)
+                    a, r = self.make(s, turn)
                     if r and turn == self.turn:
                         self.play(a, r)
                 except Exception:        # 某一句唸不出來就跳過，不要整個壞掉
