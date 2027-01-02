@@ -342,6 +342,19 @@ class Book:
         clear = bool(re.search(r"記(一下|下|住|得)|別忘", s))              # 明白說「記下來」的，走「記得的事」那條路
         t, know = s, [r["text"] for r in self.db.q("SELECT text FROM memory ORDER BY id")]
         offer = lambda x: None if clear else self._offer("事實", [{"kind": "事實", "title": x}], False)
+        # 吃藥：記時間，免得忘了又吃一次
+        if (m := re.fullmatch(r"(?:我)?(?:今天|剛剛|剛才|早上|中午|晚上|睡前)*(?:的)?(?:已經)?(?:把)?(?P<x>[\u4e00-\u9fff]{0,6}藥)(?:已經|剛剛?|剛才|都)*吃(?:過|完|好)?了[。！! ]*", t) or re.fullmatch(r"(?:我)?(?:今天|剛剛|剛才|早上|中午|晚上|睡前)*(?:已經)?吃(?:過|完|好)?(?:了)?(?P<x>[\u4e00-\u9fff]{0,6}藥)(?:了)[。！! ]*", t)) and not re.search(r"不|沒|錯|多", t):
+            now, x = dt.datetime.now(), re.sub(r"^(今天|早上|中午|晚上|睡前|的|把|我)+", "", m["x"]) or "藥"
+            had = [r for r in self.rows("吃藥", now.date(), now.date()) if r["title"] == x]
+            self.put([{"kind": "吃藥", "title": x, "unit": now.strftime("%H:%M")}])
+            return f"記下來了，今天 {now:%H:%M} 吃了{x}。" + (f"\n今天你在 {'、'.join(r['unit'] for r in had)} 也說過吃了{x}。如果真的多吃了一次，先不要再吃，打電話問藥局或醫院；不舒服就打 119。" if had else "")
+        if m := re.fullmatch(r"(?:我)?(?:今天|早上|中午|晚上|剛剛|剛才)*(?:的)?(?:我)?(?P<x>[\u4e00-\u9fff]{0,6}藥)?(?:我)?(?:是不是)?(?:已經)?吃(?:過|了)*(?P<y>[\u4e00-\u9fff]{0,6}藥)?(?:了)?(?:沒有?|嗎|過了嗎)", s.strip("？?。！!呢啊 ")):
+            if m["x"] or m["y"]:
+                x = re.sub(r"^(今天|早上|中午|晚上|的|我)+", "", m["x"] or m["y"]) or "藥"
+                r = [r for r in self.rows("吃藥", dt.date.today(), dt.date.today()) if x == "藥" or x in r["title"] or r["title"] == "藥"]
+                if r:
+                    return "今天你跟我說過：\n" + "\n".join(f"・{k['unit']} 吃了{k['title']}" for k in r) + "\n我只知道你跟我說的，真的有沒有吃，看一下藥盒最準。"
+                return f"今天你沒有跟我說過吃了{x}，所以我不知道。先看藥盒或藥袋少了沒有。\n還是不確定，就不要再補一次，多吃比少吃一次危險；打電話問藥局。\n以後吃完跟我說一聲「{x}吃了」，我幫你記時間。"
         # 車停哪裡：每次都不一樣，只看最後一次
         if (m := re.fullmatch(r"(?:記一下[，, ]*)?(?:我)?(?:今天)?(?:把)?(?:車子?|機車|汽車|摩托車|腳踏車)(?:我)?(?:是)?停(?:在|到)(?P<y>[^，,。？?]{2,24})(?:[，, ]*記一下)?[。！! ]*", t)) and not re.search(r"哪|什麼|可以|會不會|嗎", m["y"]):
             now = dt.datetime.now()

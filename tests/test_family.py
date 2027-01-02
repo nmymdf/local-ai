@@ -198,3 +198,29 @@ def test_time_said_last(tmp_path):
 def test_last_time(tmp_path):
     d = DB(tmp_path / "x.db"); t = remind.Talk(d); n = dt.datetime(2027, 1, 2, 9); assert "剪頭髮" in t.hear("昨天剪頭髮，記一下", n)[0]
     assert "40 天前" not in t.hear("上次剪頭髮是什麼時候", dt.datetime(2027, 2, 9, 9))[0] and "39 天前" in t.hear("上次剪頭髮是什麼時候", dt.datetime(2027, 2, 9, 9))[0] and not t.hear("上次洗牙是什麼時候", n)[0]
+
+
+def test_medicine_log(tmp_path):
+    """吃過沒有說錯會害他多吃一次：沒說過就說不知道，不可以說「還沒」。"""
+    db, a = _ask(tmp_path, {"x": "y"}); got = a.ask("我今天吃了血壓藥了嗎")
+    assert "不知道" in got and "不要再補" in got
+    assert "記下來" in a.ask("血壓藥吃了") and "吃了血壓藥" in a.ask("今天的藥吃了沒") and "多吃" in a.ask("血壓藥吃了")
+    n = db.one("SELECT COUNT(*) n FROM notes")["n"]
+    for q in ("藥吃多了怎麼辦", "忘了吃藥", "藥還沒吃", "媽媽不吃藥怎麼辦", "感冒藥吃完了要再去看嗎"): a.ask(q)
+    assert db.one("SELECT COUNT(*) n FROM notes")["n"] == n
+
+
+def test_plain_meeting_and_place(tmp_path):
+    d = DB(tmp_path / "x.db"); t = remind.Talk(d); n = dt.datetime(2027, 1, 2, 9); h = lambda q: t.hear(q, n)[0]
+    assert "下午 3 點「開會」" in h("明天下午三點開會") and "下午 4 點" in h("改到四點") and "台北車站" in h("地點在台北車站") and "台北車站" in h("明天的會在哪")
+    assert "4 月 2 日" in h("醫生說三個月後回診") and "4 月 2 日" in h("什麼時候回診")
+    k = d.one("SELECT COUNT(*) n FROM events")["n"]
+    for q in ("明天下午三點開會會不會太趕", "明天三點開會好嗎", "昨天下午三點開會", "明天下午三點有空嗎", "什麼時候退休"): h(q)
+    assert d.one("SELECT COUNT(*) n FROM events")["n"] == k
+
+
+def test_odds():
+    from butler import everyday as e
+    h = lambda q: e.hear(q, dt.date(2027, 1, 2)) or ""
+    for q, w in (("幫我算 BMI，168 公分 72 公斤", "25.5"), ("美金 300 元，匯率 31.5 是多少台幣", "9,450"), ("油價一公升 29.8，加 35 公升多少錢", "1,043"), ("我要存一年 12 萬，一個月要存多少", "10,000"), ("2 月有幾天", "28 天"), ("今年是閏年嗎", "2028"), ("兩打是幾個", "24")): assert w in h(q), (q, h(q))
+    assert any(x in h("幫我抽籤，小明 小華 小美 選一個") for x in ("小明", "小華", "小美")) and not h("抽菸對身體好嗎") and not h("美金現在匯率多少")

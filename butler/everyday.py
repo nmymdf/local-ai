@@ -426,6 +426,43 @@ def _run(user):
     return f"{a:,} 加到 {b:,} ＝ {(a + b) * (b - a + 1) // 2:,}。\n算法：頭尾相加 {a + b:,}，乘以有幾個數 {b - a + 1:,}，再除以 2。" if b > a else None
 
 
+def _odds(user, today):
+    """零碎的：BMI、換匯、一公升多少錢、一個月存多少、抽籤、幾月有幾天、閏年、一打。"""
+    import random
+    s = re.sub(r"[？?。！! ]+$|^(請問|那|幫我算一?下?|幫我)[，, ]*", "", user.strip())
+    s = re.sub(r"(?<=\d)\s+|\s+(?=\d)", "", s)
+    num = lambda x: float(x.replace(",", ""))
+    show = lambda v: f"{v:,.0f}" if abs(v - round(v)) < 1e-9 else f"{v:,.2f}".rstrip("0").rstrip(".")
+    if re.search(r"BMI|身體質量", s, re.I) and (h := re.search(r"(1\d\d(?:\.\d+)?)(?:公分|cm)?", s, re.I)) and (w := re.search(r"(?<![\d.])(\d{2,3}(?:\.\d+)?)(?:公斤|kg)", s, re.I)):
+        b = num(w[1]) / (num(h[1]) / 100) ** 2
+        lo, hi = 18.5 * (num(h[1]) / 100) ** 2, 24 * (num(h[1]) / 100) ** 2
+        return f"BMI 是 {b:.1f}，" + ("太輕了。" if b < 18.5 else "在正常範圍。" if b < 24 else "有一點過重。" if b < 27 else "到肥胖的範圍了。") + f"\n台灣的標準是 18.5 到 24。{show(num(h[1]))} 公分的話，大約 {lo:.0f} 到 {hi:.0f} 公斤。\n這是給大人看的；年紀大的人稍微重一點沒關係，不要急著減，先問醫生。"
+    if (m := re.fullmatch(r"(?:美金|美元|日幣|日圓|歐元|人民幣|港幣|韓元)?(\d[\d,]*(?:\.\d+)?)(?:元|塊)?(美金|美元|日幣|日圓|歐元|人民幣|港幣|韓元)?[，, ]*匯率(?:是)?(\d+(?:\.\d+)?)[，, ]*(?:換成?|是|等於|要)*(?:多少)?(?:台幣|臺幣|錢)*(?:是)?(?:多少)?", s)):
+        return f"{show(num(m[1]))} × {m[3]} ＝ 台幣 {num(m[1]) * num(m[3]):,.0f} 元。拿外幣去換台幣，看銀行牌價的「買進」；要買外幣，看「賣出」。"
+    if (m := re.search(r"一(?P<u>公升|斤|公斤|個|盒|包|瓶|張|人|度|坪|天|小時|片)(?:是|要)?(?P<p>\d[\d,]*(?:\.\d+)?)(?:元|塊)?[，, ]*(?:加|買|用|住|總共|有)?(?:了)?(?P<n>\d[\d,]*(?:\.\d+)?)(?P=u)(?:是|要|總共|一共)*(?:多少|幾)(?:錢|元|塊)*$", s)) and m.start() <= 6:
+        return f"{m['p']} × {m['n']} ＝ {show(round(num(m['p']) * num(m['n']), 2))} 元。"
+    if (m := re.fullmatch(rf"(?:我)?(?:想|要)*(?:一年(?:想|要)*存|存一年|一年存)(?P<n>{_NUMS})(?:元|塊)?[，, ]*(?:一個月|每個?月)(?:要)?存?(?:多少|幾)(?:錢|元)?", s)):
+        k = m["n"]
+        n = num(k[:-1]) * {"萬": 10000, "千": 1000, "百": 100}[k[-1]] if k[0].isdigit() and k[-1] in "萬千百" else _big(k)
+        return f"一個月存 {show(math.ceil(n / 12))} 元。（{show(n)} ÷ 12）" if n else None
+    if (m := re.fullmatch(r"(?:抽籤|抽一個|選一個|抽)[，,：: ]*(?P<x>.+?)(?:[，, ]*(?:選|抽|挑)(?:一個|一位|誰)?)?", s)) and 2 <= len(xs := [x for x in re.split(r"[、，, ]+|和|跟", m["x"]) if x]) <= 30 and all(len(x) <= 8 for x in xs):
+        return f"抽到：{random.choice(xs)}。（{len(xs)} 個裡面隨機選的，要再抽一次就再說一遍。）"
+    if re.fullmatch(r"(?:擲|丟|骰)(?:一下|一個|一顆)?骰子?", s):
+        return f"{random.randint(1, 6)} 點。"
+    if (m := re.fullmatch(r"(今年|明年|去年|(?:19|20)\d\d年?)?(?:的)?(\d{1,2}|十[一二]?|[一二三四五六七八九])月(?:有|總共|一共|是)*幾天", s)) and 1 <= (k := int(_cn(m[2]) or 0)) <= 12:
+        import calendar
+        y = int(m[1][:4]) if m[1] and m[1][0].isdigit() else today.year + {"明年": 1, "去年": -1}.get(m[1], 0)
+        return f"{k} 月有 {calendar.monthrange(y, k)[1]} 天" + (f"（{y} 年{'是' if calendar.isleap(y) else '不是'}閏年）。" if k == 2 else "。")
+    if m := re.fullmatch(r"(今年|明年|後年|(?:19|20)\d\d年?)是?(?:不是)?閏年嗎?", s):
+        import calendar
+        y = int(m[1][:4]) if m[1][0].isdigit() else today.year + {"今年": 0, "明年": 1, "後年": 2}[m[1]]
+        z = next(x for x in range(y + 1, y + 9) if calendar.isleap(x))
+        return f"{'是' if calendar.isleap(y) else '不是'}。{y} 年 2 月有{' 29' if calendar.isleap(y) else ' 28'} 天，下一個閏年是 {z} 年。"
+    if m := re.fullmatch(r"([一二兩三四五六七八九十\d]+)打(?:是|有|等於)?(?:幾個|多少個?|幾瓶|幾顆|幾支)", s):
+        return f"{m[1]}打是 {int(_cn(m[1].replace('兩', '二')) or 0) * 12} 個。"
+    return None
+
+
 def _between(user):
     """「兩點到五點四十中間幾個小時」「十一點半睡到六點十分，睡了幾個小時」。"""
     t = r"(早上|上午|凌晨|清晨|中午|下午|傍晚|晚上|半夜)?\s*(\d{1,2}|十[一二]?|[一二兩三四五六七八九])\s*[點:：]\s*(半|整|\d{1,2}|[一二三四五]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九]|[一二三四五六七八九])?\s*分?"
@@ -453,4 +490,4 @@ def _between(user):
 
 def hear(user, today=None):
     today = today or dt.date.today()
-    return _run(user) or _span_day(user, today) or _shop(user) or _between(user) or _now(user) or sums(user) or weekday(user, today) or _festival(user, today) or _fractions(user) or _units(user) or _later(user, today) or _calendar(user, today)
+    return _odds(user, today) or _run(user) or _span_day(user, today) or _shop(user) or _between(user) or _now(user) or sums(user) or weekday(user, today) or _festival(user, today) or _fractions(user) or _units(user) or _later(user, today) or _calendar(user, today)

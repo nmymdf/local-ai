@@ -760,6 +760,34 @@ class Talk:
         if re.fullmatch(r"(計時|倒數)?(還剩|還有|還要)(多久|幾分鐘|幾分)(時間)?[呢啊]?[？? ]*", s) and (r := self.db.one("SELECT * FROM events WHERE title LIKE '計時%' AND day>=? ORDER BY id DESC LIMIT 1", (today.isoformat(),))) and r["time"]:
             k = int((dt.datetime.combine(dt.date.fromisoformat(r["day"]), dt.time.fromisoformat(r["time"])) - now).total_seconds())
             return (f"大約還有 {k // 60 + 1} 分鐘，{_say(dt.time.fromisoformat(r['time'])).strip()}會叫你。" if k > 0 else f"時間已經到了（{_say(dt.time.fromisoformat(r['time'])).strip()}）。"), []
+        # 「醫生說三個月後回診」：還沒約到日子，先放一個提醒
+        if m := re.fullmatch(rf"(?:醫生|醫師|醫院)(?:說|講|叫我|要我)+(?P<n>{_NUM})\s*(?P<u>個月|個?(?:禮拜|星期)|週|天)(?:以?後|之後)(?:再|要)*(?P<x>回診|回去看|再來|複診|追蹤|檢查|抽血)[^，,。？?]{{0,6}}[。！! ]*", s):
+            from .lease import _month
+            n = int(_cn(m["n"]) or 0)
+            d = _month(today, n) if "月" in m["u"] else today + dt.timedelta(days=n * (1 if m["u"] == "天" else 7))
+            title = {"再來": "回診", "回去看": "回診"}.get(m["x"], m["x"])
+            r = self._add(d, "", title, "一週前" if (d - today).days > 8 else "前一天", now)
+            self.db.run("UPDATE events SET note='大概的日子，還沒掛號' WHERE id=?", (r["id"],))
+            self.last = r["id"]
+            return f"先記在行事曆：{nice(d, today)}「{title}」，{'一個禮拜前' if (d - today).days > 8 else '前一天'}提醒你。這是照{m['n']}{m['u']}推的，還沒掛號；掛好了跟我說是哪一天、幾點，我再改。", [{"type": "events", "rows": [r], "added": True}]
+        # 剛記好一件，接著說「地點在台北車站」
+        day0 = r"(?P<d>今天|明天|後天|大後天|(?:這|下)?個?(?:週|周|星期|禮拜)[一二三四五六日天])"
+        if self.last and (m := re.fullmatch(r"(?:喔|對了)?[，, ]*(?:地點|地方|約)(?:是|在|就在|約在)+(?P<x>[^，,。？?]{2,20})[。！! ]*", s)) and (e := self.db.one("SELECT * FROM events WHERE id=?", (self.last,))):
+            self.db.run("UPDATE events SET note=? WHERE id=?", ("；".join(x for x in (e["note"], "地點：" + scrub(m["x"])[0]) if x), e["id"]))
+            row = dict(self.db.one("SELECT * FROM events WHERE id=?", (e["id"],)))
+            return f"加上去了：「{e['title']}」在{scrub(m['x'])[0]}。", [{"type": "events", "rows": [row], "added": True}]
+        if m := re.fullmatch(rf"(?:{day0}的?)?(?P<x>[\u4e00-\u9fff]{{1,8}}?)(?:是|約)?在(?:哪裡?|哪兒|哪邊|什麼地方)[呢啊]?[？? ]*", s):
+            d = self._on(m["d"], today) if m["d"] else None
+            es = [dict(e) for e in self.db.q("SELECT * FROM events WHERE day>=? AND note LIKE '%地點：%' ORDER BY day,time", (today.isoformat(),)) if m["x"] in e["title"] and (not d or e["day"] == d.isoformat())]
+            if es:
+                e = es[0]
+                return f"「{e['title']}」在{e['note'].split('地點：')[1].split('；')[0]}，{nice(dt.date.fromisoformat(e['day']), today)}{_say(dt.time.fromisoformat(e['time'])) if e['time'] else ''}。", [{"type": "events", "rows": [e]}]
+        # 「什麼時候回診」：只有行事曆上剛好一件的才答
+        if m := re.fullmatch(r"(?:我)?(?:下次)?(?:什麼時候|哪一?天|何時)(?:要|該)?(?:去)?(?P<x>[\u4e00-\u9fff]{2,8}?)[呢啊]?[？? ]*", s):
+            es = [dict(e) for e in self.db.q("SELECT * FROM events WHERE day>=? AND made<>'' ORDER BY day,time", (today.isoformat(),)) if m["x"] in e["title"]]
+            if len(es) == 1:
+                e = es[0]
+                return f"{nice(dt.date.fromisoformat(e['day']), today)}{_say(dt.time.fromisoformat(e['time'])) if e['time'] else ''}「{e['title']}」" + (f"（{e['note']}）" if e["note"] else "") + "，行事曆上記的。", [{"type": "events", "rows": es}]
         # 「上次剪頭髮是什麼時候」：行事曆上過去的那一次
         if m := re.fullmatch(r"(?:我)?(?:上一?次|最近一次)(?:我)?(?:去)?(?P<x>[^，,。？?]{2,10}?)(?:是|在)?(?:什麼時候|哪一?天|多久以前|幾號)[呢啊]?[？? ]*", s):
             r = self.db.one("SELECT * FROM events WHERE every='' AND day<=? AND title LIKE ? ORDER BY day DESC LIMIT 1", (today.isoformat(), f"%{m['x']}%"))
@@ -839,7 +867,9 @@ class Talk:
                 return f"記到行事曆了：{title}，{nice(day, now.date())}，每年都會提前 3 天提醒你。是農曆的話跟我說。", [{"type": "events", "rows": [row], "added": True}]
         when = rf"(?:{_PART.pattern})?\s*(?:(?:\d{{1,2}}|{_NUM})\s*(?:點(?:鐘|整|半|\s*(?:\d{{1,2}}|{_NUM})\s*分?)?|[:：]\s*\d{{2}}))?"
         m = re.fullmatch(rf"(?:我)?(?P<d>大後天|後天|明天|(?:下下|下|這)個?(?:週|周|星期|禮拜)[一二三四五六日天]|\d{{1,2}}\s*[月/]\s*\d{{1,2}}\s*[日號]?)(?:的)?(?P<a>{when})\s*(?:我)?(?:要|得|會)(?P<x>(?:去|帶|陪|跟|開會|看|剪|繳|拿|接|洗|打)[^，,。？?！!、]{{1,16}}?)(?:[，, ]+(?P<b>{when}))?", s)
-        if not m or not (m["a"] or m["b"]) or m["a"] and m["b"] or re.search(r"嗎|呢|什麼|怎麼|好煩|不想|應該|可能|好不好|期待|緊張|怕|累|天氣|下雨|變冷", s):
+        if not m:          # 「明天下午三點開會」：說了幾點，就是一件行程
+            m = re.fullmatch(rf"(?:我)?(?P<d>今天|大後天|後天|明天|(?:下下|下|這)個?(?:週|周|星期|禮拜)[一二三四五六日天]|\d{{1,2}}\s*[月/]\s*\d{{1,2}}\s*[日號]?)(?:的)?(?P<a>(?:{_PART.pattern})?\s*(?:\d{{1,2}}|{_NUM})\s*(?:點(?:鐘|整|半|\s*(?:\d{{1,2}}|{_NUM})\s*分?)?|[:：]\s*\d{{2}}))(?:我)?(?:要|得|有)?(?P<x>(?:開會|看診|看牙|上課|聚餐|聚會|面試|考試|開庭|門診|演講|理髮|剪頭髮|打球|健身|爬山|上班|值班|吃飯|喝咖啡|簽約|看房子|看電影|搬家|報到|回診|開家長會|家長會|會議|約會|跟[^，,。？?！!、]{{1,8}}(?:開會|吃飯|見面|聚餐|喝咖啡|打球|碰面))[^，,。？?！!、]{{0,8}}?)(?P<b>)", s)
+        if not m or not (m["a"] or m["b"]) or m["a"] and m["b"] or re.search(r"嗎|呢|會不會|太|有空|可以|取消|什麼|怎麼|好煩|不想|應該|可能|好不好|期待|緊張|怕|累|天氣|下雨|變冷", s):
             return None
         d, t = span(m["d"], now.date()) or ((x := _that(m["d"], now.date())) and (x, x)), m["a"] or m["b"]
         if not d or d[0] != d[1] or d[0] < now.date():
