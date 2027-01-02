@@ -47,7 +47,7 @@ LONG = "\n".join([LAW.strip(), MED.strip(), FUND.strip()])
 if __name__ == "__main__":
     e = Engine(sys.argv[1], sys.argv[2]); e.start(); d = Path(tempfile.mkdtemp()); (d / "碟").mkdir(); hands.folder = lambda: (d / "存").mkdir(exist_ok=True) or d / "存"
     hands.save("docx", "預立醫療決定", LAW, None, d / "碟")
-    db = DB(d / "x.db"); db.set("name", "Archie"); scan.scan(db, d / "碟"); inside.build(db)
+    db = DB(d / "x.db"); db.set("name", "大哥"); scan.scan(db, d / "碟"); inside.build(db)
     T = {"血壓": ["可能幫我看一篇很重要的文章，幫我做 summary", MED, "第 2 點的原文", "這篇有說漏吃一次怎麼辦嗎？", "青光眼的人可以睡前吃嗎？文章怎麼說"],
          "決定": ["幫我 summary 預立醫療決定", "再短一點", "文章說誰不能當見證人？", "把剛才的存成 Word"], "基金": ["幫我看一下這篇在講什麼：\n" + FUND, "作者覺得可以借錢買嗎？"],
          "英文": ["請幫我摘要這篇\n" + ENG, "我爸 72 歲裝過支架，照這篇他要停藥嗎？"], "長文": [LONG]}

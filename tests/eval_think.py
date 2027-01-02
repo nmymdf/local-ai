@@ -15,7 +15,7 @@ def world():
     w("汽車保險單.txt", f"汽車保險單\n要保人：林先生\n保險到期日：{D(nx+3).year} 年 {zh(D(nx+3))}\n保費 23,800 元\n客服電話 0800-024-024\n到期前請聯絡業務員續保。")
     w("租約.txt", "房屋租賃契約\n每月租金 21,000 元，押金兩個月。租期到 2028 年 6 月 30 日。提前退租要在一個月前通知。")
     w("冰箱說明書.txt", "冰箱保固三年，購買日 2025 年 5 月 2 日。冷藏室建議 4 度。")
-    db = DB(d / "x.db"); db.set("name", "Archie"); scan.scan(db, f); inside.build(db)
+    db = DB(d / "x.db"); db.set("name", "大哥"); scan.scan(db, f); inside.build(db)
     for n, t, s in ((nx + 1, "09:30", "看牙醫"), (nx + 3, "14:00", "社區開會"), (nx + 20, "", "結婚紀念日")): db.run("INSERT INTO events(day,time,title,note) VALUES(?,?,?,'')", (iso(D(n)), t, s))
     db.run("INSERT INTO boxes(user,kind,checked) VALUES('a@gmail.com','Gmail',?)", (iso(T) + " 09:00:00",))
     M = [("玉山銀行", "信用卡帳單", f"本期應繳總額 12,300 元，最低應繳 1,230 元，繳款期限 {iso(D(nx+4))}", "帳單和期限", iso(D(nx + 4))), ("陳大文", "週末聚餐", "週六晚上六點老地方，你方便嗎？", "要處理", ""),

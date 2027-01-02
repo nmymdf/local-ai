@@ -18,7 +18,7 @@ Q = [("我的車險什麼時候到期？", ["3 月 15", "3/15", "3月15", "03-15
  ("我的火災保險是哪一家的？", ["沒", "找不到"]), ("租約上房東叫什麼名字？", ["沒", "找不到", "未"]), ("首爾的飯店幾點可以入住？", ["三點", "3 點", "3點", "15:00"]), ("最近睡不好，有什麼建議？", [""])]
 d = Path(tempfile.mkdtemp()); (d / "碟").mkdir()
 for n, t in DOCS.items(): (d / "碟" / n).write_text(t, encoding="utf-8")
-db = DB(d / "x.db"); db.set("name", "Archie"); scan.scan(db, d / "碟"); inside.build(db)
+db = DB(d / "x.db"); db.set("name", "大哥"); scan.scan(db, d / "碟"); inside.build(db)
 e = Engine(sys.argv[1], sys.argv[2]); e.start(); good = 0
 try:
     for q, want in Q:

@@ -9,7 +9,7 @@ def pump(n=20):
     for _ in range(n): app.processEvents(); time.sleep(.01)
 for dark in (True,False):
     theme.is_dark=lambda d=dark: d
-    db=DB(Path(tempfile.mkdtemp())/"x.db"); db.set("name","Archie")
+    db=DB(Path(tempfile.mkdtemp())/"x.db"); db.set("name", "大哥")
     for r in ((D(-1),"08:00","吃藥","","準時","day"),(D(1),"14:00","看牙醫","帶健保卡","1 小時前",""),(D(9),"","保險到期","","一週前",""),(D(3),"10:00","跟老同學吃飯","","",""),("2026-10-31","20:00","記帳","","準時","month")): db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,?,?,?,?,?,'2026-01-01 00:00')",r)
     w=Main(db,Path(tempfile.mkdtemp()),None); w.apply_theme(dark); w.resize(1360,860); w.show(); w.go(3); pump(); k="dark" if dark else "light"
     w.grab().save(str(OUT/f"提醒_行事曆_{k}.png")); w.resize(1180,760); pump(); w.grab().save(str(OUT/f"提醒_行事曆_{k}_小視窗.png")); w.resize(1360,860); w.go(0); pump()

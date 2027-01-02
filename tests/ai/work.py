@@ -23,7 +23,7 @@ def home():
     from PIL import Image
     for n in ("發票_冰箱", "發票_電視", "IMG_001"): Image.new("RGB", (60, 40), "white").save(r / "家裡" / f"{n}.jpg")
     out = d / "文件" / "小管家"; out.mkdir(parents=True); hands.folder = lambda: out
-    db = DB(d / "x.db"); db.set("name", "Archie"); db.set("standby", "0"); scan.scan(db, r); inside.build(db); return db, out
+    db = DB(d / "x.db"); db.set("name", "大哥"); db.set("standby", "0"); scan.scan(db, r); inside.build(db); return db, out
 ASK = {
     "報價": ["把三張油漆報價單整理成一張表，便宜的排前面，存成 Excel", "再加一欄，算每張打九折是多少", "哪一家保固最久？"],
     "帳": ["家用帳裡面吃的總共花多少？", "幫我把家用帳分成吃的、旅遊、醫療、水電，各花多少錢", "家用帳哪個月花最多"],

@@ -11,7 +11,7 @@ FILES = {"帳單/水費 1月.txt": f"水費通知單\n應繳金額 820 元\n繳�
 def home(mail=True, files=True):
     d = Path(tempfile.mkdtemp()); r = d / "碟"; r.mkdir()
     for n, t in (FILES if files else {}).items(): (r / n).parent.mkdir(parents=True, exist_ok=True); (r / n).write_text(t, encoding="utf-8")
-    db = DB(d / "x.db"); db.set("name", "Archie"); db.set("standby", "0"); scan.scan(db, r); inside.build(db)
+    db = DB(d / "x.db"); db.set("name", "大哥"); db.set("standby", "0"); scan.scan(db, r); inside.build(db)
     db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,?,?,'','準時','','')", (T.isoformat(), "23:50", "跟老同學吃飯")); db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,?,?,'','準時','day','')", (T.isoformat(), "08:00", "吃藥"))
     from butler.book import Book; Book(db).hear("待辦加上：換浴室燈泡、整理護照影本"); return db
 

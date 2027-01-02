@@ -15,7 +15,7 @@ def disk():
     photo(r / "相機" / "中秋烤肉.jpg", "2025:10:06 19:00:00", (9, 9, 99)); photo(r / "相機" / "IMG_9001.jpg", "2025:10:06 19:30:00", (9, 99, 99)); photo(r / "相機" / "IMG_9100.jpg", "2026:12:28 08:00:00", (99, 9, 99))
     for n, k in (("影片/孫子學走路.mp4", 900), ("影片/花蓮 賞鯨.mov", 2500), ("下載/setup_old.exe", 300), ("下載/電影 大備份.mkv", 6000), ("文件/遺囑 草稿.docx", 30), ("文件/房屋權狀.pdf", 50)):
         (r / n).parent.mkdir(parents=True, exist_ok=True); (r / n).write_bytes(os.urandom(k * 1024))
-    db = DB(d / "x.db"); db.set("name", "Archie"); db.set("standby", "0"); scan.scan(db, r); scan.hash_duplicates(db); inside.build(db); db.run("UPDATE roots SET can_move=1"); return db
+    db = DB(d / "x.db"); db.set("name", "大哥"); db.set("standby", "0"); scan.scan(db, r); scan.hash_duplicates(db); inside.build(db); db.run("UPDATE roots SET can_move=1"); return db
 
 
 day2.CASES = {

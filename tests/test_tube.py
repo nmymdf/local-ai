@@ -25,6 +25,6 @@ def test_nothing_opens_until_he_presses(tmp_path, monkeypatch):
     from butler.db import DB
     from butler.ui import app as A
     QApplication.instance() or QApplication([]); went = []; monkeypatch.setattr(A.QDesktopServices, "openUrl", staticmethod(lambda u: went.append(u.toString()) or True))
-    db = DB(tmp_path / "x.db"); db.set("name", "Archie"); w = A.Main(db, tmp_path); c = w.card({"type": "tube", "words": "太極拳 初學"}); assert not went
+    db = DB(tmp_path / "x.db"); db.set("name", "大哥"); w = A.Main(db, tmp_path); c = w.card({"type": "tube", "words": "太極拳 初學"}); assert not went
     b = {x.text(): x for x in c.findChildren(QPushButton)}; b["用瀏覽器打開 YouTube"].click(); assert len(went) == 1 and went[0].startswith("https://www.youtube.com/results?search_query=")
     b["換幾個字"].click(); assert w.ask.toPlainText() == "YouTube 搜尋：太極拳 初學" and len(went) == 1

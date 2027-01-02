@@ -33,7 +33,7 @@ def main():
     for k in only:
         d = Path(tempfile.mkdtemp()); r = d / "碟"; hands._documents = lambda d=d: d / "文件"
         for n, t in FILES.items(): (r / n).parent.mkdir(parents=True, exist_ok=True); (r / n).write_text(t, encoding="utf-8")
-        db = DB(d / "x.db"); db.set("name", "Archie"); db.set("standby", "0"); scan.scan(db, r); inside.build(db); hands.folder = lambda d=d: ((d / "文件" / "小管家").mkdir(parents=True, exist_ok=True), d / "文件" / "小管家")[1]
+        db = DB(d / "x.db"); db.set("name", "大哥"); db.set("standby", "0"); scan.scan(db, r); inside.build(db); hands.folder = lambda d=d: ((d / "文件" / "小管家").mkdir(parents=True, exist_ok=True), d / "文件" / "小管家")[1]
         print(f"######## {k}（今天 {T}，星期{'一二三四五六日'[T.weekday()]}）\n", flush=True)
         for talk in Q[k]:
             a = Agent(db, e)

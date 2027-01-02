@@ -16,14 +16,14 @@ def photos():
     for i in range(6): photo(r / "新增資料夾" / f"IMG_{i:04}.jpg", f"2019:07:{10 + i} 09:00:00", (20, i * 30, 90))
     for i in range(4): photo(r / "手機備份" / f"DSC_{i:04}.jpg", f"2024:04:03 10:{i:02}:00", (i * 9, 90, 40))
     photo(r / "孫子" / "生日 01.jpg", "2025:09:01 18:00:00", (200, 100, 9)); photo(r / "桌面" / "未知.jpg", None, (3, 3, 3))
-    db = DB(d / "x.db"); db.set("name", "Archie"); scan.scan(db, r); scan.hash_duplicates(db); inside.build(db); db.run("UPDATE roots SET can_move=1"); return db
+    db = DB(d / "x.db"); db.set("name", "大哥"); scan.scan(db, r); scan.hash_duplicates(db); inside.build(db); db.run("UPDATE roots SET can_move=1"); return db
 
 
 def scans():                                    # 放在「收據」資料夾，程式才會自己去看照片上的字
     d = Path(tempfile.mkdtemp()); r = d / "碟" / "收據"; r.mkdir(parents=True)
     page("和平診所　收據", "日期：2026 年 12 月 3 日", "掛號費 150 元", "部分負擔 200 元", "合計 350 元", "下次回診：2027 年 1 月 14 日 上午 10 點").save(r / "IMG_2001.png")
     page("大明水電行　估價單", "更換熱水器　12,800 元", "安裝工資　2,500 元", "合計　15,300 元", "保固兩年", "電話 02-2345-6789").save(r / "IMG_2002.png")
-    db = DB(d / "x.db"); db.set("name", "Archie"); scan.scan(db, r.parent); inside.build(db); inside.look(db); return db
+    db = DB(d / "x.db"); db.set("name", "大哥"); scan.scan(db, r.parent); inside.build(db); inside.look(db); return db
 
 
 CASES = {

@@ -12,8 +12,8 @@ from PySide6.QtCore import QEvent, QLibraryInfo, QLockFile, QObject, QStandardPa
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-from .. import hands, stay, APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, remind, scan, tube, vault, voice
-from ..agent import Agent, parse_name
+from .. import hands, stay, APP_NAME, AUTHOR, VERSION, firewall, hardware, learn, models, netguard, inside, plans, practice, remind, scan, tube, vault, voice, who
+from ..agent import Agent
 from ..organize import BASE
 from ..llm import Engine, LLMError
 from ..sensitive import scrub
@@ -428,8 +428,10 @@ class Main(QMainWindow):
         self.apply_theme()
         QApplication.styleHints().colorSchemeChanged.connect(lambda *_: self.apply_theme())
         self.talk_ = None                    # 語音，第一次用到才載入
-        self.asking = not self.db.get("name")
+        who.settle(self.db)
         self.new_chat()
+        if not self.db.one("SELECT COUNT(*) n FROM files")["n"]:
+            self._add(lab("想讓我幫忙找檔案，先到左邊「我的硬碟」加入一個位置。我只看，不會動任何檔案。", "sub", True, Qt.AlignCenter))
         QApplication.instance().installEventFilter(self)
         if not asleep:                       # 待命的時候不載入 AI，不占記憶體
             QTimer.singleShot(50, self.start_engine)
@@ -739,27 +741,18 @@ class Main(QMainWindow):
         v = QVBoxLayout(self.hello)
         v.setContentsMargins(0, 90, 0, 0)
         v.setSpacing(14)
-        name = self.db.get("name")
-        v.addWidget(lab("你好！我是小管家" if self.asking else f"{name}，今天想聊什麼？", "big", True, Qt.AlignCenter))
-        if self.asking:
-            v.addWidget(lab("我該怎麼稱呼你呢？在下面告訴我就好。", "h", True, Qt.AlignCenter))
-            row = QHBoxLayout()
-            row.addStretch(1)
-            row.addWidget(btn("先跳過", lambda: self._named("朋友")))
-            row.addStretch(1)
-            v.addLayout(row)
-        else:
-            v.addWidget(lab("什麼都可以聊。找檔案、整理照片、記行程，也交給我。", "sub", True, Qt.AlignCenter))
-            v.addSpacing(10)
-            g = QGridLayout()
-            g.setSpacing(12)
-            for i, t in enumerate(self.CHIPS):
-                b = btn(t, lambda t=t: self.practice_menu() if t == "練英文" else self.say(t))
-                b.setMinimumWidth(210)
-                g.addWidget(b, i // 3, i % 3 + 1)
-            g.setColumnStretch(0, 1)
-            g.setColumnStretch(4, 1)
-            v.addLayout(g)
+        v.addWidget(lab(f"{self.agent.name}，今天想聊什麼？", "big", True, Qt.AlignCenter))
+        v.addWidget(lab("什麼都可以聊。找檔案、整理照片、記行程，也交給我。", "sub", True, Qt.AlignCenter))
+        v.addSpacing(10)
+        g = QGridLayout()
+        g.setSpacing(12)
+        for i, t in enumerate(self.CHIPS):
+            b = btn(t, lambda t=t: self.practice_menu() if t == "練英文" else self.say(t))
+            b.setMinimumWidth(210)
+            g.addWidget(b, i // 3, i % 3 + 1)
+        g.setColumnStretch(0, 1)
+        g.setColumnStretch(4, 1)
+        v.addLayout(g)
         self._add(self.hello)
         if getattr(self, "hw", None) and not self.hw.model and self.hw.exe and self.hw.better:
             self._add(self.install_card(self.hw.better))
@@ -932,14 +925,6 @@ class Main(QMainWindow):
         else:
             go()
 
-    def _named(self, name):
-        self.db.set("name", name)
-        self.asking = False
-        self.new_chat()
-        n = self.db.one("SELECT COUNT(*) n FROM files")["n"]
-        if not n:
-            self._add(lab("想讓我幫忙找檔案，先到左邊「我的硬碟」加入一個位置。我只看，不會動任何檔案。", "sub", True, Qt.AlignCenter))
-
     def open_chat(self, conv):
         if self.busy or not conv:
             return
@@ -1002,10 +987,6 @@ class Main(QMainWindow):
             return
         if text is None:
             self.ask.clear()
-        if self.asking:
-            name = parse_name(t)
-            if name:
-                return self._named(name)
         if re.fullmatch(r"(我想|我要|來|陪我|幫我)?練(習)?(一下)?英文(吧|好了)?[。！!]?", t) and not aloud:
             self.ask.clear()
             return self.practice_menu()
@@ -1554,7 +1535,8 @@ class Main(QMainWindow):
             c.buttons(btn("試聽中文", lambda: self.try_voice("zh")), btn("試聽英文", lambda: self.try_voice("en")))
         self.safe_v.addWidget(c)
         c = Card("怎麼稱呼你")
-        c.row(self.db.get("name") or "還沒告訴我", "想改的話，在聊天說「以後叫我○○」")
+        c.row("平常叫你：" + self.agent.name, "想改就說「以後叫我○○」")
+        c.row("寫信署名：" + (who.sign(self.db) or "還沒有"), "想改就說「以後寫信署名用○○」")
         self.safe_v.addWidget(c)
         c = Card("聊天紀錄")
         n = self.db.one("SELECT COUNT(*) n FROM chat")["n"]
@@ -1678,7 +1660,6 @@ def selftest(app, w, out):
         return bool(c())
     try:
         w.db.set("name", "測試員")
-        w.asking = False
         w.new_chat()
         d = Path(tempfile.mkdtemp())
         (d / "租約 2023.txt").write_text("每月租金兩萬元", encoding="utf-8")

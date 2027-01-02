@@ -19,7 +19,7 @@ def pump(cond=lambda: False, sec=10):
     for _ in range(20): app.processEvents()
 d = Path(tempfile.mkdtemp()); root = build(d / "備用硬碟"); db = DB(d / "x.db"); w = Main(db, d); w.apply_theme(dark); w.resize(W, H); w.show()
 def shot(n): pump(sec=.3); w.grab().save(str(out / f"{n}_{'dark' if dark else 'light'}_{W}.png"))
-shot("00_第一次"); w.say("叫我 Archie 就好"); pump(sec=.2); assert db.get("name") == "Archie" and not db.q("SELECT 1 FROM convs"), "名字不該變成一個對話"
+shot("00_第一次"); assert db.get("name") == "大哥"
 shot("0_歡迎"); w.go(1); w.do_scan(str(root)); pump(lambda: not w.scanning); w.toggle_move(str(root), 0); shot("1_硬碟")
 w.go(0)
 for t in ("電腦裡有什麼？", "找首爾的照片", "整理照片", "明天早上九點看牙醫"):

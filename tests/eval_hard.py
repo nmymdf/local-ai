@@ -54,7 +54,7 @@ def main():
     e = Engine(exe, model); e.start(); ok = n = 0; wrong = []
     for name, says, chk in Q:
         if only and not any(o in name for o in only): continue
-        d = Path(tempfile.mkdtemp()); root = build(d / "disk"); db = DB(d / "x.db"); db.set("name", "Archie"); scan.scan(db, root); scan.hash_duplicates(db)
+        d = Path(tempfile.mkdtemp()); root = build(d / "disk"); db = DB(d / "x.db"); db.set("name", "大哥"); scan.scan(db, root); scan.hash_duplicates(db)
         db.run("UPDATE roots SET can_move=1"); before = sorted(str(p) for p in root.rglob("*"))
         a = ag.Agent(db, e); x = X(); x.db = db; real = a.tools.run
         a.tools.run = lambda nm, args, tainted=False: (x.calls.append((nm, args)), real(nm, args, tainted))[1]

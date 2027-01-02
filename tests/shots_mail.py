@@ -27,7 +27,7 @@ def shot(n, x=None): pump(sec=.3); (x or w).grab().save(str(out / f"{n}_{'dark' 
 def click(t, root=None):
     pump(sec=.1)
     b = [b for b in (root or w).findChildren(QPushButton) if b.text().startswith(t) and b.isVisible()]; assert b, f"沒有「{t}」按鈕"; b[0].click(); pump(sec=.1)
-d = Path(tempfile.mkdtemp()); db = DB(d / "x.db"); db.set("name", "Archie"); srv = FakeBox(password="abcdefghijklmnop")
+d = Path(tempfile.mkdtemp()); db = DB(d / "x.db"); db.set("name", "大哥"); srv = FakeBox(password="abcdefghijklmnop")
 for i, (_, raw) in enumerate(CASES): srv.add(raw.replace(b"<1@x>", f"<{i}@x>".encode()))
 w = Main(db, d); w.apply_theme(dark); w.resize(W, H); w.show(); p = w.mail; p._man = lambda: man(srv, d)
 w.go(5); shot("20_信件_還沒連")

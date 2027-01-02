@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from butler import agent as ag
 from butler.db import DB
 from butler.llm import Engine
-d = Path(tempfile.mkdtemp()); db = DB(d / "x.db"); db.set("name", "Archie")
+d = Path(tempfile.mkdtemp()); db = DB(d / "x.db"); db.set("name", "大哥")
 e = Engine(sys.argv[1], sys.argv[2]); e.start()
 try:
     from butler import practice

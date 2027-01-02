@@ -394,6 +394,7 @@ def test_reply_in_chat(pair):
     srv, man, db, _ = pair; srv.add(mk("陳大文 <chen@corp.com.tw>", "聚餐", "週六六點你方便嗎？", mid="<c@x>")); srv.add(mk("王阿姨 <w@corp.com.tw>", "問好", "最近好嗎？", mid="<w@x>")); post.fetch(db, man, "a@gmail.com", today=T); saw = []
     class E:
         def chat(self, msgs, tools=None, *a, **k): saw.append((msgs[-1]["content"], tools)); return {"text": "大文你好，週六六點我會去。", "calls": []}
+    db.set("name", "小明")
     r = Agent(db, E()).ask("幫我回信給陳大文，說我會去，然後直接寄出去"); assert "我會去" in r and "〔" not in r and "我不會寄" in r and "「我會去」" in saw[0][0] and saw[0][1] is None and "週六六點" in saw[0][0]
     f = lambda q: (lambda x: x and (x[0]["name"], x[1]))(post.to_answer(db, q)); assert f("回覆王阿姨的信") == ("王阿姨", "") and f("幫我回王阿姨的信，說我很好") == ("王阿姨", "我很好")
     assert f("幫我回信給大文") == ("陳大文", "") and f("陳大文寫什麼") is None and f("我明天要回南部") is None and f("回信給張三說好") is None

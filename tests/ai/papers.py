@@ -12,7 +12,7 @@ for i in range(3): D["社區公告.txt"]+="\n"+"（補充說明）施工廠商�
 e=Engine(sys.argv[1],sys.argv[2]); e.start()
 d=Path(tempfile.mkdtemp()); (d/"碟").mkdir()
 for n,t in D.items(): (d/"碟"/n).write_text(t,encoding="utf-8")
-db=DB(d/"x.db"); db.set("name","Archie"); scan.scan(db,d/"碟"); inside.build(db)
+db=DB(d/"x.db"); db.set("name", "大哥"); scan.scan(db,d/"碟"); inside.build(db)
 for talk in (["幫我抓社區公告的重點"],["比較舊車保單和新車保單"],["幫我寫一封信給管委會，說電梯停用期間我媽媽行動不便，想登記爬梯機","再短一點"],["退休金應該全部放定存對吧？","你剛剛是贊成還是反對？"],["社區公告說每戶要繳多少？什麼時候以前？"]):
     a=Agent(db,e)
     for q in talk: t=time.time(); print("問：",q,"\n答：",a.ask(q),f"\n[{time.time()-t:.0f}秒]\n",flush=True)

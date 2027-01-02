@@ -6,7 +6,7 @@ from butler.db import DB
 
 
 def empty():
-    db = DB(Path(tempfile.mkdtemp()) / "x.db"); db.set("name", "Archie"); db.set("standby", "0"); return db
+    db = DB(Path(tempfile.mkdtemp()) / "x.db"); db.set("name", "大哥"); db.set("standby", "0"); return db
 
 
 Q = {

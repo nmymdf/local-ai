@@ -34,7 +34,7 @@ def main():
         from PIL import Image
         for i, (n, day) in enumerate(PHOTOS.items()):
             p = r / n; p.parent.mkdir(parents=True, exist_ok=True); im = Image.new("RGB", (400 + i, 300), (i * 30, 90, 120)); x = im.getexif(); x.get_ifd(0x8769)[0x9003] = day.replace("-", ":") + " 10:00:00"; im.save(p, exif=x)
-        db = DB(d / "x.db"); db.set("name", "Archie"); db.set("standby", "0"); scan.scan(db, r); inside.build(db)
+        db = DB(d / "x.db"); db.set("name", "大哥"); db.set("standby", "0"); scan.scan(db, r); inside.build(db)
         print(f"######## {k}\n", flush=True)
         for talk in Q[k]:
             a = Agent(db, e)

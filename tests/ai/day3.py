@@ -30,7 +30,7 @@ def main():
     for k in only:
         d = Path(tempfile.mkdtemp()); r = d / "碟"; hands._documents = lambda d=d: d / "文件"
         for n, t in FILES.items(): (r / n).parent.mkdir(parents=True, exist_ok=True); (r / n).write_text(t, encoding="utf-8")
-        db = DB(d / "x.db"); db.set("name", "Archie"); db.set("standby", "0"); scan.scan(db, r); inside.build(db)
+        db = DB(d / "x.db"); db.set("name", "大哥"); db.set("standby", "0"); scan.scan(db, r); inside.build(db)
         db.run("INSERT INTO events(day,time,title,note) VALUES(?,'10:00','看牙醫','')", (D(9).isoformat(),))
         print(f"######## {k}\n", flush=True)
         for talk in Q[k]:

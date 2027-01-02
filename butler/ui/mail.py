@@ -261,7 +261,7 @@ class MailPage(QWidget):
             return
         out.setText("我看一下這封信…")
         out.show()
-        engine, name = self.m.engine, self.m.agent.name
+        engine, name, sign = self.m.engine, self.m.agent.name, self.m.agent.sign
         self.going = "think"
         def end(t):
             self.going = None
@@ -269,7 +269,7 @@ class MailPage(QWidget):
                 out.setText(t)
             except RuntimeError:              # 他已經把這封信收起來了
                 pass
-        self.m.job(lambda j: work(engine, r, what, name, lambda: j.halt), end, fail=lambda m: end("沒有成功：" + m))
+        self.m.job(lambda j: work(engine, r, what, name, lambda: j.halt, sign=sign), end, fail=lambda m: end("沒有成功：" + m))
 
     # ---------- 收信、丟信
     def halt(self):

@@ -12,7 +12,7 @@ from test_think import Script
 
 @pytest.fixture
 def a(tmp_path):
-    db = DB(tmp_path / "x.db"); db.set("name", "Archie"); db.set("standby", "0"); return Agent(db, Script(*["〔問模型〕"] * 40))
+    db = DB(tmp_path / "x.db"); db.set("name", "大哥"); db.set("standby", "0"); return Agent(db, Script(*["〔問模型〕"] * 40))
 
 
 def talk(a, *qs): return [a.ask(q) for q in qs]
