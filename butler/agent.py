@@ -5,8 +5,8 @@ import json
 import os
 import re
 import threading
-from . import book, care, clinic, desk, everyday, digest, expiry, gather, hands, hardware, heard, ics, kids, learn, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, work
-from .letters import no_orders
+from . import bills, book, care, clinic, desk, everyday, digest, expiry, gather, hands, hardware, health, heard, ics, kids, learn, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, work
+from .letters import dates_in, no_orders
 from .llm import LLMError
 from .sensitive import scrub
 from . import inside, post, think, wisdom
@@ -424,6 +424,20 @@ class Agent:
             self.looked = 6
             on_text(got[0])
             return self._finish(clean, got[0])
+        if not self.scene and not hidden and (got := health.hear(self.db, clean)):       # 「兩次檢驗報告差在哪裡」「這幾天血壓怎麼樣」「第二劑什麼時候打」
+            on_card({"type": "files", "title": "照這些單子說的", "total": len(got[1]), "bytes": sum(f["size"] for f in got[1]), "rows": got[1]})
+            self.looked = 6
+            on_text(got[0])
+            return self._finish(clean, got[0])
+        if not self.scene and not hidden and (got := bills.hear(self.db, clean)):       # 「水費繳了，幫我記一下」「房屋稅繳了嗎」
+            for c in got[1]:
+                on_card(c)
+            self.looked = 6
+            on_text(got[0])
+            return self._finish(clean, got[0])
+        if not self.scene and not hidden and self.history and (msg := everyday.shift(clean, self.history[-1]["content"]) or self._again(clean) or self._that_day(clean, on_card) or self._note_line(clean, on_card)):
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and not hidden and (msg := self.budget.hear(clean) or everyday.hear(clean) or kids.why(clean) or kids.answers(clean, next((m["content"] for m in reversed(self.history) if m["role"] == "assistant"), ""))):       # 「今天農曆幾號」「1 公頃是幾坪」「還可以存多少」
             on_text(msg)
             return self._finish(clean, msg)
@@ -878,6 +892,65 @@ class Agent:
             return f"沒有存成功：{e}"
         on_card({"type": "files", "title": "存好了", "total": 1, "bytes": p.stat().st_size, "rows": [{"name": p.name, "folder": str(p.parent), "root": str(p.parent.parent), "path": str(p), "taken": None, "important": "", "size": p.stat().st_size}]})
         return f"存好了：「{p.name}」，{hands.place(p.parent)}。" + more + hands.why_there(p.parent)
+
+    def _again(self, user) -> str:
+        """「不對吧，你再算一次」：剛剛是程式算的算式，再算一次，答案一樣就說一樣，不要順著他改口。"""
+        if len(self.history) < 2 or not re.fullmatch(r"(不對|錯了|不是|怪怪的|你確定|是嗎|真的嗎|好像)*(吧|嗎|哦|喔|啊)?[，,？?。 ]*(你)?(再|重新|重)(算|檢查)(一次|一遍|看看|一下)*(好嗎|吧)?[。？?！! ]*", user):
+            return ""
+        got = everyday.sums(self.history[-2]["content"])
+        return f"我重算了一次，還是一樣：{got}\n你那邊的數字如果不同，跟我說是多少，我們對一下是哪裡不一樣。" if got else ""
+
+    def _that_day(self, user, on_card) -> str:
+        """「那天我有別的事嗎」：剛剛說的那一天，行事曆、信、文件由程式看過。"""
+        if not re.fullmatch(r"(那|所以)?(那|這)(一)?天我?(還)?(有沒有|有)(別的|其他的?|什麼)*(事情?|行程|安排|約)(了)?(嗎|呢)?[？?。 ]*", user):
+            return ""
+        old = self.history[-1]["content"]
+        got = think.one_day(old)
+        if not got:                       # 講座那天和回覆期限都寫了：要問的是先說的那一天
+            ds = [d for _, d in dates_in(old, dt.date.today()) if d >= dt.date.today()]
+            got = (ds[0], "") if ds else None
+        if not got:
+            return ""
+        d = got[0]
+        found, cards = think.look_around(self.db, d, d)
+        facts = [f for f in found["要顧的事"] if isinstance(f, dict)] if isinstance(found["要顧的事"], list) else []
+        rest = [f for f in facts if not ((m := re.search(r"「(.+?)」", f["出處"])) and os.path.splitext(m[1])[0] in old)]          # 剛剛講的就是那一件，不算「別的」
+        self.looked = 6
+        if not rest:
+            return f"{think.nice(d)}沒有別的事。行事曆" + ("、信" if "信件" in found["看過"] else "") + "和文件我都看過了。"
+        for c in cards:
+            on_card(c)
+        return f"有，{think.nice(d)}還有：\n" + think.listed({"要顧的事": rest}) + "\n時間有沒有撞到，請對一下。"
+
+    def _note_line(self, user, on_card) -> str:
+        """「提醒我回覆期限」「幫我記最早那天」：日子寫在單子上或剛剛的回答裡，由程式去拿。"""
+        today = dt.date.today()
+        if m := re.fullmatch(r"(那|好)?[，, ]*(請|麻煩)?(幫我|你)?(記|記住|記下|提醒我?|排)(下來|一下|起來)?(?P<w>最早|最晚)(的)?(那|哪)?(一)?(天|個日子|日期)(好了|吧)?[。！! ]*", user):
+            old = self.history[-1]["content"]
+            x = re.search(m["w"] + r"[^\n。]{0,8}?((?:20\d\d\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*日)", old)
+            ds = [d for _, d in dates_in(x[1], today)] if x else []
+            title = re.sub(r"(什麼時候|哪一?天|何時|可以|要|我的?|[？?。，, ])", "", self.history[-2]["content"])[:14] if len(self.history) > 1 else ""
+        elif m := re.fullmatch(r"(記得|到時候)?(提醒我?|幫我記)(一下)?(?P<w>回覆|報名|繳件|交件|送件|領取|取貨|訂購)(的)?(期限|截止日?|日期)?(好嗎|喔)?[。！! ]*", user):
+            ds, title = [], ""
+            for r in self.db.q("SELECT p.text,f.name FROM grams JOIN pieces p ON p.id=grams.rowid JOIN files f ON f.id=p.file WHERE grams MATCH ? AND f.locked='' LIMIT 200", (inside._phrase(m["w"]),)) if inside.ready(self.db) else ():
+                for s in no_orders(r["text"])[0].split("\n"):
+                    for p, d in dates_in(s, today) if m["w"] in s and re.search("前|截止|期限", s) else ():
+                        if d >= today and d not in ds:
+                            ds.append(d)
+                            title = scrub(f"{m['w']}{os.path.splitext(r['name'])[0][:14]}")[0]
+        else:
+            return ""
+        if len(ds) != 1 or not title or ds[0] < today:
+            return ""
+        d, n = ds[0], (ds[0] - today).days
+        w = "3 天前" if n > 7 else "前一天" if n > 1 else "準時"
+        row = self.db.one("SELECT * FROM events WHERE day=? AND title=?", (d.isoformat(), title))
+        if not row:
+            self.db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,'',?,'',?,'',?)", (d.isoformat(), title, w, dt.datetime.now().strftime(remind.F)))
+            row = self.db.one("SELECT * FROM events WHERE day=? AND title=?", (d.isoformat(), title))
+        on_card({"type": "events", "rows": [dict(row)], "added": True})
+        self.reminds.last = row["id"]
+        return f"記好了，{think.nice(d)}「{title}」，{w}提醒你。日期是照單子上寫的，請對一下。"
 
     def _when_due(self, user, on_card) -> str:
         """剛說完學費多少，接著問「什麼時候要繳」：單子上的期限照抄，順便說還有幾天。"""

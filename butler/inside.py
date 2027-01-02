@@ -298,7 +298,14 @@ def mentioned(db, question, count=None, total=None) -> list[str]:
     def in_docs(w):
         q = _phrase(w)
         return db.one("SELECT COUNT(*) n FROM (SELECT DISTINCT p.file FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 2000)", (q,))["n"] if q else 0
-    count = count or in_docs
+    stems = []
+    def in_names(w):                                  # 「有人邀我去演講」：檔名叫「演講邀請」，裡面寫的卻是「講座」
+        if not stems:
+            stems.extend(norm(os.path.splitext(r["name"])[0]) for r in db.q("SELECT f.name FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' ORDER BY f.mtime DESC LIMIT 50000"))
+            stems.append("")
+        return sum(w in s for s in stems) if len(w) > 1 else 0
+    if count is None:
+        count = lambda w: in_docs(w) or in_names(w)
     out = []
     for m in re.finditer(r"[a-z0-9][a-z0-9\-]+|[\u3400-\u9fff]{2,}", norm(question)):
         w, i = m[0], 0

@@ -1,0 +1,108 @@
+"""日常的事由程式算：繳過的單子、算式、星期幾、檢驗報告、血壓、第二劑、那天有沒有別的事。來自 tests/ai/day7.py。"""
+import datetime as dt
+
+import pytest
+
+from butler import bills, everyday, health, think
+from test_heard import _desk, _home, zh
+
+T = dt.date(2027, 1, 2)
+
+
+@pytest.mark.parametrize("q,a", [("三百五乘以十二是多少？", "4,200"), ("1200x8=?", "9,600"), ("一千二乘以三加兩千是多少", "5,600"), ("兩萬五減八千是多少", "17,000"), ("十二萬除以七是多少", "大約是 17,142.86")])
+def test_sums(q, a):
+    assert a in everyday.sums(q)
+
+
+@pytest.mark.parametrize("q", ["1/3", "3-5天", "2027-01-02", "02-2700-1234", "三加一隊", "我包了三百", "加油", "五加皮多少錢", "一加一等於一家人"])
+def test_not_sums(q):
+    assert everyday.sums(q) is None
+
+
+def test_weekday_and_shift():
+    assert "2 月 5 日，星期五" in everyday.weekday("下個月五號禮拜幾？", T)
+    assert "沒有 30 日" in everyday.weekday("2 月 30 號禮拜幾", T)
+    assert "2 月 8 日，星期一" in everyday.shift("那往後推三天呢", "2027 年 2 月 5 日，星期五，還有 34 天。", T)
+    assert everyday.shift("那往後推三天呢", "1 月 5 日和 1 月 8 日都可以", T) is None             # 有兩天就不猜
+
+
+def test_same_answer_when_doubted(tmp_path):
+    _, a = _desk(tmp_path, {})
+    a.ask("三百五乘以十二是多少？")
+    got = a.ask("不對吧，你再算一次")
+    assert "還是一樣" in got and "4,200" in got
+
+
+def test_paid_bill_is_not_due_any_more(tmp_path):
+    db, a = _desk(tmp_path, {"水費單": f"水費通知單\n應繳金額 486 元\n繳費期限 {zh(3)}", "瓦斯費": f"瓦斯費\n應繳金額 612 元\n繳費期限 {zh(4)}"})
+    assert "還沒跟我說繳了" in a.ask("水費繳了嗎？")
+    assert "486 元" in a.ask("水費繳了，幫我記一下")
+    got = a.ask("最近有什麼要繳的？")
+    assert "瓦斯費" in got and "水費單" not in got
+    assert a.ask("水費繳了沒").startswith("繳了")
+    assert "改回還沒繳" in a.ask("水費其實還沒繳")
+    assert "水費單" in a.ask("最近有什麼要繳的？")
+
+
+def test_paid_also_quiets_the_reminder(tmp_path):
+    db, a = _desk(tmp_path, {"水費單": f"水費通知單\n應繳金額 486 元\n繳費期限 {zh(9)}"})
+    db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,'','繳水費','','前一天','','')", ((dt.date.today() + dt.timedelta(days=9)).isoformat(),))
+    db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,'','繳水費','','準時','month','')", ((dt.date.today() + dt.timedelta(days=9)).isoformat(),))
+    a.ask("水費繳了")
+    rows = [(e["title"], e["remind"]) for e in db.q("SELECT * FROM events ORDER BY id")]
+    assert rows == [("繳水費（已繳）", ""), ("繳水費", "準時")]                            # 每個月固定的那個不可以一起關掉
+
+
+@pytest.mark.parametrize("t", ["我把水費繳了一半", "電費怎麼繳了這麼多", "水費漲了", "如果水費繳了會怎樣", "水費要怎麼繳", "稅繳了好多心好痛"])
+def test_talk_about_bills_is_not_paid(tmp_path, t):
+    db = _home(tmp_path, **{"水費單": f"水費通知單\n應繳金額 486 元\n繳費期限 {zh(3)}", "電費單": f"電費\n應繳金額 1,486 元\n繳費期限 {zh(3)}"})
+    assert bills.hear(db, t) is None and not db.q("SELECT * FROM paid")
+
+
+LAB = "檢驗報告\n採檢日期：{}\n總膽固醇 {} mg/dL（參考值 200 以下）\n空腹血糖 {} mg/dL（參考值 70-99）\n肌酸酐 {} mg/dL（參考值 0.7-1.3）"
+
+
+def test_two_lab_reports(tmp_path):
+    db = _home(tmp_path, **{"檢驗報告 上次": LAB.format(zh(-180), 231, 104, 0.9), "檢驗報告 這次": LAB.format(zh(-5), 188, 111, 1.0)})
+    got, fs = health.labs(db, "兩次檢驗報告差在哪裡？有沒有要注意的？")
+    assert "總膽固醇：231 → 188，少了 43。上次偏高，這次正常了" in got and "空腹血糖：104 → 111，多了 7。現在偏高" in got
+    assert "肌酸酐：0.9 → 1.0，多了 0.1。都在正常範圍" in got and "拿給醫生看" in got and len(fs) == 2
+    got, _ = health.labs(db, "我的檢驗報告有沒有超標？")
+    assert "1 項不在參考值裡" in got and "空腹血糖：111" in got and "比上次更高" in got
+    assert health.labs(db, "檢驗報告什麼時候會好") is None and health.labs(db, "健檢費用比較貴嗎") is None
+
+
+def test_report_it_cannot_read_goes_to_the_ai(tmp_path):
+    assert health.labs(_home(tmp_path, 檢驗報告="一切大致正常，請半年後追蹤。"), "檢驗報告有沒有要注意的") is None
+
+
+def test_pressure(tmp_path):
+    db = _home(tmp_path, 血壓紀錄=f"{zh(-2)} 早上 142/88\n{zh(-1)} 早上 124/76")
+    got, _ = health.pressure(db, "我這幾天血壓怎麼樣？")
+    assert "平均 133／82" in got and "1 次在 130／80 以上" in got and "不要自己加或停" in got
+    assert health.pressure(db, "血壓藥怎麼樣") is None
+
+
+def test_very_high_pressure_says_119(tmp_path):
+    assert "119" in health.pressure(_home(tmp_path, 血壓紀錄=f"{zh(-1)} 早上 192/110"), "血壓怎麼樣")[0]
+
+
+def test_second_dose(tmp_path):
+    db, a = _desk(tmp_path, {"疫苗卡": "帶狀疱疹疫苗 第一劑 2026 年 11 月 15 日\n第二劑 間隔 2 到 6 個月"})
+    got, _ = health.dose(db, "帶狀疱疹第二劑什麼時候要打？", T)
+    assert "最早 2027 年 1 月 15 日，最晚 2027 年 5 月 15 日" in got
+    a.history = [{"role": "user", "content": "帶狀皰疹第二劑什麼時候要打？"}, {"role": "assistant", "content": got.replace("2027", str(dt.date.today().year + 1))}]
+    assert "1 月 15 日" in a.ask("幫我記最早那天")
+    assert db.one("SELECT title FROM events")["title"].startswith("帶狀皰疹第二劑")
+
+
+def test_anything_else_that_day(tmp_path):
+    db, a = _desk(tmp_path, {"演講邀請": f"敬邀\n社區講座「手機攝影入門」\n時間：{zh(10)} 下午 2 點到 4 點\n請於 {zh(4)} 前回覆是否出席"}, f"講座是 {zh(10)} 下午 2 點，照「演講邀請.txt」寫的。")
+    a.ask("有人邀我去演講，是什麼時候？")
+    assert "沒有別的事" in a.ask("那天我有別的事嗎？")
+    db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,'14:00','看牙','','','','')", ((dt.date.today() + dt.timedelta(days=10)).isoformat(),))
+    a.history[-1]["content"] = f"講座是 {zh(10)} 下午 2 點，照「演講邀請.txt」寫的。"
+    assert "看牙" in a.ask("那天我有別的事嗎？")
+    a.ask("提醒我回覆期限")
+    e = db.one("SELECT * FROM events WHERE title LIKE '回覆%'")
+    assert e["day"] == (dt.date.today() + dt.timedelta(days=4)).isoformat() and e["remind"] == "前一天"

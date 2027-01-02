@@ -254,6 +254,95 @@ def feast(user, today):
     return None
 
 
+def _big(s) -> float | None:
+    """「三百五」「一萬二千」「十二萬」→ 數字。"""
+    a, k, b = s.partition("萬")
+    x = _cn(a) if a else None
+    if not k:
+        return x
+    y = _cn(b) if b else 0
+    return None if x is None or y is None else x * 10000 + (y * 1000 if len(b) == 1 and b not in "零" else y)
+
+
+_OPS = {"加": "+", "減": "-", "減掉": "-", "扣掉": "-", "乘": "*", "乘以": "*", "乘上": "*", "除以": "/", "+": "+", "-": "-", "*": "*", "x": "*", "X": "*", "×": "*", "÷": "/", "/": "/"}
+_NUMS = r"(?:\d[\d,]*(?:\.\d+)?[萬千百]?|[零一二兩三四五六七八九十百千萬]+)"
+_SUM = re.compile(rf"(?:請問|幫我算|算一下|幫我算一下|那)?[，, ]*({_NUMS}(?:\s*(?:減掉|扣掉|乘以|乘上|除以|[加減乘+\-*xX×÷/])\s*{_NUMS})+)\s*(?:等於|是|總共|=)*(?:多少|幾)?(?:錢|元)?(?:呢|啊)?[？?。= ]*")
+
+
+def sums(user) -> str | None:
+    """「三百五乘以十二是多少」：程式算，不用等。"""
+    m = _SUM.fullmatch(user.strip())
+    if not m or not re.search(r"[加減乘除]|多少|[=？?×÷*+]", user) or re.fullmatch(r"[\d/\- ]+[？?]?", user.strip()):
+        return None
+    from .tools import calc
+    def num(s):
+        k = {"萬": 10000, "千": 1000, "百": 100}.get(s[-1]) if s[0].isdigit() else None
+        return float(s[:-1].replace(",", "")) * k if k else _big(s)
+    parts = re.split(rf"({_NUMS})", m[1].replace(" ", ""))
+    ns = [num(x) for x in parts[1::2]]
+    ops = [_OPS.get(x) for x in parts[2:-1:2]]
+    if None in ns or None in ops:
+        return None
+    show = lambda v: f"{v:,.0f}" if v == int(v) else f"{v:,}"
+    try:
+        r = calc("".join(f"{v:.10g}{o}" for v, o in zip(ns, [*ops, ""])))
+    except (ValueError, SyntaxError, ZeroDivisionError, OverflowError):
+        return "0 不能當除數，這題沒有答案。" if "/" in ops and 0 in ns[1:] else None
+    say = {"+": "＋", "-": "－", "*": "×", "/": "÷"}
+    return show(ns[0]) + "".join(f" {say[o]} {show(v)}" for o, v in zip(ops, ns[1:])) + (" ＝ " if abs(r * 100 - round(r * 100)) < 1e-6 else " 大約是 ") + (f"{r:,.0f}" if abs(r - round(r)) < 1e-9 else f"{r:,.2f}".rstrip("0").rstrip(".")) + "。"
+
+
+_DAYOF = r"(?:星期|禮拜|週|周)幾"
+
+
+def _say_day(d, today) -> str:
+    n = (d - today).days
+    return f"{d.year} 年 {d.month} 月 {d.day} 日，星期{'一二三四五六日'[d.weekday()]}，" + (f"還有 {n:,} 天。" if n > 0 else f"{-n:,} 天前。" if n else "就是今天。")
+
+
+def weekday(user, today) -> str | None:
+    """「下個月五號禮拜幾」「3 月 8 日是星期幾」。"""
+    m = re.fullmatch(rf"(?:請問|那)?(?P<y>(?:19|20)\d\d\s*年|今年|明年|去年|後年)?的?(?:(?P<k>這個?月|下個?月|下下個?月|上個?月)|(?P<m>\d{{1,2}}|[一二三四五六七八九十]{{1,2}})\s*月)?\s*的?(?P<d>\d{{1,2}}|[一二三四五六七八九十廿]{{1,3}})\s*[號日]\s*(?:那天)?(?:是|會是)?(?:{_DAYOF})(?:呢|啊)?[？?。 ]*", user.strip())
+    if not m:
+        return None
+    y, mo, d = today.year, today.month, int(_cn(m["d"].replace("廿", "二十")) or 0)
+    if m["y"]:
+        y = int(m["y"][:4]) if m["y"][0].isdigit() else y + {"今": 0, "明": 1, "去": -1, "後": 2}[m["y"][0]]
+    if m["m"]:
+        mo = int(_cn(m["m"]) or 0)
+    elif m["k"]:
+        k = mo - 1 + (2 if m["k"].startswith("下下") else 1 if m["k"][0] == "下" else -1 if m["k"][0] == "上" else 0)
+        y, mo = y + k // 12, k % 12 + 1
+    try:
+        x = dt.date(y, mo, d)
+    except ValueError:
+        return f"{mo} 月沒有 {d} 日。" if 1 <= mo <= 12 and d <= 31 else None
+    if m["m"] and not m["y"] and (today - x).days > 60:          # 只說幾月幾號，過很久了就是明年的
+        x = x.replace(year=y + 1) if not (mo == 2 and d == 29) else x
+    return _say_day(x, today)
+
+
+def shift(user, before, today=None) -> str | None:
+    """「那往後推三天呢」：從剛剛說的那一天算。before 是上一個回答。"""
+    today = today or dt.date.today()
+    m = re.fullmatch(r"(?:那|如果|要是|再|從那天)*(?P<a>往後|延後|往前|提前|提早|晚|早|過|加|減)(?:推|延|移|算)?(?:再)?\s*(?P<n>\d{1,3}|[一二兩三四五六七八九十]{1,3})\s*個?\s*(?P<u>天|日|週|周|星期|禮拜|月)(?:後)?(?:是|呢|的話|哪一?天|幾月幾號|幾號|(?:星期|禮拜|週)幾)*[？?。 ]*", user.strip())
+    if not m:
+        return None
+    ds = {dt.date(int(a), int(b), int(c)) for a, b, c in re.findall(r"((?:19|20)\d\d) 年 (\d{1,2}) 月 (\d{1,2}) 日", before)}
+    if not ds and (one := re.findall(r"(?<!\d)(\d{1,2}) 月 (\d{1,2}) 日", before)) and len(set(one)) == 1:
+        x = dt.date(today.year, int(one[0][0]), int(one[0][1]))
+        ds = {x if (today - x).days < 60 else x.replace(year=today.year + 1)}
+    if len(ds) != 1:
+        return None
+    n = int(_cn(m["n"]) or 0) * (-1 if re.search("前|早|減", m["a"]) else 1)
+    if m["u"] == "月":
+        from .lease import _month
+        d = _month(ds.pop(), n)
+    else:
+        d = ds.pop() + dt.timedelta(days=n * (1 if m["u"] in "天日" else 7))
+    return _say_day(d, today)
+
+
 def hear(user, today=None):
     today = today or dt.date.today()
-    return _now(user) or _festival(user, today) or _fractions(user) or _units(user) or _later(user, today) or _calendar(user, today)
+    return _now(user) or sums(user) or weekday(user, today) or _festival(user, today) or _fractions(user) or _units(user) or _later(user, today) or _calendar(user, today)

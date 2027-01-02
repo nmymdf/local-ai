@@ -78,7 +78,7 @@ def _doc_dues(db, a, b, today):
                 a1, b1 = t.rfind("\n", 0, a0) + 1, (t + "\n").find("\n", b0)
                 s = re.sub(r"\s+", " ", t[max(a1, a0 - 16):b1 if 0 <= b1 < b0 + 30 else b0 + 12]).replace(re.sub(r"\s+", " ", year), "").strip(" ：:，,。")
                 s = f"{os.path.splitext(f['name'])[0][:24]}：{s or '期限'}" if f else s
-                if f and (d, f["id"]) not in seen:               # 同一行旁邊有兩個「到期」字樣，同一件事只說一次
+                if f and (d, f["id"]) not in seen and not db.one("SELECT 1 FROM paid WHERE path=? AND due=?", (f["path"], d.isoformat())):               # 同一行旁邊有兩個「到期」字樣，同一件事只說一次
                     seen.add((d, f["id"]))
                     out.append((d.isoformat(), s, f))
     return out[:12]
