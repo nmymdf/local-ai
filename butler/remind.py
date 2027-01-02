@@ -760,6 +760,17 @@ class Talk:
         if re.fullmatch(r"(計時|倒數)?(還剩|還有|還要)(多久|幾分鐘|幾分)(時間)?[呢啊]?[？? ]*", s) and (r := self.db.one("SELECT * FROM events WHERE title LIKE '計時%' AND day>=? ORDER BY id DESC LIMIT 1", (today.isoformat(),))) and r["time"]:
             k = int((dt.datetime.combine(dt.date.fromisoformat(r["day"]), dt.time.fromisoformat(r["time"])) - now).total_seconds())
             return (f"大約還有 {k // 60 + 1} 分鐘，{_say(dt.time.fromisoformat(r['time'])).strip()}會叫你。" if k > 0 else f"時間已經到了（{_say(dt.time.fromisoformat(r['time'])).strip()}）。"), []
+        # 「上次剪頭髮是什麼時候」：行事曆上過去的那一次
+        if m := re.fullmatch(r"(?:我)?(?:上一?次|最近一次)(?:我)?(?:去)?(?P<x>[^，,。？?]{2,10}?)(?:是|在)?(?:什麼時候|哪一?天|多久以前|幾號)[呢啊]?[？? ]*", s):
+            r = self.db.one("SELECT * FROM events WHERE every='' AND day<=? AND title LIKE ? ORDER BY day DESC LIMIT 1", (today.isoformat(), f"%{m['x']}%"))
+            if r:
+                d = dt.date.fromisoformat(r["day"])
+                return f"行事曆上記的是 {d.year} 年 {nice(d, today)}「{r['title']}」" + (f"，{(today - d).days} 天前。" if d < today else "。"), [{"type": "events", "rows": [dict(r)]}]
+        # 「今天剪頭髮了，記一下」
+        if m := re.fullmatch(r"(?:我)?(?P<d>今天|昨天|前天)(?:我)?(?:剛|才)?(?P<x>(?:去)?(?:剪|換|洗|修|打|看|拔|補|做|保養|檢查)[^，,。？?\d]{1,10}?)(?:了|完|好)*[，, ]*(?:幫我)?(?:記一下|記下來|記起來)[。！! ]*", s):
+            d = today - dt.timedelta(days={"今天": 0, "昨天": 1, "前天": 2}[m["d"]])
+            r = self._add(d, "", m["x"], "", now)
+            return f"記好了，{nice(d, today)}「{r['title']}」。之後問我「上次{re.sub('^去', '', m['x'])}是什麼時候」就查得到。", [{"type": "events", "rows": [r], "added": True}]
         # 「大姊說禮拜五要來吃飯」
         day = r"(?P<d>今天|今晚|明天|明晚|後天|大後天|(?:這|下)?個?(?:週|周|星期|禮拜)[一二三四五六日天])"
         if (m := re.fullmatch(rf"(?P<w>[\u4e00-\u9fff]{{2,8}}?)(?:剛剛|剛才)?(?:說|講)?(?:他們?|她們?)?{day}(?P<t>{t}|早上|上午|中午|下午|晚上)?(?:會|要)(?P<x>(?:回)?來[^，,。？?嗎]{{0,10}}|回家[^，,。？?嗎]{{0,6}})[。！! ]*", s)) and not re.search(r"颱風|月經|誰|什麼|可能|應該|不會|如果|天氣|冷氣團|鋒面|地震", s) and (d := self._on(m["d"], today)):

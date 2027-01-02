@@ -193,3 +193,8 @@ def test_time_said_last(tmp_path):
     assert d.one("SELECT 1 FROM events WHERE day='2027-02-28'")
     t.hear("吃飯前提醒我量血糖", f); assert "幾月幾號" not in t.hear("今天幾月幾號", f)[0]
     t.hear("把提醒都關掉", f); assert not d.one("SELECT 1 FROM events WHERE remind<>''")
+
+
+def test_last_time(tmp_path):
+    d = DB(tmp_path / "x.db"); t = remind.Talk(d); n = dt.datetime(2027, 1, 2, 9); assert "剪頭髮" in t.hear("昨天剪頭髮，記一下", n)[0]
+    assert "40 天前" not in t.hear("上次剪頭髮是什麼時候", dt.datetime(2027, 2, 9, 9))[0] and "39 天前" in t.hear("上次剪頭髮是什麼時候", dt.datetime(2027, 2, 9, 9))[0] and not t.hear("上次洗牙是什麼時候", n)[0]
