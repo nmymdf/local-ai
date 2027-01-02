@@ -304,6 +304,9 @@ class Agent:
         if care.risky(clean) and not any(care.risky(m["content"]) for m in self.history if m["role"] == "user"):
             on_text(care.FIRST)
             return self._finish(clean, care.FIRST)
+        if not self.scene and not self.history and re.fullmatch(r"(欸|喂)?[，, ]*(請)?(幫我)?(看|弄|處理|找|開)(一下|看)?(這|那)個(東西|檔案|文件)?(好嗎|吧)?[。！!？? ]*", clean):
+            on_text(msg := "好，哪一個？說一點點就好：檔名裡的字、跟誰有關，或大概什麼時候的，我去找。")
+            return self._finish(clean, msg)
         if not self.scene and (msg := facts.urgent(clean)):                  # 中風、噎到、瓦斯味：等不得，第一句就是該做的事
             on_text(msg)
             return self._finish(clean, msg)
@@ -379,6 +382,11 @@ class Agent:
                 self.looked = 6
                 on_text(got[0])
                 return self._finish(clean, got[0])
+        if not self.scene and not hidden and self.history and (m := re.fullmatch(r"(那|好)?[，, ]*(順便|也)?(幫我)?(也)?(寫|擬|打)(一?段|一?個|一?封|一?則|一下)?(話|訊息|簡訊|LINE|line)?(去|來)?(跟|給|告訴|通知)(?P<w>我?[\u4e00-\u9fff]{1,4}?)(說|講)?(一聲|一下)?(話|訊息|簡訊|LINE|line)?[。！! ]*", clean)) \
+                and re.search(r"\d+\s*月\s*\d+\s*日|\d+\s*元", last := self.history[-1]["content"]) and len(last) < 400:          # 剛查完媽媽看診，「順便寫一段話跟姊姊說」：說的就是剛剛那件事
+            about = next((x["content"] for x in reversed(self.history[:-1]) if x["role"] == "assistant" and re.search(r"\d+\s*月\s*\d+\s*日", x["content"]) and len(x["content"]) < 400), "") if re.search(r"提醒你|改好了", last) else last
+            about = re.sub(r"\n?[^\n。]*(提醒你|要提醒的話|照.{0,20}寫的|請對一下|記到行事曆)[^\n。]*。?", "", about or last).strip() or last
+            clean = self._said = f"幫我寫一段可以直接傳給{m['w'].lstrip('我')}的短訊息，告訴對方這件事，只寫這些、不要加別的：{about}"
         if re.match(r"(以後|之後|請|你可以|你)*(叫我|稱呼我)", clean) and (n := parse_name(clean)):
             self.db.set("name", n)
             msg = f"好的，{n}，以後就這樣叫你。"

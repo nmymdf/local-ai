@@ -701,7 +701,20 @@ def right_year(text, evidence, today=None) -> str:
         if len(ys) != 1 or (y := next(iter(ys))) == t.year - {"今年": 0, "去年": 1, "前年": 2}[m[1]]:
             return m[0]
         return {0: "今年", 1: "去年", 2: "前年"}.get(t.year - y, f"{y} 年") + m[0][2:]
-    return re.sub(rf"(今年|去年|前年)的?\s*({_N})\s*月", fix, text)
+    text = re.sub(rf"(今年|去年|前年)的?\s*({_N})\s*月", fix, text)
+    # 「去年你洗了兩台冷氣」，收據卻是前年的：說出是哪一份，那一份上只有一個年份，就照它的
+    for name in re.findall(r"[「『]([^「」『』\n]{1,60}\.[A-Za-z0-9]{2,5})[」』]", text):
+        at = evidence.find(name)
+        part = re.split(r"[^\s「」\"：:]{1,60}\.(?:txt|pdf|docx?|xlsx?|csv|jpe?g|png|eml)", evidence[at + len(name):at + len(name) + 1500], maxsplit=1)[0] if at >= 0 else ""
+        full = {(int(y), int(m), int(d)) for y, m, d in re.findall(r"((?:19|20)\d\d)\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})", part)}
+        ys = {y for y, *_ in full}
+        said = set(re.findall(r"今年|去年|前年", text))
+        if len(ys) == 1 and len(said) == 1 and len(re.findall(r"[「『][^「」『』\n]{1,60}\.[A-Za-z0-9]{2,5}[」』]", text)) == 1:
+            y, w = next(iter(ys)), next(iter(said))
+            if y < t.year and y != t.year - {"今年": 0, "去年": 1, "前年": 2}[w]:
+                d = max(full)
+                text = text.replace(w, {1: "去年", 2: "前年"}.get(t.year - y, f"{y} 年")).rstrip() + f"\n（單子上的日期是 {d[0]} 年 {d[1]} 月 {d[2]} 日，不是{w}。）"
+    return text
 
 
 def right_weekend(text, today=None) -> str:

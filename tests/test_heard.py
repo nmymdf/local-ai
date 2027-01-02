@@ -271,3 +271,19 @@ def test_red_envelopes():
     assert "10,400 元" in g.hear("孫子其實有四個"); assert g.hear("今天好冷") is None and g.hear("孫子改包兩千") is None
     assert "12,000 元" in Gifts().hear("5個孫子 1個外甥 每人發2000 總共多少")
     for q in ("孫子三個都好可愛", "兩個小孩一個人一間房要多少錢", "幫我寫紅包上的字給孫子", "三個朋友一起吃飯 一個人多少"): assert Gifts().hear(q) is None, q
+
+
+def test_tell_her_about_it(tmp_path):
+    """剛查完看診，「順便寫一段話跟姊姊說」：說的就是剛剛那件事，不要再問他要寫什麼。"""
+    import sys; from pathlib import Path; from butler import hands; keep = hands.folder; sys.path.insert(0, str(Path(__file__).parent / "ai")); import day6; hands.folder = keep
+    from butler.agent import Agent
+    said = []
+    class E:
+        port, exe, turn, ctx = 0, None, 0, 8192
+        def __getattr__(s, n): return lambda *a, **k: None
+        def chat(s, m, tools=None, *a, **k): said.append(m[-1]["content"] if isinstance(m[-1]["content"], str) else ""); return {"text": "姊，媽媽 1 月 4 日看骨科。", "calls": []}
+    a = Agent(d := DB(tmp_path / "x.db"), E())
+    for n, t in day6.FILES.items(): (p := tmp_path / "碟" / n).parent.mkdir(parents=True, exist_ok=True); p.write_text(t, encoding="utf-8")
+    scan.scan(d, tmp_path / "碟"); inside.build(d); a.ask("媽媽什麼時候看醫生？"); a.ask("提前一天提醒我"); said.clear(); a.ask("順便寫一段話跟姊姊說")
+    t = "\n".join(said); assert "傳給姊姊的短訊息" in t and "骨科" in t and "提醒你" not in t.split("只寫這些")[1][:200], t[:600]
+    b = Agent(DB(tmp_path / "y.db"), E()); assert "哪一個" in b.ask("幫我看一下那個")

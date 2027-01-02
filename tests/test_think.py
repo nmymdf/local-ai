@@ -906,3 +906,11 @@ def test_interest_is_worked_out_not_made_up():
     e = "本期應繳總額 18,240 元 最低應繳 1,824 元 循環利率 14.9%"
     assert th.no_proof("剩下的 16,416 元，一個月的利息大約是 203.83 元", e) == [] and th.no_proof("剩下的 16,416 元，一個月的利息大約是 204 元", e) == []
     assert th.no_proof("剩下的 16,416 元，一個月的利息大約是 350 元", e) == ["350"]
+
+
+def test_last_year_or_the_year_before():
+    """收據是 2025 年 11 月，今天 2027 年 1 月：那是前年，不是去年。"""
+    import datetime as dt
+    d, e = dt.date(2027, 1, 2), "冷氣清洗收據.txt：2025 年 11 月 28 日 分離式 2 台 3,600 元\n洗衣機保固書.txt：購買日期：2026 年 3 月 8 日"
+    r = th.right_year("去年你洗了兩台冷氣，花了 3,600 元，在「冷氣清洗收據.txt」看到的。", e, d); assert r.startswith("前年你洗了") and "2025 年 11 月 28 日，不是去年" in r, r
+    for ok in ("去年買的，在「洗衣機保固書.txt」。", "去年過得好嗎", "在「冷氣清洗收據.txt」看到的，花了 3,600 元。"): assert th.right_year(ok, e, d) == ok
