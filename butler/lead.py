@@ -31,6 +31,8 @@ def _step(name, d, t) -> tuple[str, str, bool]:
     late = d is not None and d < t
     if _CARD.search(name) and not _PAY.search(name):
         return ("先看上面的日期，再決定要不要換。" + ("護照要本人去外交部領事事務局或郵局、旅行社代辦，大約要 10 個工作天。" if "護照" in name else "先打電話問要帶什麼、能不能請人代辦。"), "remind", False)
+    if re.search(r"保固|保修", name):
+        return ("想想這樣東西有沒有怪聲音、漏水、不順的地方。有的話趁現在打電話叫修，過了就要自己付錢；沒有就不用做什麼。", "" if late else "remind", False)
     if re.search(r"定存", name):
         return ("這要你決定：續存，還是領出來。先看這筆錢半年內會不會用到，再打電話問銀行到期會不會自動續存。", "remind", True)
     if re.search(r"租", name):
