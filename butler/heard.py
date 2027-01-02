@@ -1,6 +1,7 @@
 """先把他說的話聽清楚：語音輸入常有簡體字、同音錯字、講到一半改口、一口氣交代好幾件。由程式整理好，後面才聽得懂。"""
 import datetime as dt
 import re
+from pathlib import Path
 
 from .remind import ASK, clock, span, _day_words, _PART
 
@@ -29,6 +30,47 @@ def fix(t) -> str:
     t = re.sub(r"^(?:小管家[，, ]*)?(?:(?:那個|就是|嗯+|呃+|欸|啊)[，, ]*){2,}(?=.{4,})", "", t)
     t = re.sub(r"^我?想(要)?問(一下|你)+(喔|哦|啊|，|,|就是|那個)*(?=.{4,})", "", t)
     return changed(t)
+
+
+_same = None
+
+
+def _sound(a, b) -> bool:
+    """兩個字聽起來一樣嗎（不管聲調）。表是開發時用字典產生的常用字，放在 assets/sounds.txt。"""
+    global _same
+    if _same is None:
+        _same = {}
+        for i, line in enumerate((Path(__file__).parent / "assets" / "sounds.txt").read_text(encoding="utf-8").splitlines()):
+            for c in line:
+                _same.setdefault(c, set()).add(i)
+    return a == b or bool(_same.get(a, set()) & _same.get(b, set()))
+
+
+def names(db, t) -> str:
+    """「宜籃的民宿」→「宜蘭的民宿」：聽起來一樣、電腦裡又真的有那個檔名，就用檔名的字。至少三個字對得上才換，而且他說的那幾個字檔案裡沒有。"""
+    if not 3 < len(t) <= 60 or re.search(r"[「『\\/]|\.\w{2,4}\b", t):
+        return t
+    at = [i for i, c in enumerate(t) if c != "的"]                 # 比的時候不管「的」
+    bare = "".join(t[i] for i in at)
+    seen = set()
+    for r in db.q("SELECT name FROM files WHERE kind='文件' AND locked='' ORDER BY mtime DESC LIMIT 5000"):
+        for w in re.findall(r"[\u4e00-\u9fff]{3,8}", r["name"].rsplit(".", 1)[0]):
+            if w in seen or w in bare or _HAS_REAL.search(w):
+                continue
+            seen.add(w)
+            for i in range(len(bare) - len(w) + 1):
+                x = bare[i:i + len(w)]
+                diff = [k for k in range(len(w)) if x[k] != w[k]]
+                if 0 < len(diff) <= len(w) - 2 and len(diff) <= 2 and all(_sound(x[k], w[k]) for k in diff) and not _HAS_REAL.search(x) \
+                        and not any(db.one("SELECT 1 FROM files WHERE name LIKE ? LIMIT 1", (f"%{x[max(0, k - 1):k + 2]}%",)) for k in diff):
+                    out = list(t)
+                    for k in diff:
+                        out[at[i + k]] = w[k]
+                    return "".join(out)
+    return t
+
+
+_HAS_REAL = re.compile(r"收集|手記|[他她它]的?")                     # 本來就是常用的詞，不是聽錯
 
 
 def _bare(t) -> str:

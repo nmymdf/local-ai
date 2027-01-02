@@ -404,7 +404,8 @@ class Job:
             self.step(f"讀「{r['name']}」（{n}／{len(files)}）")
             got.append(self._copy_out(r, want or ["項目", "內容"]))
         t = _numbers(sheet.join(got))
-        if len(files) > 1 and len(t.rows) == len(files) and len(t.cols) > 2 and t.cols[0] == "檔案" and any(len({str(r[j]) for r in t.rows}) == len(t.rows) and all(sheet.day(r[j]) or sheet.month(r[j]) for r in t.rows) for j in range(1, len(t.cols))) and "檔" not in self.user:      # 一張單子一列，日期就分得出來：檔名不用佔一欄
+        words = [j for j in range(1, len(t.cols)) if any(sheet.num(r[j]) is None and not sheet.day(r[j]) and str(r[j] or "").strip() for r in t.rows)]       # 只剩金額和日期的，看不出哪一列是哪一張，檔名要留著
+        if (words or not any(re.search(r"到期|期限|期滿", str(c)) for c in t.cols)) and len(files) > 1 and len(t.rows) == len(files) and len(t.cols) > 2 and t.cols[0] == "檔案" and any(len({str(r[j]) for r in t.rows}) == len(t.rows) and all(sheet.day(r[j]) or sheet.month(r[j]) for r in t.rows) for j in range(1, len(t.cols))) and "檔" not in self.user:      # 一張單子一列，日期就分得出來：檔名不用佔一欄
             t = sheet.pick(t, t.cols[1:])
         if len(files) == 1 and len(t.cols) > 1 and t.cols[0] == "檔案":                # 只有一份，不用每一列都寫是哪一份
             t.cols, t.rows = t.cols[1:], [r[1:] for r in t.rows]

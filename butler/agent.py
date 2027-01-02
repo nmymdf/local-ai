@@ -281,7 +281,7 @@ class Agent:
     def ask(self, user, on_text=lambda t: None, on_card=lambda c: None, on_step=lambda s: None, stop=lambda: False, aloud=False):
         self.aloud = aloud
         clean, hidden = scrub(user.strip())
-        said, clean = clean, clean if self.scene else heard.fix(clean)             # 簡體、同音錯字、講到一半改口，先整理好
+        said, clean = clean, clean if self.scene else heard.names(self.db, heard.fix(clean))             # 簡體、同音錯字、講到一半改口，先整理好
         self._said = clean
         cards, show_card = [], on_card
         def on_card(c):
@@ -478,7 +478,7 @@ class Agent:
         if fact and not [x for x in re.split(r"[？?。]", clean) if len(x.strip()) > 2 and not re.search(r"多久|幾個?(小時|鐘頭)", x)]:
             on_text(fact)
             return self._finish(clean, fact)
-        if not self.scene and not hidden and (got := trip.when(self.db, clean) or trip.cost(self.db, clean) or trip.passports(self.db, clean) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
+        if not self.scene and not hidden and (got := trip.when(self.db, clean) or trip.owed(self.db, clean) or trip.cost(self.db, clean) or trip.passports(self.db, clean) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
             for c in got[1]:
                 on_card(c)
             self.looked = 6

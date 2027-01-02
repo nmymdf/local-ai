@@ -181,3 +181,9 @@ def test_hours_between_train_and_hotel(tmp_path):
 def test_packing_list_knows_his_pills(tmp_path):
     db = _home(tmp_path, 用藥清單="用藥清單\n脈優 5 毫克 每天早上一顆（血壓）\n冠脂妥 已停用"); e = Script("・脈優\n・護膝"); r = Agent(db, e).ask("幫我列一張宜蘭要帶的東西，兩天一夜，記得她的膝蓋和我的藥")
     assert "護膝" in r and "脈優 5 毫克" in e.saw[-1] and "冠脂妥" not in e.saw[-1]
+
+
+def test_same_sound_finds_the_file(tmp_path):
+    db = _home(tmp_path, 宜蘭民宿="訂房確認\n入住 2031 年 1 月 12 日 下午 3 點後\n退房 2031 年 1 月 13 日 上午 11 點前\n雙人房一晚 3,800 元，已付訂金 1,000 元", 上期電費="電費 500 元", 手機帳單="電信費帳單", 台東飯店="訂房")
+    for a, b in {"那個宜籃的民宿錢付清了沒": "那個宜蘭的民宿錢付清了沒", "台中飯店在哪": "台中飯店在哪", "本期電費多少": "本期電費多少", "幫我收集帳單": "幫我收集帳單", "宜蘭的民宿": "宜蘭的民宿", "收集帳單": "收集帳單"}.items(): assert heard.names(db, a) == b
+    r = Agent(db).ask("那個宜籃的民宿錢付清了沒"); assert r.startswith("還沒付清") and "還差 2,800 元" in r

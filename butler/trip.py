@@ -93,6 +93,43 @@ def sheet(db, user, today=None):
 _MONEY = r"(?:NT\$|NTD|新台幣|\$)?\s*(\d{1,3}(?:,\d{3})+|\d{3,7})\s*元"
 
 
+def _total(t) -> set:
+    """單子上的總價；只寫一晚多少的，晚數由入住、退房算。"""
+    num = lambda x: int(x.replace(",", ""))
+    got = {num(x) for x in re.findall(r"(?:票價合計|總價|總金額|總計|合計|房價合計)[^\d\n，,]{0,6}" + _MONEY, t)}
+    if not got and len(one := set(re.findall(r"(?:一晚|每晚|房價)[^\d\n，,]{0,6}" + _MONEY, t))) == 1:
+        io = [dt.date(int(y), int(m), int(d)) for w in ("入住", "退房") if (k := re.search(w + r"\D{0,6}" + _DAY.pattern, t)) for y, m, d in [k.groups()]]
+        if len(io) == 2 and 0 < (io[1] - io[0]).days < 60:
+            got = {num(one.pop()) * (io[1] - io[0]).days}
+    return got
+
+
+def owed(db, user):
+    """「宜蘭的民宿錢付清了沒」「飯店還有多少沒付」：總價減掉訂金。有兩份對得上就不猜。"""
+    m = re.search(r"(民宿|飯店|旅館|訂房|住宿|餐廳|訂位)", user)
+    if not m or len(user) > 40 or not re.search(r"(付|繳)(清|完)|尾款|(沒|還要|還沒|還差).{0,4}(付|繳)|(付|繳)了(多少|沒|嗎)", user) or re.search(r"機票|車票|總共", user) or not inside.ready(db):
+        return None
+    hit = []
+    for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件'"):
+        t = no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 6", (f["id"],))))[0]
+        if re.search(r"訂房|入住|訂位|訂金", t) and re.search(m[1] if m[1] not in ("訂房", "住宿") else r"訂房|入住", f["name"] + t):
+            hit.append((dict(f), t))
+    stem = lambda f: re.sub(r"民宿|飯店|旅館|訂房|餐廳|訂位|確認單?|[^\u4e00-\u9fff]", "", os.path.splitext(f["name"])[0])
+    if near := [x for x in hit if len(stem(x[0])) > 1 and stem(x[0]) in user]:
+        hit = near
+    if len(hit) != 1 or len(tot := _total(hit[0][1])) != 1:
+        return None
+    (f, t), n = hit[0], tot.pop()
+    paid = [int(v.replace(",", "")) for v in re.findall(r"(?:已付|已繳|已刷)[^\d\n，,]{0,6}" + _MONEY, t)]
+    if re.search(r"(已|全額)付清", t) or len(paid) == 1 and paid[0] >= n:
+        say = f"付清了，總共 {n:,} 元。"
+    elif len(paid) == 1:
+        say = f"還沒付清。總共 {n:,} 元，已經付了 {paid[0]:,} 元，還差 {n - paid[0]:,} 元。"
+    else:
+        say = f"單子上寫總共 {n:,} 元，沒有寫付了多少。"
+    return say + f"\n這是照「{f['name']}」寫的；之後如果又付過，單子上看不出來。", [_card([f])]
+
+
 def cost(db, user, today=None):
     """「這趟機票加飯店總共多少？還要付飯店多少？」：各一份、各有一個總價時由程式加。有好幾份就不猜是哪一趟。"""
     today = today or dt.date.today()
@@ -117,12 +154,7 @@ def cost(db, user, today=None):
     if len(a) != 1 or len(b) != 1:
         return None
     num = lambda x: int(x.replace(",", ""))
-    whole = lambda t: {num(x) for x in re.findall(r"(?:票價合計|總價|總金額|總計|合計|房價合計)[^\d\n，,]{0,6}" + _MONEY, t)}
-    ta, tb = whole(a[0][1]), whole(b[0][1])
-    if not tb and len(one := set(re.findall(r"(?:一晚|每晚|房價)[^\d\n，,]{0,6}" + _MONEY, b[0][1]))) == 1:       # 只寫一晚多少，晚數由入住、退房算
-        io = [dt.date(int(y), int(m), int(d)) for w in ("入住", "退房") if (k := re.search(w + r"\D{0,6}" + _DAY.pattern, b[0][1])) for y, m, d in [k.groups()]]
-        if len(io) == 2 and 0 < (io[1] - io[0]).days < 60:
-            tb = {num(one.pop()) * (io[1] - io[0]).days}
+    ta, tb = _total(a[0][1]), _total(b[0][1])
     if len(ta) != 1 or len(tb) != 1:
         return None
     x, y = ta.pop(), tb.pop()

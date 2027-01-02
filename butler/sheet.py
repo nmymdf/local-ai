@@ -259,6 +259,17 @@ def where(t, column, op, value="") -> T:
     return t.take(ids)
 
 
+def _percent(t, j, f) -> bool:
+    """「利率（%）」寫 1.7，拿去乘本金時要當成百分之 1.7。算式裡自己已經除以 100 的就不動。"""
+    if re.search(r"100|0\.01|%|％", f) or not re.search(r"[*/×÷xX]", f):
+        return False
+    vs = [str(r[j]) for r in t.rows if str(r[j] if r[j] is not None else "").strip()]
+    if any(re.search(r"%|％", v) for v in vs) or re.search(r"%|％|百分比", str(t.cols[j])):
+        return True
+    ns = [n for v in vs if (n := num(v)) is not None]
+    return bool(re.search(r"(利|稅|費|折扣|報酬|殖利|成長|獲利)率$", re.sub(r"[（(].*", "", str(t.cols[j])).strip())) and bool(ns) and max(ns) >= 0.3
+
+
 def add(t, name, formula) -> T:
     """「數量*單價」→ 新的一欄。算不出來的格子留空，並且說有幾格。"""
     from .tools import calc
@@ -276,9 +287,9 @@ def add(t, name, formula) -> T:
         j = t.col(w)
         f = f.replace(w, f"\x00{len(use)}\x01")
         use.append(j)
-    out, bad = [], 0
+    out, bad, pct = [], 0, {j for j in use if _percent(t, j, re.sub("\x00\\d+\x01", "欄", f))}
     for r in t.rows:
-        v = [num(r[j]) for j in use]
+        v = [n / 100 if j in pct and (n := num(r[j])) is not None else num(r[j]) for j in use]
         try:
             if None in v:
                 raise ValueError
