@@ -138,7 +138,7 @@ class Lead:
     """一次只說一件。做完、跳過、明天再做，都接得下去。"""
 
     def __init__(self, db):
-        self.db, self.items, self.at, self.fresh, self.offered, self.did = db, [], 0, False, False, 0
+        self.db, self.items, self.at, self.fresh, self.offered, self.did, self.idle = db, [], 0, False, False, 0, False
 
     def offer(self, now=None) -> str:
         """早安之後：事情有兩件以上，問他要不要一件一件做。"""
@@ -151,7 +151,10 @@ class Lead:
         now = now or dt.datetime.now()
         s = re.sub(r"[。！!？?~～ ]+$", "", user.strip())
         active, offered, self.offered = self.fresh, self.offered, False
-        self.fresh = False
+        self.fresh, idle, self.idle = False, self.idle, False
+        if idle and _NEXT.fullmatch(s):                        # 剛說沒事了，他又問「下一步呢」
+            self.idle = True
+            return "真的沒有別的了，今天可以輕鬆一點。", [], ""
         if offered and _YES.fullmatch(s):
             return self._say(now)
         if len(s) <= 30 and _ASK.fullmatch(s):
@@ -189,6 +192,7 @@ class Lead:
     def _say(self, now, first=False):
         left = self.items[self.at:]
         if not left:
+            self.idle = True
             return ("我看過行事曆、待辦、信和文件，現在沒有急著要做的事。可以休息，或做一件你自己想做的。" if first else f"{'都做完了，' + ('今天辛苦了。' if self.did else '') if self.did else '沒有別的了。'}要記什麼、要找什麼，再跟我說。"), [], ""
         x, n = left[0], len(left) - 1
         self.fresh = True

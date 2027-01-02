@@ -60,3 +60,6 @@ def test_what_he_put_off_is_not_asked_again():
     from butler import lead
     g = {x["what"]: x for x in lead.gather(db)}; assert "換浴室燈泡" not in g and "整理護照影本" in g, list(g)
     c = next(x for k, x in g.items() if k.startswith("汽車保單")); assert c["offer"] == "" and "已經設好" in c["why"]
+
+
+def test_nothing_left(): a = Agent(know.empty(), E()); a.ask("我現在該做什麼"); assert "沒有別的了" in a.ask("下一步呢"); a.ask("今天好冷"); assert "沒有別的了" not in a.ask("下一步呢")
