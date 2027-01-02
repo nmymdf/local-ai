@@ -118,6 +118,8 @@ class Clinic:
         if not vs:
             return None
         named, mine = self._pick(t, vs)
+        if not sick and last and not next((w for w in _KIN if w in t), ""):          # 剛講媽媽的骨科，接著問「要帶什麼」：還是在講媽媽的
+            mine = [v for v in vs if v["file"]["id"] in last]
         use = named or [v for v in mine if last and v["file"]["id"] in last] or mine
         if not use:
             return None
@@ -137,6 +139,11 @@ class Clinic:
             if not stop:
                 return f"單子上寫{kind}前 {v['fast'][0]} 小時不要吃東西，可是沒寫幾點{kind}，我算不出來。打電話問一下醫院比較準。", self._card([v]), [v]
             return f"{_clock(stop, today)}以後就不要再吃東西了" + (f"，{v['fast'][1]}" if v["fast"][1] else "") + f"。\n因為 {nice(b.date(), today)}{_say(b.time())}要{kind}，單子上寫要空 {v['fast'][0]} 小時。早餐等{kind}完再吃；平常早上要吃的藥，先問醫院那天要不要照吃。\n要的話，跟我說「前一天晚上提醒我」。", self._card([v]), [v]
+        if re.search(r"(帶|準備)(些|點)?(什麼|哪些)|什麼.{0,3}要帶", t) and not re.search(r"順序|排一下", t):
+            hit = [v for v in use if v["bring"]]
+            if not hit:
+                return None
+            return "\n".join(f"{_name(v)}（{_when(v, today)}）要帶：{v['bring']}。" for v in hit[:4]) + ("" if any("健保" in v["bring"] for v in hit) else "\n單子上沒特別寫，不過健保卡也要記得帶。"), self._card(hit[:4]), hit[:4]
         if re.search(r"開車|騎車", t):
             hit = [(v, c) for v in use for c in v["care"] if re.search(r"開車|騎車|看不清楚|散瞳", c)]
             if not hit:

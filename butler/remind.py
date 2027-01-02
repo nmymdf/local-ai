@@ -19,6 +19,7 @@ def every_name(x) -> str:
 
 
 AHEAD = {"準時": 0, "10 分鐘前": 10, "30 分鐘前": 30, "1 小時前": 60, "前一天": 1440, "3 天前": 4320, "一週前": 10080, "兩週前": 20160, "一個月前": 43200, "兩個月前": 86400}
+_AT = re.compile(r"(當天|前一天|3 天前|一週前|兩週前|一個月前|兩個月前) (\d\d:\d\d)")
 NINE = "09:00"                       # 沒寫幾點的事，早上九點說
 ASK = re.compile(r"提醒(我|一下)|(叫|喊)我(起床|吃藥|出門|關|去|要|回|打|看|做|一聲|一下)|(設|定)(一?個)?鬧鐘|別讓我忘")
 _NOT = re.compile(r"(怎麼|如何|為什麼|不要|不用|別|取消|有沒有|哪些|什麼).{0,6}(提醒|鬧鐘)|提醒.{0,6}(哪些|什麼時候|有哪|取消|刪)|剛才提醒|謝謝|提醒我(自己|什麼)")
@@ -63,6 +64,10 @@ def parse(user, now=None):
     if not ASK.search(user) or _NOT.search(user):
         return None
     t, used, every, day, guess = user, [], "", None, ""
+    if (m := re.search(r"(大年)?(除夕|初一|元宵|端午|七夕|中元|中秋|重陽|元旦|聖誕|母親節|父親節)(節)?(那一?天|當天)?", user)) and not re.search(r"每|前|\d\s*月", user):       # 「除夕那天早上提醒我去拿年菜」
+        from .everyday import feast
+        if got := feast(m[0].replace("大年", "").replace("初一", "大年初一"), now.date()):
+            user = t = user.replace(m[0], f"{got[1].year}年{got[1].month}月{got[1].day}日", 1)
     if m := re.search(rf"({_NUM})\s*個半\s*(小時|鐘頭)\s*(之後|以後|後)", t):       # 一個半小時後
         return _done(user, [m[0]], now + dt.timedelta(minutes=int(_cn(m[1]) * 60 + 30)), "", "")
     if m := re.search(rf"({_NUM})\s*個?\s*(分鐘|分|小時|鐘頭|天|星期|禮拜|週)(半)?\s*(之後|以後|後)", t):
@@ -170,6 +175,8 @@ def _done(user, used, at, every, guess, first=0):
     t = re.sub(r"(幫我)?(記住|記得|記下來|記一下)|每年|每個?月|每天(?=$|，)", "", t)
     t = re.sub(r"[，,、。\s]+(?=[，,、。\s]|$)|^[，,、。\s]+", "", re.sub(r"\s+", "", t))
     t = re.sub(r"(是|在|到)(?=[，,、。]|$)", "", t).strip("，,。！!？?、的要在 ")
+    if "你沒說幾點" in guess and len(x := re.sub(r"^(早上|上午|中午|下午|晚上)(?=.{2})", "", t)) < len(t):       # 「除夕那天早上提醒我去拿年菜」：早上已經算進時間了
+        t = x
     title = scrub(t)[0][:60] or "時間到了"
     return {"at": at, "every": every, "title": title, "guess": guess, "first": first or at.day}
 
@@ -354,6 +361,8 @@ def add(db, r, now=None) -> int:
 
 def _when(e, d) -> dt.datetime:
     """哪一天的那一次，什麼時候要說。"""
+    if m := _AT.fullmatch(e["remind"] or ""):                     # 「當天 08:00」「前一天 20:00」：他指定幾點
+        return dt.datetime.combine(d - dt.timedelta(days=AHEAD.get(m[1], 0) // 1440), dt.time.fromisoformat(m[2]))
     return dt.datetime.combine(d, dt.time.fromisoformat(e["time"] or NINE)) - dt.timedelta(minutes=AHEAD.get(e["remind"], 0))
 
 
@@ -472,7 +481,7 @@ class Talk:
             return "好，從行事曆拿掉了。", []
         if self.last and (got := self._follow(user, now or dt.datetime.now(), drop)):
             return got
-        if half and len(user) <= 16 and not re.search(r"你|嗎|呢|[？?]", user) and (clock(user) or span(user, (now or dt.datetime.now()).date()) or re.search(r"\d+\s*[月號日/]|[分時]鐘?後", user)) and not ASK.search(user):
+        if half and len(user) <= 16 and not re.search(r"^改|你|嗎|呢|[？?]", user) and (clock(user) or span(user, (now or dt.datetime.now()).date()) or re.search(r"\d+\s*[月號日/]|[分時]鐘?後", user)) and not ASK.search(user):
             user = user.strip("。！! ") + half                         # 「提醒我繳錢」→「什麼時候？」→「明天早上八點」
         if self.last and (m := _FIX.match(user)) and len(user) <= 24 and not re.search(r"[？?嗎]", user) and (len(_strip(_rest(user[m.end():]))) < 2 or not re.match(r"是|改$", m[m.lastindex or 0] or "")) and (clock(user) or span(user)):
             return self._change(user[m.end():], now)
@@ -523,6 +532,18 @@ class Talk:
         if re.fullmatch(r"(.{1,10}[，, ])?(那|就|先|幫我)*(取消|不去了|拿掉|刪掉|不用了)(好了|吧|掉|它)*[。！! ]*", user) and not re.search(r"提醒|鬧鐘", user):
             self.drop = [e["id"]]
             return f"要把{self._row(e)}從行事曆拿掉嗎？說「對」我就拿掉。", []
+        m = re.fullmatch(r"(不對|不是|喔|那|還是)*[，, ]*(改成|改到|改為|改在|換成)?(?P<d>當天|那天|前一天|前一晚|前晚)的?(?P<t>.{2,8}?)(就好|好了|再)?(提醒我?|叫我)?(就好|好了|吧)*[。！! ]*", user)       # 「改成當天早上八點」：改的是什麼時候說，不是那件事的時間
+        if m and (c := clock(("晚上" if m["d"] in ("前一晚", "前晚") and not _PART.search(m["t"]) else "") + m["t"])) and e["remind"]:
+            new = {**e, "remind": f"{'當天' if m['d'] in ('當天', '那天') else '前一天'} {c[0]:02d}:{c[1]:02d}"}
+            d = dt.date.fromisoformat(shown(e))
+            at, start = _when(new, d), dt.datetime.combine(d, dt.time.fromisoformat(e["time"])) if e["time"] else None
+            if at <= now:
+                return f"{nice(at.date(), now.date())} {_say(at.time())}已經過了，要改成什麼時候？", []
+            if start and at > start:
+                return f"那件事是 {_say(start.time()).strip()}，{_say(at.time()).strip()}才提醒就來不及了。要改成幾點？", []
+            self.db.run("UPDATE events SET remind=? WHERE id=?", (new["remind"], e["id"]))
+            fresh(self.db, e["id"])
+            return f"改好了，{nice(at.date(), now.date())}{_say(at.time())}提醒你「{e['title']}」" + (f"（{_say(start.time()).strip()}的）" if start else "") + "。", card()
         keep, alone = _KEEP.match(user), _ALONE.search(user)
         if alone and re.search(r"[跟和][^，,。]{1,8}?(?=去|吃|喝|看|打|聊|逛|爬|見)", e["title"]):
             title = re.sub(r"[跟和][^，,。]{1,8}?(?:去)?(?=吃|喝|看|打|聊|逛|爬|見|去)", "自己去", e["title"], count=1).replace("去去", "去")

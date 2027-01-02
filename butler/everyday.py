@@ -233,6 +233,16 @@ def _festival(user, today):
     """「距離過年還有幾天」「中秋節是哪一天」。"""
     if len(user) > 24 or not re.search(r"幾天|多久|哪一?天|幾號|什麼時候|幾月", user) or re.search(r"放假|連假|放幾天|車票|訂|買|吃|去", user):
         return None
+    got = feast(user, today)
+    if not got:
+        return None
+    name, d = got
+    n = (d - today).days
+    return f"今天就是{name}。" if not n else f"{name}是 {d.year} 年 {d.month} 月 {d.day} 日（週{'一二三四五六日'[d.weekday()]}），還有 {n} 天。"
+
+
+def feast(user, today):
+    """句子裡說的節日，下一次是哪一天：(名稱, 日期)。"""
     y = today.year
     sunday = lambda y: dt.date(y, 5, 1) + dt.timedelta(days=(6 - dt.date(y, 5, 1).weekday()) % 7 + 7)
     for rx, name, f in ((r"除夕", "除夕", lambda y: solar(y, 1, 1) - dt.timedelta(days=1)), (r"過年|春節|大年初一|農曆年", "農曆新年（大年初一）", lambda y: solar(y, 1, 1)), (r"元宵", "元宵節", lambda y: solar(y, 1, 15)), (r"端午", "端午節", lambda y: solar(y, 5, 5)),
@@ -240,8 +250,7 @@ def _festival(user, today):
                         (r"聖誕", "聖誕節", lambda y: dt.date(y, 12, 25)), (r"母親節", "母親節", sunday), (r"父親節", "父親節", lambda y: dt.date(y, 8, 8)), (r"(?<![\d])(國慶|雙十)", "國慶日", lambda y: dt.date(y, 10, 10))):
         if re.search(rx, user):
             d = next((x for k in (y - 1, y, y + 1, y + 2) if (x := f(k)) and x >= today), None)
-            n = (d - today).days if d else 0
-            return d and (f"今天就是{name}。" if not n else f"{name}是 {d.year} 年 {d.month} 月 {d.day} 日（週{'一二三四五六日'[d.weekday()]}），還有 {n} 天。")
+            return (name, d) if d else None
     return None
 
 

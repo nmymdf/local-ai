@@ -331,6 +331,10 @@ class Agent:
         if not self.scene and (msg := care.sure_win(clean)):
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and (msg := self._when_due(clean, on_card)):
+            self.looked = 6
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and (msg := self._bill_total(clean)):
             on_text(msg)
             return self._finish(clean, msg)
@@ -566,9 +570,10 @@ class Agent:
             return self._finish(clean, msg)
         if not self.engine and not job and not self.scene and (when := think.asks_ahead(clean)) and think.only_agenda(clean):       # 沒裝 AI 也答得出「後天有什麼事」
             found, more = think.look_around(self.db, *when[:2])
-            for c in more:
+            text, extra = think.ahead_said(self.db, found, when, clean)
+            text = scrub(text)[0]
+            for c in more + extra:
                 on_card(c)
-            text = scrub(think.report(found, when[2], clean))[0]
             on_text(text)
             return self._finish(clean, text)
         if not self.engine:
@@ -874,13 +879,39 @@ class Agent:
         on_card({"type": "files", "title": "存好了", "total": 1, "bytes": p.stat().st_size, "rows": [{"name": p.name, "folder": str(p.parent), "root": str(p.parent.parent), "path": str(p), "taken": None, "important": "", "size": p.stat().st_size}]})
         return f"存好了：「{p.name}」，{hands.place(p.parent)}。" + more + hands.why_there(p.parent)
 
-    def _bill_total(self, user) -> str:
-        """剛說完手機帳單，接著問「一共多少錢」：單子上的合計照抄。"""
-        if not re.fullmatch(r"(那|喔|好)?[，, ]*(跟我說|告訴我)?(一下)?(這張|那張|它)?(一共|總共|合計|全部|要繳|應繳|要付)+(是)?多少(錢)?(呢|啊)?[？?。！! ]*", user) or len(fs := self._last_files()) != 1 or not fs[0].get("id") or not inside.ready(self.db):
+    def _when_due(self, user, on_card) -> str:
+        """剛說完學費多少，接著問「什麼時候要繳」：單子上的期限照抄，順便說還有幾天。"""
+        if not re.fullmatch(r"(那|喔|好|所以)?[，, ]*(最晚|最慢)?(什麼時候|哪一?天|何時|幾號)(以?前)?(要|得|該)?(去)?(繳|付)(錢|費|清|掉|完)?(呢|啊)?[？?。 ]*|(那|所以)?(繳費|繳款)?(期限|截止日)(是)?(什麼時候|哪一?天|何時|幾號|到哪天)[？?。 ]*", user):
             return ""
-        t = scrub(no_orders("\n".join(r["text"] for r in self.db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 4", (fs[0]["id"],))))[0])[0]
-        got = {x for x in re.findall(r"(?:應繳總?金額|本期應繳|應付總?金額|合計|總計|總金額|總價)[^\d\n，,]{0,6}(\d{1,3}(?:,\d{3})+|\d+)\s*元", t)}
-        return f"「{fs[0]['name']}」上寫的合計是 {int(got.pop().replace(',', '')):,} 元。" if len(got) == 1 else ""
+        ids, today = {f.get("id") for f in self._last_files()}, dt.date.today()
+        due = [x for x in expiry.found(self.db) if x["file"]["id"] in ids and re.search(r"繳|付款|期限", x["line"])] if len(ids) == 1 else []
+        if len({x["day"] for x in due}) != 1:
+            return ""
+        d, f = due[0]["day"], due[0]["file"]
+        n = (d - today).days
+        on_card({"type": "files", "total": 1, "bytes": f["size"], "rows": [dict(f)]})
+        return f"最晚 {think.nice(d)}，" + (f"還有 {n} 天" if n > 0 else "就是今天" if not n else f"已經過了 {-n} 天，趕快看一下有沒有繳過") + f"。照「{f['name']}」寫的。" + ("要提醒的話，跟我說「提前三天提醒我」。" if n > 3 else "")
+
+    def _bill_total(self, user) -> str:
+        """剛說完手機帳單，接著問「一共多少錢」：單子上的合計照抄；剛列了好幾張，就一張一張抄出來再加。"""
+        if not re.fullmatch(r"(那|喔|好)?[，, ]*(跟我說|告訴我)?(一下)?(這(幾|兩|三|些)?張|那(幾|兩|三|些)?張|它)?(一共|總共|合計|全部|加起來|要繳|應繳|要付|要準備)+(是)?多少(錢)?(呢|啊|才夠)?[？?。！! ]*", user):
+            return ""
+        fs = list({f["id"]: f for c in self._before[2] if c["type"] == "files" for f in c["rows"] if f.get("id")}.values())
+        if not fs or len(fs) > 8:
+            return ""
+        rows, miss = [], []
+        for f in fs:
+            t = scrub(no_orders("\n".join(r["text"] for r in self.db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 4", (f["id"],))))[0])[0]
+            got = {int(x.replace(",", "")) for x in re.findall(r"(?<!最低)(?:應繳總?[金稅]?額|應納稅額|應付總?金額|合計|總計|總金額|總價)[^\d\n，,]{0,6}(\d{1,3}(?:,\d{3})+|\d+)\s*元", t)}
+            if len(fs) > 1 and "元" not in t:               # 看診單這種本來就沒有錢的，不用提
+                continue
+            (rows if len(got) == 1 else miss).append((f["name"], got.pop() if len(got) == 1 else 0))
+        if not rows or len(fs) == 1 and miss:
+            return ""
+        if len(fs) == 1:
+            return f"「{rows[0][0]}」上寫的合計是 {rows[0][1]:,} 元。"
+        out = f"一共 {sum(n for _, n in rows):,} 元：\n" + "\n".join(f"・{os.path.splitext(a)[0]}　{n:,} 元" for a, n in rows)
+        return out + (f"\n「{'」「'.join(a for a, _ in miss)}」上面沒有寫清楚一個總額，沒有算進去。" if miss else "") + "\n金額是照單子上寫的，繳之前對一下原本的。"
 
     def _due_of(self, user, on_card) -> str:
         """「幫我把手機帳單的繳費期限記起來」「電費到期前提醒我」：日子照帳單上寫的，由程式記。"""
@@ -901,10 +932,17 @@ class Agent:
 
     def _remind_that(self, user, on_card) -> str:
         """「我什麼時候要回診？」答完之後說「提前一天提醒我」：就是剛剛那一天，不用再問一次。"""
+        user = re.sub(r"^(那|這)(一?天|時候?)我?[^，,]{0,8}(不在|沒空|有事|要出門|出國)[^，,]{0,4}[，,]\s*", "", user)           # 「那天我不在，提前三天提醒我」
         pay = re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我|到時候?|要)*(記得|記住|提醒我?|叫我)(要|去|到時候?)*(繳|付)(錢|費|掉|清|帳單|電費|水費)?(喔|吧|一下)?[。！! ]*", user)       # 看完帳單說「幫我記得去繳」
         if len(self.history) < 2 or not pay and not re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(在)?((提前|提早|前)?\s*(半|[一二兩三四五六七八九十\d]+)\s*個?\s*(天|日|週|周|星期|禮拜|月)(前|之前|以前)?(的時候)?|到時候?|那天|那時候?|時間到了?)(再|要|記得)?(提醒我|叫我|跟我說)(一下)?[。！! ]*", user):
             return ""
         q, a = self.history[-2]["content"], self.history[-1]["content"]
+        for k in range(4, min(len(self.history), 8) + 1, 2):           # 中間又問了一句「要帶什麼」，說的還是前面那一天
+            side = re.search(r"什麼(?!時候)|怎麼|誰|哪[裡邊些個]|多少|嗎", q) and not re.search(r"取消|報名|繳|申請|退|領|截止|期限|最晚", q)
+            if pay or think.one_day(a) and not side:
+                break
+            if (x := self.history[-k + 1]["content"]) and think.one_day(x):
+                q, a = self.history[-k]["content"], x
         if pay:
             ids = {f.get("id") for f in self._last_files()}
             due = [x for x in expiry.found(self.db) if x["file"]["id"] in ids and x["day"] >= dt.date.today() and re.search(r"繳|付款|期限", x["line"])]
@@ -919,8 +957,10 @@ class Agent:
         late = re.search(r"最晚[^\n]*", a)              # 有好幾個日期時，要記的是「最晚哪一天」那個
         got = late and think.one_day(late[0]) or think.one_day(a) or think.one_day(re.sub(r"(今天|現在|你現在)是?[^。，,]*[。，,]", "", a), dt.date.today() + dt.timedelta(days=1))
         if re.search(r"取消|報名|繳|申請|退|領|截止|期限|最晚", q) and (m := re.search(r"(取消|報名|繳費?|申請|退貨|退款|退票|領取?|截止)", q)):       # 「飯店還可以取消嗎？最晚哪一天？」
-            thing = re.match(r"(?:請問|那|我們?的?)?([\u4e00-\u9fff]{2,6}?)(?:還|可以|能|要|什麼|最晚|的|何時|取消|報名|繳)", q)
-            q = (thing[1] if thing else "") + m[1] + "期限"
+            act = m[1]
+            thing = re.match(r"(?:請問|那|我們?的?)?([\u4e00-\u9fff]{2,6}?)(?:還|可以|能|要|什麼|最晚|的|何時|取消|報名|繳)", re.sub(r"什麼時候|哪一?天", "", q))
+            name = os.path.splitext(f[0]["name"])[0] if (f := self._last_files()) else ""
+            q = (thing[1] if thing else re.sub(r"[\s　]*(本期|這期|上期|帳單|繳費單|通知單)", "", name)[:10]) + ("繳費" if act == "繳" else act) + "期限"
         if late and "房東" in a and re.search(r"房東|退租|不續", q):
             q = "跟房東說不續租"
         what = re.sub(r"^(請問|那|對了)|我們?的?|什麼時候|哪一?天|何時|幾月幾號|幾號|幾點|下次|下一次|要|是|該|會|[？?。，, ]", "", q)
@@ -941,6 +981,7 @@ class Agent:
             self.db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,?,?,'',?,'',?)", (day.isoformat(), time, title, w, dt.datetime.now().strftime(remind.F)))
         row = self.db.one("SELECT * FROM events WHERE day=? AND title=?", (day.isoformat(), title))
         on_card({"type": "events", "rows": [dict(row)], "added": True})
+        self.reminds.last = row["id"]                     # 接著說「改成當天早上八點」，改的就是這一筆
         return f"好，{think.nice(day)}{(' ' + time) if time else ''}「{title}」，{w}提醒你，也記到行事曆了。日期是照剛剛查到的，請對一下。"
 
     def _add_shown(self, user) -> str:
@@ -1025,10 +1066,11 @@ class Agent:
             on_step("看行事曆、信和文件")
             found, more = think.look_around(self.db, *when[:2])
             if think.only_agenda(user) and not form:              # 單純問有什麼事：由程式回答，不會把日子弄混，也不用等
-                for c in more:
+                text, extra = think.ahead_said(self.db, found, when, user)
+                text = scrub(text)[0]
+                for c in more + extra:
                     on_card(c)
                 self.looked = 6
-                text = scrub(think.report(found, when[2], user))[0]
                 on_text(text)
                 return text
             data, how = found, "（清單程式會列在你的話後面，你不要逐件重複。只用一到三句，回答他問的、還有跟他的打算有沒有撞到。）"
@@ -1420,7 +1462,7 @@ class Agent:
 
     def _look_hint(self, user, worry):
         self._hint, self._docs = "", not worry and inside.ready(self.db)
-        self._asking = bool(re.search(r"多少|幾|什麼|哪|誰|怎麼|嗎|有沒有|是不是|何時|[？?]|\b(what|when|where|who|how|which)\b", user, re.I))
+        self._asking = bool(re.search(r"了沒有?[？?啊呢 ]*$|多少|幾|什麼|哪|誰|怎麼|嗎|有沒有|是不是|何時|[？?]|\b(what|when|where|who|how|which)\b", user, re.I))
         if not worry and re.search(r"多少|幾|什麼|哪|誰|怎麼|嗎|有沒有|是不是|何時|[？?]|查|找|\b(what|when|where|who|how|which)\b", user, re.I) and (ws := inside.mentioned(self.db, user)):
             self._hint = "\n\n（提示：這台電腦的文件裡有寫到「" + "」「".join(ws) + "」。如果跟問題有關，先用 search_inside 翻過再回答，不要憑印象。）"
         self._mail = not worry and bool(re.search(r"(?<![相自迷誠威守通電中微書])信(?![用任心念義仰託徒號])|郵件|e-?mail|寄來|\bmail|帳單|要繳|繳費|繳款", user, re.I)) and not re.search(r"寫.{0,8}信(?!.{0,6}(寫|說|講)?什麼)", user) and self.db.one("SELECT 1 FROM boxes") is not None

@@ -75,7 +75,7 @@ def _doc_dues(db, a, b, today):
                 f = db.one("SELECT * FROM files WHERE id=? AND locked=''", (r["file"],))
                 year = re.match(r"(民國\s*)?\d{2,4}\s*[年/.\-]\s*\d{1,2}\s*[月/.\-]\s*\d{1,2}\s*日?", t[p:])[0]
                 a0, b0 = min(p, m.start()), max(p, m.end())          # 只拿寫期限的那一行，不要把別行帶進來
-                a1, b1 = t.rfind("\n", 0, a0) + 1, t.find("\n", b0)
+                a1, b1 = t.rfind("\n", 0, a0) + 1, (t + "\n").find("\n", b0)
                 s = re.sub(r"\s+", " ", t[max(a1, a0 - 16):b1 if 0 <= b1 < b0 + 30 else b0 + 12]).replace(re.sub(r"\s+", " ", year), "").strip(" ：:，,。")
                 s = f"{os.path.splitext(f['name'])[0][:24]}：{s or '期限'}" if f else s
                 if f and (d, f["id"]) not in seen:               # 同一行旁邊有兩個「到期」字樣，同一件事只說一次
@@ -188,6 +188,20 @@ def report(found, label, user="") -> str:
     if busy := [d for d, x in days.items() if len(x) > 1][:2]:
         out += "還有，" + "、".join(f"{d}有 {len(days[d])} 件" for d in busy) + "，時間要排開。"
     return out + "\n\n" + listed({"要顧的事": facts}) + ("\n" + tail if tail else "")
+
+
+def ahead_said(db, found, when, user, today=None) -> tuple[str, list]:
+    """report 再多看一步：這星期沒有要繳的，可是下週三就有一張，要順便說，不要只回一句「沒有」。回傳（要說的話, 多出來的卡片）。"""
+    today, out = today or dt.date.today(), report(found, when[2], user)
+    b, pay = when[1], bool(re.search(r"帳單|繳|到期|過期|期限|費用", user))
+    end = today + dt.timedelta(days=30)
+    if not (today <= b <= today + dt.timedelta(days=14)) or any(f["期限"] or not pay for f in found["要顧的事"] if isinstance(f, dict)):
+        return out, []
+    more, cards = look_around(db, b + dt.timedelta(days=1), end, today)
+    fs = [f for f in more["要顧的事"] if isinstance(f, dict) and (f["期限"] or not pay)]
+    if not fs:
+        return out, []
+    return out + f"\n\n之後一個月內有 {len(fs)} 件，先跟你說：\n" + listed({"要顧的事": fs[:6]}) + (f"\n還有 {len(fs) - 6} 件" if len(fs) > 6 else ""), cards
 
 
 _WHERE = r"(雲端|網路|上網|網站|外面|外流|別人|別的地方|公司|伺服器|微軟|google|onedrive|dropbox|icloud|claude|chatgpt|gemini|openai|line|臉書|facebook|fb|whatsapp|telegram|微信)"
@@ -640,7 +654,7 @@ def values(text) -> dict:
             n = 30 if x == "半" else int(_cn(x) or 0) if x else 0
             times.add((int(h) % 12, n))
     take(r"(?<!\d)(?P<h>[01]?\d|2[0-4]):(?P<n>[0-5]\d)(?::\d\d)?(?!\d)", clock)
-    take(r"(?<![第說有這講下那給前後共列\d])(?P<h>[01]?\d|2[0-4]|十[一二]?|[一二兩三四五六七八九])\s*點(?!心|子|名|餐|頭|選|擊|開|進|數|[一二三四五六七八九]*[、：]|出)\s*(?:(?P<n>半|[0-5]?\d(?=分)|[一二三四五]?十[一二三四五六七八九]?(?=分)))?分?", clock)
+    take(r"(?<![第說有這講下那給前後共列\d])(?P<h>[01]?\d|2[0-4]|十[一二]?|[一二兩三四五六七八九])\s*點(?!心|子|名|餐|頭|選|擊|開|進|數|[一二三四五六七八九]*[、：]|出)\s*(?:(?P<n>半|[0-5]?\d(?=\s*分)|[一二三四五]?十[一二三四五六七八九]?(?=分)))?分?", clock)
 
     def num(m):
         a, b, c = m["a"], m["w"], m["r"]

@@ -181,7 +181,7 @@ def told(user) -> str:
     """「我要出國五天，出門前家裡要檢查什麼？」：單純問有哪些的，直接給清單，不用等模型。有別的要求（做成表格、幾歲的人、比較）就不接。"""
     if len(user) <= 32 and re.search(r"(紙本|洗出來|沖洗|相簿|舊|老).{0,8}(照片|相片)", user) and re.search(r"(怎麼|如何|要怎樣).{0,10}(變成|轉成|轉|存|掃|放|弄).{0,8}(電腦|檔案?|數位|硬碟|掃描)|怎麼(掃|數位化)", user) and "寫" not in user:
         return PAPER
-    if len(user) > 32 or not re.search(r"(什麼|哪些)(東西|事情?)?(呢|啊)?[？?。 ]*$", user) or re.search(r"為什麼|表格|excel|word|存成|比較|孫|媽|爸|太太|狗|貓|寫", user, re.I):
+    if len(user) > 32 or not re.search(r"(什麼|哪些)(東西|事情?)?(呢|啊)?[？?。 ]*$", user) or re.search(r"哪一?天|什麼時候|幾點|幾號|為什麼|表格|excel|word|存成|比較|孫|媽|爸|太太|狗|貓|寫", user, re.I):
         return ""
     got = next(((n, pts) for n, rx, pts in _L if rx.search(user)), None)
     if not got:

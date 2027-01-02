@@ -194,3 +194,63 @@ def test_windows_how_to():
     for t, w in {"電腦的字太小了怎麼放大？": "縮放", "我的電腦變很慢怎麼辦？": "重新開機", "怎麼把手機的照片弄到電腦裡？": "DCIM", "我不小心把檔案刪掉了，救得回來嗎？": "資源回收筒", "密碼太多記不住，可以請你幫我記嗎？": "不要交給我記", "複製貼上要按什麼？": "Ctrl＋V", "怎麼截圖": "Shift＋S", "影片沒聲音怎麼辦": "喇叭"}.items():
         assert w in pc.hear(t) and "Mac" not in pc.hear(t), t
     for t in ("照片裡的字太小可以放大嗎", "孫子的字太小怎麼辦", "公車開得很慢", "手機要買哪一支？", "把這個檔案複製到 D 槽", "我的檔案不見了，放在哪裡？", "幫我把首爾的照片縮小", "最近吃飯吃得很慢", "幫我寫一段怎麼截圖的說明"): assert not pc.hear(t), t
+
+
+# ---------------------------------------------------------------- 第六批（tests/ai/day6.py）：家裡的單子、過年、接著說
+def _desk(tmp_path, files, *chat):
+    db = _home(tmp_path, **files)
+    return db, Agent(db, Script(*chat))
+
+
+def zh(n):
+    d = dt.date.today() + dt.timedelta(days=n)
+    return f"{d.year} 年 {d.month} 月 {d.day} 日"
+
+
+def test_time_with_spaces_keeps_its_minutes():
+    from butler import think
+    assert think.values("早上 10 點 30 分")["times"] == {(10, 30)}
+
+
+@pytest.mark.parametrize("t,day,title", [("除夕那天早上提醒我去拿年菜", "2027-02-05", "去拿年菜"), ("中秋節下午三點提醒我烤肉", "2027-09-15", "烤肉"), ("大年初一早上八點提醒我打電話拜年", "2027-02-06", "打電話拜年")])
+def test_reminds_on_festivals(t, day, title):
+    r = remind.parse(t, NOW)
+    assert r["at"].date().isoformat() == day and r["title"] == title
+
+
+def test_nothing_this_week_but_tells_what_is_next(tmp_path):
+    from butler import think
+    db, a = _desk(tmp_path, {"瓦斯費": f"瓦斯費繳費通知\n應繳金額 612 元\n繳費期限 {zh(20)}", "信用卡帳單": f"信用卡帳單\n本期應繳總額 18,240 元\n最低應繳金額 1,824 元\n繳款截止日 {zh(22)}"})
+    got = a.ask("這個禮拜有什麼要繳的？")
+    assert "沒有要繳的錢" in got and "瓦斯費" in got and "信用卡帳單" in got
+    got = a.ask("總共要準備多少錢？")
+    assert "18,852 元" in got and "1,824" not in got                 # 最低應繳不可以算進去
+
+
+def test_side_question_does_not_lose_the_day(tmp_path):
+    db, a = _desk(tmp_path, {"媽媽 看診單": f"預約掛號單\n病人：林媽媽\n平安醫院 骨科 王醫師\n看診日期：{zh(9)} 上午 10 點 30 分\n看診號碼：12 號\n請攜帶 X 光片"})
+    assert "10 點 30 分" in a.ask("媽媽什麼時候看醫生？")
+    assert "X 光片" in a.ask("要帶什麼？")
+    a.ask("提前一天提醒我")
+    e = db.one("SELECT * FROM events")
+    assert (e["title"], e["time"], e["remind"]) == ("媽媽看醫生", "10:30", "前一天")
+    assert "早上 8 點提醒你" in a.ask("改成當天早上八點")
+    e = dict(db.one("SELECT * FROM events"))
+    day = dt.date.today() + dt.timedelta(days=9)
+    assert e["time"] == "10:30" and remind._when(e, day) == dt.datetime.combine(day, dt.time(8))
+    assert "來不及" in a.ask("改成當天下午三點")
+    assert len(db.q("SELECT 1 FROM events")) == 1
+
+
+def test_when_to_pay_then_remind(tmp_path):
+    db, a = _desk(tmp_path, {"孫子 學費": f"學費繳費單\n學生：林小寶\n學費 28,500 元\n合計 33,700 元\n繳費期限 {zh(12)}"}, "學費是 28,500 元，照「孫子 學費.txt」寫的。")
+    a.ask("學費多少？")
+    assert "還有 12 天" in a.ask("什麼時候要繳？")
+    a.ask("那天我不在，提前三天提醒我")
+    e = db.one("SELECT * FROM events")
+    assert e["title"] == "孫子學費繳費期限" and e["remind"] == "3 天前"
+
+
+def test_a_notice_at_home_beats_the_general_list():
+    from butler import wisdom
+    assert wisdom.told("停水要先準備什麼？") and not wisdom.told("哪天停水？要先準備什麼？")
