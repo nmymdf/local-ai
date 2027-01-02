@@ -135,3 +135,27 @@ def test_passports_are_compared_with_the_way_home(db, tmp_path):
     p = next((tmp_path / "碟").rglob("護照 林太太.txt")); d = D(22); p.write_text(f"護照\n效期截止日期：{d.year} 年 {d.month} 月 {d.day} 日", encoding="utf-8")
     scan.scan(db, tmp_path / "碟"); inside.build(db); t = trip.passports(db, "護照都還能用嗎")[0]; assert t.startswith("有護照不能用") and "要先換" in t and "日本沒有規定" not in t
     n = "\n（「50」我在資料裡對不到，請自己再核對一次。）"; assert "對不到" not in think.note_still_fits("總共 67,450 元。" + n) and "對不到" in think.note_still_fits("總共 50 元。" + n)
+
+
+def test_passport_that_runs_out_before_he_goes(tmp_path):
+    """護照 6 月 1 日到期、6 月想去日本：不可以說「可以用」。"""
+    import datetime as dt
+    from butler import inside, scan, trip
+    from butler.db import DB
+    r = tmp_path / "碟"; r.mkdir(); d = DB(tmp_path / "x.db"); (r / "護照影本.txt").write_text("中華民國護照\n效期截止日期 2027 年 6 月 1 日", encoding="utf-8"); scan.scan(d, r); inside.build(d); T = dt.date(2027, 1, 2)
+    t = trip.passports(d, "我的護照還能用嗎？六月想去日本", T)[0]; assert t.startswith("有護照不能用") and "要先換" in t and "兩個禮拜" in t and "日本沒有規定" not in t, t
+    t = trip.passports(d, "我的護照還能用嗎？四月想去日本", T)[0]; assert t.startswith("去日本可以用") and "4 月去還有效" in t, t
+    t = trip.passports(d, "護照還能用嗎 明年 1 月要去韓國", T)[0]; assert t.startswith("有護照不能用"), t
+
+
+def test_which_trip_cost_more(tmp_path):
+    from butler import inside, scan, trip
+    from butler.db import DB
+    r = tmp_path / "碟"; d = DB(tmp_path / "x.db")
+    F = {"2019 日本 大阪/住宿.txt": "大阪 難波旅館\n2019 年 4 月 3 日 入住\n2019 年 4 月 7 日 退房\n總金額 32,000 元", "2023 韓國/機票.txt": "台北 - 首爾\n2023 年 10 月 12 日 出發\n2023 年 10 月 16 日 回程\n兩人 21,600 元"}
+    for n, t in F.items(): (r / n).parent.mkdir(parents=True); (r / n).write_text(t, encoding="utf-8")
+    scan.scan(d, r); inside.build(d); t = trip.dearer(d, "跟日本那次比哪次貴？", "我上次去韓國是什麼時候？花多少機票錢？")[0]
+    assert t.startswith("沒辦法直接比") and "住宿 32,000 元" in t and "機票車票 21,600 元" in t, t
+    (r / "2019 日本 大阪/機票.txt").write_text("機票 台北 - 大阪\n2019 年 4 月 3 日\n兩人 24,000 元", encoding="utf-8"); scan.scan(d, r); inside.build(d)
+    t = trip.dearer(d, "日本跟韓國那次比，哪次貴")[0]; assert "只有機票車票兩次都有單子：日本那次比較貴，多 2,400 元" in t, t
+    assert trip.dearer(d, "日本跟韓國比哪個好玩") is None and trip.dearer(d, "這次比上次貴嗎") is None

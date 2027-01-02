@@ -190,12 +190,19 @@ def passports(db, user, today=None):
             files.append((dict(f), max(days), t))
     if len(files) == 1:                                      # 只有一趟才知道他說的是哪一趟
         back, place = files[0][1], files[0][0]["name"] + files[0][2]
+    go = None if back else _going(user, today)
     out, bad, short, old = [], 0, 0, 0
     for x in sorted(got.values(), key=lambda x: x["day"]):
         if x["day"] < today:
             w, old = "已經過期，不能用。如果是換掉的舊護照，就不用管它", old + 1
         elif back and x["day"] < back:
             w, bad = f"你 {back.month} 月 {back.day} 日才回來，那時已經過期，要先換", bad + 1
+        elif go and x["day"] <= go[1]:
+            w, bad = f"你 {go[0].month} 月要去，" + ("那時已經過期" if x["day"] <= go[0] else "那個月中間就過期") + "，要先換", bad + 1
+        elif go:
+            w = f"{go[0].month} 月去還有效"
+            if (x["day"] - go[1]).days < 183:
+                w, short = w + "，但是剩不到半年", short + 1
         else:
             w = f"回來那天（{back.month} 月 {back.day} 日）還有效" if back else "還有效"
             if (x["day"] - (back or today)).days < 183:
@@ -208,8 +215,59 @@ def passports(db, user, today=None):
     say = head + "\n" + "\n".join(out)
     if short:
         say += "\n" + ("日本沒有規定護照要剩半年，在有效期內回來就可以。" if japan and not bad and not old else "") + "很多別的國家要求剩半年以上，下次出國前記得先換。"
+    if bad:
+        say += "\n現在就可以去換：帶舊護照、身分證、最近半年內拍的照片兩張，到外交部領事事務局或中南東部辦事處，大約要兩個禮拜。換好再買機票，機票上要用新的護照號碼。"
     say += "\n我是離線的，規定可能會改，出發前問一下航空公司或看外交部領事事務局的網站。"
     return say, [_card([x["file"] for x in got.values()] + ([files[0][0]] if len(files) == 1 else []))]
+
+
+def dearer(db, user, before=""):
+    """「上次去韓國花多少？」「跟日本那次比哪次貴？」：兩趟各找單子、各加起來；一趟只有機票、一趟只有住宿，就老實說不能比。"""
+    from .words import PLACES
+    if len(user) > 40 or not re.search(r"比", user) or not re.search(r"貴|便宜|花(得|的)?(比較)?(多|少)|省|差多少", user) or not re.search(r"次|趟|那回|旅行|旅遊|玩", user) or not inside.ready(db):
+        return None
+    ps = list(dict.fromkeys(p for p in PLACES if p in user)) or []
+    ps += [p for p in PLACES if p in before and p not in ps and not any(p in PLACES[q].split() or q in PLACES[p].split() for q in ps)][:max(0, 2 - len(ps))]
+    if len(ps) != 2:
+        return None
+    got, files = {p: {} for p in ps}, []
+    for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件'"):
+        t = no_orders("\n".join(x["text"] for x in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 6", (f["id"],))))[0]
+        k = next((k for k, pat in (("機票車票", r"機票|車票|航班|船票"), ("住宿", r"住宿|訂房|飯店|旅館|民宿|入住")) if re.search(pat, f["name"]) or re.search(pat, t[:80])), "")
+        where = [p for p in ps if any(w in f["path"] + t for w in (p, *PLACES[p].split()))]
+        money = _total(t) or {int(x.replace(",", "")) for x in re.findall(_MONEY, t)}
+        if k and len(where) == 1 and len(money) == 1 and _DAY.search(t):
+            y = _DAY.search(t)[1]
+            got[where[0]].setdefault(k, []).append((money.pop(), y, re.search(r"([兩二三四五六\d])\s*(個?人|位|張)", t)))
+            files.append(dict(f))
+    if not any(got.values()):
+        return None
+    out = []
+    for p in ps:
+        g = got[p]
+        out.append(f"・{p}：" + ("、".join(f"{k} {sum(x[0] for x in v):,} 元" + (f"（{v[0][2][0]}）" if v[0][2] else "") for k, v in g.items()) + f"（{next(iter(g.values()))[0][1]} 年）" if g else "電腦裡沒有找到花多少錢的單子"))
+    a, b = (got[p] for p in ps)
+    same = [k for k in a if k in b]
+    if a and set(a) == set(b):
+        x, y = (sum(v[0] for vs in g.values() for v in vs) for g in (a, b))
+        head = f"{ps[0] if x > y else ps[1]}那次比較貴，多 {abs(x - y):,} 元。" if x != y else "兩次花的一樣多。"
+    elif same:
+        x, y = (sum(v[0] for v in g[same[0]]) for g in (a, b))
+        head = f"只有{same[0]}兩次都有單子：{ps[0] if x > y else ps[1]}那次比較貴，多 {abs(x - y):,} 元。"
+    else:
+        head = "沒辦法直接比，兩次留下來的單子不一樣。"
+    return head + "\n" + "\n".join(out) + "\n吃飯、買東西的錢單子上沒有，沒算進去。" + ("" if a and set(a) == set(b) else "你如果記得另外那幾筆大概多少，跟我說，我幫你加。"), [_card(files)] if files else []
+
+
+def _going(user, today):
+    """「六月想去日本」→（那個月第一天, 最後一天）。沒說就是 None。"""
+    from .think import _cn
+    m = re.search(r"(明年|後年)?\s*(\d{1,2}|[一二三四五六七八九十]{1,3})\s*月(?!前|以前)", user)
+    n = int(_cn(m[2]) or 0) if m else 0
+    if not 1 <= n <= 12 or not re.search(r"去|出發|出國|玩|飛|到", user):
+        return None
+    y = today.year + ({"明年": 1, "後年": 2}[m[1]] if m[1] else 1 if n < today.month else 0)
+    return dt.date(y, n, 1), dt.date(y + n // 12, n % 12 + 1, 1) - dt.timedelta(days=1)
 
 
 def _ok(x) -> bool:

@@ -526,7 +526,7 @@ class Agent:
         if fact and not [x for x in re.split(r"[？?。]", clean) if len(x.strip()) > 2 and not re.search(r"多久|幾個?(小時|鐘頭)", x)]:
             on_text(fact)
             return self._finish(clean, fact)
-        if not self.scene and not hidden and (got := trip.when(self.db, clean) or trip.owed(self.db, clean) or trip.cost(self.db, clean) or trip.passports(self.db, clean) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
+        if not self.scene and not hidden and (got := trip.when(self.db, clean) or trip.owed(self.db, clean) or trip.cost(self.db, clean) or trip.passports(self.db, clean) or trip.dearer(self.db, clean, next((m["content"] for m in reversed(self.history) if m["role"] == "user"), "")) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
             for c in got[1]:
                 on_card(c)
             self.looked = 6
