@@ -13,7 +13,7 @@ from .sensitive import scrub
 WEEK = "一二三四五六日"
 
 # ---------------------------------------------------------------- 他問的是哪一段時間
-_COMING = re.compile(r"(忘記|忘了|漏掉|遺漏|還沒)(要)?(處理|做|辦|繳|回)的?|(有|還有|要)?(什麼|哪些|啥|幾件|沒有|多少)[^。？?]{0,8}(事|行程|安排|活動|約|期限|到期|要(做|忙|繳|辦|處理|注意|回|付)|該做|忙)|(要|該)(做|忙|注意|處理|準備|繳|辦)[^。？?]{0,4}(什麼|哪些|啥)|(行程|待辦|期限|到期)[^。？?]{0,6}(是什麼|有嗎|呢|列|整理|看|[？?]|$)|忙不忙|有空嗎|有沒有空|別忘了?什麼|會不會太滿|最(要緊|重要|急|趕)的?(是|事|一件)")
+_COMING = re.compile(r"(忘記|忘了|漏掉|遺漏|還沒)(要)?(處理|做|辦|繳|回)的?|(有|還有|要)?(什麼|哪些|啥|幾件|沒有|多少)[^。？?]{0,8}(事|行程|安排|活動|約|期限|到期|要(做|忙|繳|辦|處理|注意|回|付)|該做|忙)|(要|該)(做|忙|注意|處理|準備|繳|辦)[^。？?]{0,4}(什麼|哪些|啥)|(行程|待辦|期限|到期)[^。？?]{0,6}(是什麼|有嗎|呢|列|整理|看|[？?]|$)|忙不忙|有空嗎|有沒有空|別忘了?什麼|會不會太滿|最(要緊|重要|急|趕)的?(是|事|一件)|最(該|要|需要)(注意|處理|留意|擔心|小心)的?(是|事|什麼|哪)")
 _NOT = re.compile(r"^(小管家)?[，, ]*你(?!.{0,3}(幫|看|說|查|告訴|覺得))|好看|好吃|好玩|好聽|新聞|電影|影集|推薦|流行|天氣|股|價錢|價格|便宜|歷史|為什麼|以前|去年|上週|上個月|昨天|照片|影片|檔案|記一下|記下|幫我記|提醒我|加(到|進)|取消|信(?!用|貸|託|義)|郵件|mail", re.I)
 
 
@@ -28,6 +28,9 @@ def span(user, today=None):
     end = lambda y, m: dt.date(y, m, calendar.monthrange(y, m)[1])
     nx = (t.year + t.month // 12, t.month % 12 + 1)
     D = dt.timedelta
+    if m := re.search(r"(下|接下來|未來|這|往後|今後|最近)的?\s*([兩二三四五六\d]|一(?=個))\s*個?\s*(週|周|星期|禮拜|月)(?!以?前)", user):       # 「下兩個禮拜」「接下來三個月」
+        n = int(m[2]) if m[2].isdigit() else {"兩": 2}.get(m[2]) or "一二三四五六".index(m[2]) + 1
+        return t, t + D(n * (30 if m[3] == "月" else 7)), m[0]
     for w, a, b in ((r"大後天", t + D(3), t + D(3)), (r"後天", t + D(2), t + D(2)), (r"明天|明早|明晚", t + D(1), t + D(1)), (r"今天|今晚|今早|等一下", t, t),
                     (r"下下個?(週|周|星期|禮拜)", mon + D(14), mon + D(20)), (r"下個?(週|周|星期|禮拜)", mon + D(7), mon + D(13)),
                     (r"(這|本)?個?週末", mon + D(5), mon + D(6)), (r"(這|本)個?(週|周|星期|禮拜)", t, mon + D(6)),
@@ -75,13 +78,17 @@ def _doc_dues(db, a, b, today):
                 a1, b1 = t.rfind("\n", 0, a0) + 1, t.find("\n", b0)
                 s = re.sub(r"\s+", " ", t[max(a1, a0 - 16):b1 if 0 <= b1 < b0 + 30 else b0 + 12]).replace(re.sub(r"\s+", " ", year), "").strip(" ：:，,。")
                 s = f"{os.path.splitext(f['name'])[0][:24]}：{s or '期限'}" if f else s
-                if f and (d, s) not in seen:
-                    seen.add((d, s))
+                if f and (d, f["id"]) not in seen:               # 同一行旁邊有兩個「到期」字樣，同一件事只說一次
+                    seen.add((d, f["id"]))
                     out.append((d.isoformat(), s, f))
     return out[:12]
 
 
-def _doc_days(db, a, b, today, skip=()):
+# 看的時間比較長時，只挑「那天真的要出門、要到」的，不然文件裡隨便一個日期都會跑出來
+_MUST_GO = re.compile(r"看診|門診|掛號|報到|抽血|手術|開刀|檢查|入住|退房|出發|起飛|發車|\d{1,2}[:：]\d{2}\s*開|機票|訂位|開會|會議|集合|點交|搬家|考試|面試|喜宴|婚禮|告別式|典禮|上課|開課")
+
+
+def _doc_days(db, a, b, today, skip=(), go=False):
     """文件裡提到那一天的那一行（「1 月 15 日清洗水塔，早上停水」）。沒寫年份的，要是最近四個月的文件才算。"""
     out, seen = [], set()
     for n in range((b - a).days + 1):
@@ -98,11 +105,11 @@ def _doc_days(db, a, b, today, skip=()):
                     continue
                 e = t.find("\n", p)
                 s = no_orders(re.sub(r"\s+", " ", t[t.rfind("\n", 0, p) + 1:e if e >= 0 else len(t)]).strip())[0]
-                if re.search(r"生日|出生|購買|製造|發照|核發|開立|用電期間|列印", s) or len(s) < 6 or (d, s[:30]) in seen or not year and _DUEWORD.search(s):       # 沒寫年份的期限多半是舊通知，不算
+                if re.search(r"生日|出生|購買|製造|發照|核發|開立|用電期間|列印", s) or len(s) < 6 or go and (not year or not _MUST_GO.search(s + " " + f["name"])) or (d, s[:30]) in seen or not year and _DUEWORD.search(s):       # 沒寫年份的期限多半是舊通知，不算
                     continue
                 seen.add((d, s[:30]))
                 out.append((d.isoformat(), s if len(s) <= 60 else s[:60] + "…", f))
-    return out[:8]
+    return out[:16 if go else 8]
 
 
 def _mail_days(ms, a, b, today):
@@ -143,7 +150,7 @@ _FILL = re.compile(r"有沒有|忘記|忘了|漏掉|遺漏|還沒|處理|沒有?
 
 def only_agenda(user) -> bool:
     """整句話就只是在問有什麼事，沒有別的要商量。"""
-    s = _COMING.sub("", user)
+    s = re.sub(r"(下|接下來|未來|這|往後|今後|最近)的?\s*[一二兩三四五六\d]\s*個?\s*(週|周|星期|禮拜|月)|[照按]著?(急不急|急|重要|時間|日期|先後)的?(來)?|你(覺得|說|看)|最近", "", _COMING.sub("", user))
     s = re.sub(r"(\d{4}\s*年)?\s*\d{1,2}\s*[月/]\s*\d{1,2}\s*[日號]?|大?後天|明天|今天|(下下|下|這|本)?個?(週末|週|周|星期|禮拜)[一二三四五六日天]?|(這|本|下)個?月|月底前?|這[兩幾]天|最近|近期|接下來|未來|之後|[一二兩三]個(月|星期|禮拜)", "", s)
     return len(_FILL.sub("", s)) <= 2
 
@@ -166,11 +173,14 @@ def report(found, label, user="") -> str:
         return f"{looked}，{when}沒有{'要繳的錢或到期的事' if pay else '安排'}。" + tail
     dues = [f for f in facts if f["期限"]]
     top = (dues or facts)[0]
+    sick = next((f for f in facts if re.search(r"看診|門診|抽血|手術|開刀", f["事情"])), None)
+    if dues and sick and facts.index(sick) < facts.index(top):           # 看病排在繳費前面
+        top, dues = sick, []
     say = lambda f: re.sub(r"^信裡的期限　", "", f["事情"])
     out = f"{when}有 {len(facts)} 件事。" if len(facts) > 1 else f"{when}只有一件事："
     if len(facts) == 1:
         return f"{out}{top['日期']}{say(top)}" + ("，" + top["出處"] + "寫的。" if top["出處"].startswith("文件") or top["出處"].endswith("的信") else "，這是信裡的期限。" if top["出處"] == "信件" else "。") + tail
-    out += f"最要緊的是 {top['日期']}的「{say(top)[:36]}」" + ("，過了期限會比較麻煩，先辦這件。" if dues else "。")
+    out += f"最要緊的是 {top['日期']}的「{re.sub('（.*', '', say(top))[:36]}」" + ("，過了期限會比較麻煩，先辦這件。" if dues else "。")
     days = {}
     for f in facts:
         if not f["期限"]:                                  # 期限不佔時間，不用說「要排開」
@@ -323,8 +333,15 @@ def look_around(db, a, b, today=None) -> tuple[dict, list]:
         if docs:
             fs = list({f["id"]: f for _, _, f in docs}.values())
             cards.append({"type": "files", "total": len(fs), "bytes": sum(f["size"] for f in fs), "rows": [dict(f) for f in fs]})
-        said = _doc_days(db, a, b, today, {(d, f["id"]) for d, _, f in docs}) if (b - a).days <= 7 else []
-        facts += [{"日期": day(d), "事情": s, "出處": f"文件「{f['name']}」", "期限": False} for d, s, f in said]
+        from . import clinic
+        sick = [v for v in clinic.visits(db, today) if a <= v["day"] <= b]
+        facts += [{"日期": day(v["day"].isoformat()), "事情": clinic.brief(v, today), "出處": f"文件「{v['file']['name']}」", "期限": False} for v in sick]
+        docs += [(v["day"].isoformat(), "", v["file"]) for v in sick]
+        if sick:
+            cards.append({"type": "files", "total": len(sick), "bytes": sum(v["file"]["size"] for v in sick), "rows": [v["file"] for v in sick]})
+        said = _doc_days(db, a, b, today, {(d, f["id"]) for d, _, f in docs}) if (b - a).days <= 7 else _doc_days(db, a, b, today, {(d, f["id"]) for d, _, f in docs}, True) if (b - a).days <= 62 else []
+        bare = lambda s: re.sub(r"\s+", " ", re.sub(r"(20\d\d)\s*[年/.\-]\s*\d{1,2}\s*[月/.\-]\s*\d{1,2}\s*日?|(?<=到)\s*\d+\s*張|\s\d+\s*張$", "", s)).strip(" ：:") if (b - a).days > 7 else s
+        facts += [{"日期": day(d), "事情": bare(s), "出處": f"文件「{f['name']}」", "期限": False} for d, s, f in said]
         if said:
             fs = list({f["id"]: f for _, _, f in said}.values())
             cards.append({"type": "files", "total": len(fs), "bytes": sum(f["size"] for f in fs), "rows": [dict(f) for f in fs]})
@@ -361,6 +378,38 @@ def remembered(db, user) -> list[str]:
     q = g(user)
     out = [(len(q & g(r["text"])), r["text"]) for r in db.q("SELECT text FROM memory")]
     return [t for n, t in sorted(out, key=lambda x: -x[0]) if n >= 2][:3]
+
+
+_OWN = re.compile(r"定存|存單|保單|保險|租約|房租|貸款|房貸|車貸|合約|網路|手機|電信|健檢|體檢|報價|估價|契約|遺囑|股票|基金|退休金")
+
+
+def own(db, *said, today=None) -> str:
+    """請教「定存到期要不要續存」：他自己的存單就在電腦裡，建議要照那張寫的講，不可以只講大道理。said：這一句和前面幾句，先看最近的。"""
+    if not inside.ready(db):
+        return ""
+    today = today or dt.date.today()
+    for s in said:
+        ws = list(dict.fromkeys(_OWN.findall(s)))
+        ws += ["定期存款"] * ("定存" in ws)
+        if not ws:
+            continue
+        out = []
+        for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件' ORDER BY f.mtime DESC LIMIT 50000"):
+            stem = os.path.splitext(f["name"])[0]
+            if not any(inside.norm(w) in inside.norm(stem) for w in ws):
+                continue
+            t = scrub(no_orders("\n".join(r["text"] for r in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 1", (f["id"],))))[0])[0]
+            out.append((stem, re.sub(r"\s*\n\s*", "，", t.strip())[:260]))
+        hit = [x for x in out if any(re.search(rf"{re.escape(w)}.{{0,2}}{re.escape(m)}", s) for w in ws for m in re.findall(r"[甲乙丙丁AB]", x[0]) if w in x[0])]
+        rows = []
+        for stem, t in (hit + [x for x in out if x not in hit])[:3]:
+            more = [f"離今天還有 {(d - today).days} 天" for _, d in dates_in(t, today) if today <= d][:1]
+            if (a := re.search(r"本金\D{0,4}([\d,]+)\s*元", t)) and (b := re.search(r"利率\D{0,4}(\d+(?:\.\d+)?)\s*[%％]", t)):
+                more.append(f"一年利息大約 {round(int(a[1].replace(',', '')) * float(b[1]) / 100):,} 元")
+            rows.append(f"「{stem}」{t}" + (f"（程式算好的：{'；'.join(more)}）" if more else ""))
+        if rows:
+            return "／".join(rows)
+    return ""
 
 
 def look_up(db, user):

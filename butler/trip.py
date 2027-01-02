@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-from . import inside
+from . import inside, remind
 from .letters import no_orders
 from .sensitive import scrub
 from .think import nice
@@ -43,7 +43,11 @@ def rows(db, place, today=None) -> tuple[list, list]:
                         continue
                 if not day or not (m or h) or day < today:
                     continue
-                what = re.sub(r"\s+", " ", _TIME.sub(" ", _DAY.sub(" ", s), count=1)).strip(" ：:、")
+                rest, c = _DAY.sub(" ", s), None
+                if not h and (c := remind.clock(rest)):          # 「入住 下午 3 點後」
+                    h = ("", str(c[0]), f"{c[1]:02d}")
+                    rest = re.sub(r"(凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)\s*$", "", rest[:rest.find(c[2])]) + " " + rest[rest.find(c[2]) + len(c[2]):] if c[2] in rest else rest
+                what = re.sub(r"\s+", " ", re.sub(r"(?<=到)\s*\d+\s*張|\s\d+\s*張\s*$", "", _TIME.sub(" ", rest, count=1))).strip(" ：:、")
                 if m and h and (x := re.fullmatch(r"(入住|退房|check-?in|check-?out|報到|登機) (以前|以後|之前|之後|前|後)", what, re.I)):
                     what = f"{x[2]}{x[1]}"                   # 「15:00 以後入住」，不是「15:00 入住 以後」
                 if len(what) < 2:

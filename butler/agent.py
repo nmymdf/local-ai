@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import book, care, clinic, desk, everyday, digest, expiry, gather, hands, hardware, heard, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, tube, work
+from . import book, care, clinic, desk, everyday, digest, expiry, gather, hands, hardware, heard, ics, kids, learn, lease, models, monthly, practice, quotes, remind, revise, rules, trip, tube, work
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -324,6 +324,9 @@ class Agent:
         if not self.scene and care.fake_alarm(clean):
             on_text(care.PC)
             return self._finish(clean, care.PC)
+        if not self.scene and (msg := care.sure_win(clean)):
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and (got := self._due_of(clean, on_card)):       # 「把手機帳單的繳費期限記起來」
             self.looked = 6
             on_text(got)
@@ -401,7 +404,7 @@ class Agent:
                 on_card(c)
             on_text(got[0])
             return self._finish(clean, got[0])
-        got = None if self.scene or hidden or care.risky(clean) else lease.hear(self.db, clean, self._lease) or lease.goodbye(self.db, clean, self.name) or lease.plan(self.db, clean) or quotes.movers(self.db, clean) or quotes.cars(self.db, clean, self._cars) or quotes.bills(self.db, clean) or gather.ask_money(self.db, clean, self.name) or gather.roster(self.db, clean, self._meet) or gather.when(self.db, clean)       # 「新家可以養狗嗎」「兩家搬家公司哪一家划算」
+        got = None if self.scene or hidden or care.risky(clean) else lease.hear(self.db, clean, self._lease) or lease.goodbye(self.db, clean, self.name) or lease.plan(self.db, clean) or quotes.movers(self.db, clean) or monthly.hear(self.db, clean) or quotes.cars(self.db, clean, self._cars) or quotes.bills(self.db, clean) or gather.ask_money(self.db, clean, self.name) or gather.roster(self.db, clean, self._meet) or gather.when(self.db, clean)       # 「新家可以養狗嗎」「兩家搬家公司哪一家划算」
         self._lease, self._cars = (got[2], got[1] and got[1][0].get("title") == "照這些報價單算的") if got else (None, False)
         self._meet = got[2] if got and got[1] and got[1][0].get("title") == "照這些文件說的" else ""       # 接著問的，要知道剛才在說哪一份
         if got:
@@ -1182,7 +1185,7 @@ class Agent:
             self._hint, self._docs, self._mail, hint = "", False, False, ""
         self._tail = self._style(en)
         if not worry and not self._hint:
-            hint += wisdom.hint(user, said)
+            hint += wisdom.hint(user, said, think.own(self.db, user, *said[:-4:-1]) if self._advice else "")
         self._plan_list = bool(re.search(r"(出國|旅行|旅遊|搬家|過年|颱風|地震|露營|出門|住院|開刀|面試|喝喜酒|喜宴|新家|寶寶).{0,18}(檢查|準備|帶|買|注意|做)(些|點)?什麼|(待辦|準備|採購|購物|打包|行李|要帶|要買|要準備|檢查)的?(東西|事情|事項)?的?(清單|表)|清單.{0,6}(過年|旅行|出國|搬家)", user)) and not re.search(r"我的待辦|有哪些", user) and not re.search(r"花了|花多少|多少錢|保險|理賠|文件|收據|單據", user)
         if not worry and re.search(r"\d歲|[一二三四五六七八九十]歲|小孩|孫子|孫女|小朋友", user) and re.search(r"(怎麼|如何).{0,10}(講|說|解釋|教)", user) and not self._advice:
             hint += "\n\n（提示：給他一段可以照著念給小孩聽的話，五句以內，用小孩看得到、玩過的東西打比方，不要用「光波」「大氣層」「微粒」這種詞。道理一定要對，不確定的就說「這個我們一起去查書」，不要亂編。）"

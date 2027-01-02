@@ -84,6 +84,13 @@ def _name(v) -> str:
     return v["who"] * bool(v["who"]) + (v["dept"] or "看診")
 
 
+def brief(v, today) -> str:
+    """一行說完這次看診，給「下週有什麼事」用。"""
+    s = _stop_eating(v)
+    return ((_say(v["time"].time()) if v["time"] else v["part"]) + f"{_name(v)}看診" + (f"，{v['no']} 號" if v["no"] else "") + (f"，{_say(v['blood'][0].time()).strip()}先{v['blood'][1]}" if v["blood"] and v["blood"][0] else "")
+            + (f"（{_clock(s, today)}以後不要吃東西）" if s else "")).strip()
+
+
 class Clinic:
     def __init__(self, db):
         self.db, self.last = db, []

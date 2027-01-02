@@ -138,3 +138,32 @@ def test_never_tells_him_to_stop_pills():
     """真 AI 說過「有任何不舒服，要立刻停藥」。"""
     assert care.keep_pills("要定時吃。如果身體有任何不舒服，要立刻停藥並去看醫生。") == "要定時吃。吃藥後覺得不舒服，不要自己停藥，先打電話問開藥的醫院或藥局；喘、胸痛、快昏倒就打 119。"
     for t in ("不要自己停藥，先問醫生。", "起疹子、喘不過氣就立刻停藥，打 119。", "先停車再下來。", "可以問醫生能不能停藥。"): assert care.keep_pills(t) == t
+
+
+def test_next_two_weeks_sees_everything(tmp_path):
+    z = lambda n: (lambda d: f"{d.year} 年 {d.month} 月 {d.day} 日")(dt.date.today() + dt.timedelta(days=n))
+    db = _visit(tmp_path)
+    for n, t in {"手機帳單": f"電信費帳單\n月租費 999 元\n小額付款 450 元\n合計 1,449 元\n繳費期限 {z(6)}", "火車票": f"台鐵車票\n{z(10)} 普悠瑪 臺北 09:12 開，宜蘭 10:28 到 2 張", "定存單": f"定期存款存單\n到期日 {z(13)}\n到期自動續存：否", "日記": f"{z(7)} 今天天氣很好"}.items(): (tmp_path / "碟" / f"{n}.txt").write_text(t, encoding="utf-8")
+    scan.scan(db, tmp_path / "碟"); inside.build(db)
+    r = Agent(db).ask("下兩個禮拜我有哪些事要處理？照急的排")
+    for w in ("心臟內科看診，27 號", "晚上 12 點以後不要吃東西", "眼科看診", "手機帳單", "普悠瑪", "定存單"): assert w in r, w
+    assert "日記" not in r and r.count("手機帳單.txt") == 1 and "最要緊的是" in r and "心臟內科" in r.split("。")[1]
+
+
+def test_sure_win_is_a_plain_no():
+    r = care.sure_win("朋友說有個投資保證每個月賺百分之五，我想把定存拿去投"); assert r.startswith("不要投，也不要先拿一小筆去試") and "60%" in r
+    for t in ("這張保單保證領回多少錢", "我保證一定會賺大錢給你花", "定存跟基金哪個好", "租房子的保證金多少"): assert not care.sure_win(t), t
+
+
+def test_monthly_contracts(tmp_path):
+    from butler import monthly
+    d = dt.date.today() + dt.timedelta(days=200); t = f"合約到期日 {d.year} 年 {d.month} 月 {d.day} 日"
+    db = _home(tmp_path, 手機帳單="電信費帳單\n月租費 999 元\n小額付款 450 元\n合計 1,449 元", 網路合約=f"寬頻網路合約\n每月 899 元\n{t}\n提前解約須付違約金 3,000 元", 租約="房屋租賃契約\n每月 20,000 元 網路另計")
+    r = Agent(db).ask("手機跟網路一年總共要花多少？網路現在解約划算嗎？"); assert "一年總共 22,776 元" in r and "賠 3,000 元" in r and "大約省 2,910 元" in r and "每個月要低於 442 元" in r, r
+    assert monthly.hear(db, "我想換一支手機，要買哪一支") is None and monthly.hear(db, "第四台一年多少") is None and monthly.hear(db, "一年的電費多少") is None
+
+
+def test_advice_is_about_his_own_papers(tmp_path):
+    d = dt.date.today() + dt.timedelta(days=15); db = _home(tmp_path, 定存單=f"定期存款存單\n本金 500,000 元\n年利率 1.7%\n到期日 {d.year} 年 {d.month} 月 {d.day} 日")
+    e = Script("先續存。", "拆開存。"); a = Agent(db, e); a.ask("定存到期要續存還是拿出來？"); assert "500,000" in e.saw[-1] and "8,500 元" in e.saw[-1] and "還有 15 天" in e.saw[-1]
+    a.ask("如果我半年後要用二十萬呢？"); assert e.saw[-1].count("8,500 元") == 1
