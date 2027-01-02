@@ -333,7 +333,7 @@ class Agent:
         if not self.scene and care.fake_alarm(clean):
             on_text(care.PC)
             return self._finish(clean, care.PC)
-        if not self.scene and (msg := pc.hear(clean)):                       # 「電腦的字太小了怎麼放大？」
+        if not self.scene and (msg := pc.hear(clean) or pc.spec(clean, self.db)):                       # 「電腦的字太小了怎麼放大？」
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and (msg := care.sure_win(clean)):

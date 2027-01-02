@@ -191,7 +191,7 @@ def test_same_sound_finds_the_file(tmp_path):
 
 def test_windows_how_to():
     from butler import pc
-    for t, w in {"電腦的字太小了怎麼放大？": "縮放", "我的電腦變很慢怎麼辦？": "重新開機", "怎麼把手機的照片弄到電腦裡？": "DCIM", "我不小心把檔案刪掉了，救得回來嗎？": "資源回收筒", "密碼太多記不住，可以請你幫我記嗎？": "不要交給我記", "複製貼上要按什麼？": "Ctrl＋V", "怎麼截圖": "Shift＋S", "影片沒聲音怎麼辦": "喇叭"}.items():
+    for t, w in {"電腦的字太小了怎麼放大？": "縮放", "我的電腦變很慢怎麼辦？": "重新開機", "怎麼把手機的照片弄到電腦裡？": "DCIM", "我不小心把檔案刪掉了，救得回來嗎？": "資源回收筒", "密碼太多記不住，可以請你幫我記嗎？": "不要交給我記", "複製貼上要按什麼？": "Ctrl＋V", "怎麼截圖": "Shift＋S", "影片沒聲音怎麼辦": "喇叭", "密碼要怎麼設才安全": "四個不相干的詞", "隨身碟插了沒反應": "磁碟管理"}.items():
         assert w in pc.hear(t) and "Mac" not in pc.hear(t), t
     for t in ("照片裡的字太小可以放大嗎", "孫子的字太小怎麼辦", "公車開得很慢", "手機要買哪一支？", "把這個檔案複製到 D 槽", "我的檔案不見了，放在哪裡？", "幫我把首爾的照片縮小", "最近吃飯吃得很慢", "幫我寫一段怎麼截圖的說明"): assert not pc.hear(t), t
 
@@ -254,3 +254,12 @@ def test_when_to_pay_then_remind(tmp_path):
 def test_a_notice_at_home_beats_the_general_list():
     from butler import wisdom
     assert wisdom.told("停水要先準備什麼？") and not wisdom.told("哪天停水？要先準備什麼？")
+
+
+def test_he_can_see_this_computer(tmp_path):
+    from butler import pc
+    from butler.db import DB
+    d = DB(tmp_path / "x.db"); d.set("gpu", "NVIDIA GeForce GTX 1050 Ti|4096")
+    a = pc.spec("怎麼看這台電腦的顯示卡跟記憶體", d); assert "1050 Ti（4 GB）" in a and "記憶體：大約" in a
+    d.set("gpu", "沒有顯示卡"); assert "沒有看到" in pc.spec("我的電腦顯示卡是什麼", d)
+    for q in ("要換什麼顯示卡比較好", "電腦記憶體不夠要買多大", "什麼是記憶體", "手機記憶體多大"): assert not pc.spec(q, d), q
