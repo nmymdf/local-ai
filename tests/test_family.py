@@ -181,3 +181,15 @@ def test_wan_parking_and_again(tmp_path):
     a.ask("借我兒子三萬"); a.ask("好"); a.ask("兒子還了一萬"); assert "兒子欠你 20,000 元" in a.ask("兒子還欠多少")
     a.ask("我把車停在 B2 的 36 號"); a.ask("車停在路邊全家對面"); got = a.ask("車停哪"); assert "全家對面" in got and "B2" not in got
     assert a.ask("剛剛說的再說一次") == got and "5,050" in a.ask("1 加到 100 是多少")
+    assert "32,000" in a.ask("買沙發花了三萬二") and "350" in a.ask("吃飯花了三百五")
+
+
+def test_time_said_last(tmp_path):
+    """「早上叫我起床，六點半」以前設成晚上六點半。"""
+    n = dt.datetime(2027, 1, 2, 15, 0); at = lambda q, n=n: remind.parse(q, n)["at"].strftime("%m-%d %H:%M")
+    for q, w in (("早上叫我起床，六點半", "01-03 06:30"), ("明天早上叫我起床，六點半", "01-03 06:30"), ("六點半叫我起床", "01-03 06:30"), ("晚上提醒我吃藥，九點", "01-02 21:00"), ("下午提醒我開會，三點", "01-03 15:00"), ("週末提醒我澆花", "01-03 09:00"), ("下個月第一個禮拜一提醒我開會", "02-01 09:00"), ("每個月最後一天提醒我對帳", "01-31 09:00"), ("半小時後叫我起床", "01-02 15:30"), ("下午五點叫我起床", "01-02 17:00")): assert at(q) == w, (q, at(q))
+    assert remind.parse("早上叫我起床，六點半", n)["title"] == "起床"
+    d = DB(tmp_path / "x.db"); t = remind.Talk(d); f = dt.datetime(2027, 2, 3, 8); t.hear("每個月最後一天提醒我對帳", f)
+    assert d.one("SELECT 1 FROM events WHERE day='2027-02-28'")
+    t.hear("吃飯前提醒我量血糖", f); assert "幾月幾號" not in t.hear("今天幾月幾號", f)[0]
+    t.hear("把提醒都關掉", f); assert not d.one("SELECT 1 FROM events WHERE remind<>''")

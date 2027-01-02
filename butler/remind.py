@@ -58,11 +58,32 @@ def clock(t):
     return None
 
 
+def _tidy(s, now):
+    """把繞著說的時間整理好：「早上叫我起床，六點半」不是晚上六點半；「週末」「下個月第一個禮拜一」「每個月最後一天」換成日子。"""
+    tm = rf"(?:\d{{1,2}}|{_NUM})\s*(?:點(?:鐘|整|半|\s*(?:\d{{1,2}}|{_NUM})\s*分?)?|[:：]\s*\d{{2}})"
+    if (m := re.fullmatch(rf"(?P<a>.*?(?:{_PART.pattern}))(?P<x>[^，,]*(?:提醒|叫|喊)[^，,]*)[，, ]+(?:大概)?(?P<t>{tm})(?:左右|喔|吧)?[。！! ]*", s)) and not re.search(r"[點:：]", m["x"]) and not m["a"].endswith(("點", "分")):
+        s = m["a"] + m["t"] + m["x"]
+    if "起床" in s and not _PART.search(s) and not re.search(r"[後内內]|午睡|睡午覺|小睡", s) and (m := re.search(tm, s)) and 3 <= int(_cn(re.match(rf"\d+|{_NUM}", m[0])[0]) or 0) <= 11:
+        s = s[:m.start()] + "早上" + s[m.start():]                 # 「六點半叫我起床」
+    s = re.sub(r"每個?月的?(?:最後一天|月底)|每個?月底", "每個月31號", s)
+    s = re.sub(r"每個?(?:週末|周末)", "每週六", s)
+    if m := re.search(r"(?P<k>這個月|下個?月)的?第(?P<n>[一二三四1-4])個?(?:週|周|星期|禮拜)(?P<d>[一二三四五六日天])", s):
+        k = now.month - 1 + (m["k"][0] == "下")
+        one = dt.date(now.year + k // 12, k % 12 + 1, 1)
+        d = one + dt.timedelta(days=("一二三四五六日".index(m["d"].replace("天", "日")) - one.weekday()) % 7 + 7 * (int(_cn(m["n"]) or 1) - 1))
+        s = s.replace(m[0], f"{d.year}年{d.month}月{d.day}日", 1)
+    if re.search(r"(?<![每下上])(這個?)?(週末|周末)", s) and "下個週末" not in s:
+        d = now.date() + dt.timedelta(days=5 - now.weekday() if now.weekday() < 5 else 0 if now.hour < 9 else 1 if now.weekday() == 5 else 6)
+        s = re.sub(r"(這個?)?(週末|周末)", f"{d.month}月{d.day}日", s, count=1)
+    return s
+
+
 def parse(user, now=None):
     """回傳 {"at","every","title","guess"}；看不懂時間就回傳 {"ask": 要問他的話}；不是要提醒的話回傳 None。"""
     now = (now or dt.datetime.now()).replace(second=0, microsecond=0)
     if not ASK.search(user) or _NOT.search(user):
         return None
+    user = _tidy(user, now)
     t, used, every, day, guess = user, [], "", None, ""
     if (m := re.search(r"(大年)?(除夕|初一|元宵|端午|七夕|中元|中秋|重陽|元旦|聖誕|母親節|父親節)(節)?(那一?天|當天)?", user)) and not re.search(r"每|前|\d\s*月", user):       # 「除夕那天早上提醒我去拿年菜」
         from .everyday import feast
@@ -506,7 +527,7 @@ class Talk:
             return "好，從行事曆拿掉了。", []
         if self.last and (got := self._follow(user, now or dt.datetime.now(), drop)):
             return got
-        if half and len(user) <= 16 and not re.search(r"^改|你|嗎|呢|[？?]", user) and (clock(user) or span(user, (now or dt.datetime.now()).date()) or re.search(r"\d+\s*[月號日/]|[分時]鐘?後", user)) and not ASK.search(user):
+        if half and len(user) <= 16 and not re.search(r"^改|你|嗎|呢|幾|什麼|[？?]", user) and (clock(user) or span(user, (now or dt.datetime.now()).date()) or re.search(r"\d+\s*[月號日/]|[分時]鐘?後", user)) and not ASK.search(user):
             user = user.strip("。！! ") + half                         # 「提醒我繳錢」→「什麼時候？」→「明天早上八點」
         if self.last and (m := _FIX.match(user)) and len(user) <= 24 and not re.search(r"[？?嗎]", user) and (len(_strip(_rest(user[m.end():]))) < 2 or not re.match(r"是|改$", m[m.lastindex or 0] or "")) and (clock(user) or span(user)):
             return self._change(user[m.end():], now)
@@ -517,6 +538,8 @@ class Talk:
             if not rows:
                 return "現在沒有設任何提醒。要的話，跟我說「明天早上八點提醒我倒垃圾」這樣就好。", []
             return f"有 {len(rows)} 個提醒：\n" + "\n".join("・" + line(r) for r in rows[:15]), []
+        if re.fullmatch(r"(?:幫我)?(?:把|將)?(?:所有|全部)?的?(?:提醒|鬧鐘)(?:都|全部|通通)+(?:關掉|取消|拿掉|停掉|刪掉)(?:吧|好了)?[。！! ]*", user.strip()):
+            return self._off("全部", now), []
         if (m := _OFF.search(user)) and not re.search(r"[嗎？?]|怎麼", user):
             return self._off(_strip(m["a"] or m["b"] or m["c"]), now), []
         if self.db is not None and not ASK.search(user):
@@ -538,6 +561,10 @@ class Talk:
         if "ask" in r:
             self.half = user
             return r["ask"], []
+        here = now or dt.datetime.now()
+        if re.search(r"每個?月的?(最後一天|月底)|每個?月底", user) and calendar.monthrange(here.year, here.month)[1] < 31:            # 這個月沒有 31 號，也要提醒到
+            z = dt.date(here.year, here.month, calendar.monthrange(here.year, here.month)[1])
+            self._add(z, r["at"].strftime("%H:%M"), r["title"], "準時", here)
         i = self.last = add(self.db, r, now)
         e = dict(self.db.one("SELECT * FROM events WHERE id=?", (i,)))
         text = f"好，{tell(r, (now or dt.datetime.now()).date())}提醒你「{r['title']}」。"
