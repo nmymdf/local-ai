@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import bills, book, care, clinic, desk, everyday, digest, expiry, gather, hands, hardware, health, heard, ics, kids, learn, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, work
+from . import bills, book, care, clinic, desk, everyday, digest, expiry, finder, gather, hands, hardware, health, heard, ics, kids, learn, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, work
 from .letters import dates_in, no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -511,6 +511,13 @@ class Agent:
         if not self.scene and (msg := self._change_plan(clean, on_card)):       # 「只要 2015 年的就好」
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not hidden and (got := finder.hear(self.db, clean, last=self._last_files())):       # 「去年中秋拍的照片」「京都拍了幾天」「硬碟快滿了怎麼辦」
+            on_step("找檔案")
+            for c in got[1]:
+                on_card(c)
+            text = scrub(got[0])[0]
+            on_text(text)
+            return self._finish(clean, text)
         if not self.scene and (msg := self._move_or_same(clean, on_card, on_step)):       # 「把首爾的照片搬到 旅遊/韓國」「有沒有重複的檔案」
             self.looked = 6
             on_text(msg)
@@ -1449,7 +1456,7 @@ class Agent:
     def _move_or_same(self, user, on_card, on_step) -> str:
         """說得很清楚的搬移和找重複，由程式直接做。小模型會反問「這樣安排好不好」，或只說「我幫你檢查一下」就沒了。"""
         if g := re.fullmatch(r"(小管家)?[，, ]*(請問|告訴我|幫我(看|查|找)(一下)?)?(我的)?(電腦|硬碟)?(裡面?)?(的)?(哪(一)?(個|些|幾個)|什麼)?(的)?(檔案|東西|影片|照片|文件)(是)?(最大|最占|最佔|占最多|佔最多|最占空間|最佔空間)(的)?(是)?(哪(一)?(個|些|幾個)|什麼)?(空間)?[？?。！! ]*|"
-                             r"(小管家)?[，, ]*(請問|告訴我|幫我(看|查|找)(一下)?)?(我的)?(電腦|硬碟)?(裡面?)?(的)?(最大|最占空間|最佔空間)的(檔案|東西|影片|照片|文件)(是)?(哪(一)?(個|些|幾個)|什麼)?[？?。！! ]*", user):
+                             r"(小管家)?[，, ]*(那|請問|告訴我|幫我(看|查|找)(一下)?)?(我的)?(電腦|硬碟)?(裡面?)?(的)?(最大|最占空間|最佔空間)的(檔案|東西|影片|照片|文件)?(是)?(哪(一)?(個|些|幾個)|什麼)?[？?。！! ]*", user):
             kind = next((k for k in ("影片", "照片", "文件") if k in user), "")
             on_step("找檔案")
             res, card = self.tools.run("search_files", {"order": "最大", **({"kind": kind} if kind else {})}, False)

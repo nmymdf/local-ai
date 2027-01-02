@@ -281,6 +281,8 @@ _OPEN = re.compile(r"^(小管家)?[，, ]*(請|麻煩)?(你)?(幫我|替我)?\s*
 
 
 def wants_open(user) -> str:
+    if re.fullmatch(r"(好|那)?[，, ]*(幫我)?(打開|開啟|開|播放|放來看|開來看|開起來|打開來看)(看看|來看|一下|給我看)*(吧)?[。！! ]*", user.strip()):
+        return "那個"                                          # 剛列出來的那一個
     m = _OPEN.match(user.strip())
     w = (m["what"] or m["w2"] or "").strip() if m else ""
     return "" if re.search(r"幾點|什麼時候|誰|哪|就|會|了|怎麼|如何|為什麼|不要|別|不能|沒辦法|打不|冷氣|電視|電燈|燈$|窗|門$|車|會議|刀|玩笑|藥|視訊|始|心|發票|帳戶|信$|郵件|連結|網", w) else w
