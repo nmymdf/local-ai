@@ -470,6 +470,10 @@ class Agent:
         if not self.scene and not hidden and not care.risky(clean) and (msg := wisdom.told(clean)):       # 「出門前家裡要檢查什麼」
             on_text(msg)
             return self._finish(clean, msg)
+        fact = "" if self.scene or hidden else trip.gap(self.db, clean)       # 「到了離入住還有多久？這段時間可以做什麼？」：時間由程式減，其他的才問 AI
+        if fact and not [x for x in re.split(r"[？?。]", clean) if len(x.strip()) > 2 and not re.search(r"多久|幾個?(小時|鐘頭)", x)]:
+            on_text(fact)
+            return self._finish(clean, fact)
         if not self.scene and not hidden and (got := trip.when(self.db, clean) or trip.cost(self.db, clean) or trip.passports(self.db, clean) or ((t := trip.leave(clean)) and (t, []))):       # 「去大阪是哪幾天」「八點半的飛機幾點出門」
             for c in got[1]:
                 on_card(c)
@@ -578,6 +582,8 @@ class Agent:
             except LLMError:
                 pass
         try:
+            if fact:
+                want += f"\n\n（程式算好的，第一句就照這個說，不要自己算：{fact}其他的照他說的情況回答；還沒入住以前不能待在房間；坐火車、高鐵、飛機去的，沒有自己的車。）"
             bad = None if self.scene or job else care.allergy(self.db, clean)       # 要拿新的藥：文件裡寫過對什麼藥過敏，程式先說，不靠模型想到
             if bad:
                 on_card({"type": "files", "total": 1, "bytes": bad[1]["size"], "rows": [bad[1]]})

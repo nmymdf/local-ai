@@ -96,7 +96,7 @@ _MONEY = r"(?:NT\$|NTD|新台幣|\$)?\s*(\d{1,3}(?:,\d{3})+|\d{3,7})\s*元"
 def cost(db, user, today=None):
     """「這趟機票加飯店總共多少？還要付飯店多少？」：各一份、各有一個總價時由程式加。有好幾份就不猜是哪一趟。"""
     today = today or dt.date.today()
-    if len(user) > 40 or not re.search(r"(機票|車票).{0,3}(加|跟|和|與|、).{0,3}(飯店|旅館|民宿|住宿)|(飯店|旅館|民宿|住宿).{0,3}(加|跟|和|與|、).{0,3}(機票|車票)", user) or not re.search(r"(總共|一共|加起來|合計).{0,6}(多少|幾)", user) or not inside.ready(db):
+    if len(user) > 40 or not re.search(r"(機票|車票).{0,3}(加|跟|和|與|、).{0,3}(飯店|旅館|民宿|住宿)|(飯店|旅館|民宿|住宿).{0,3}(加|跟|和|與|、).{0,3}(機票|車票)|這(一)?趟", user) or not re.search(r"(總共|一共|加起來|合計).{0,6}(多少|幾)", user) or not inside.ready(db):
         return None
     kinds = {"票": (r"機票|車票", []), "住": (r"訂房|飯店|旅館|民宿", [])}
     for f in db.q("SELECT f.* FROM files f JOIN docs d ON d.file=f.id WHERE d.why='' AND f.locked='' AND f.kind='文件'"):
@@ -119,14 +119,18 @@ def cost(db, user, today=None):
     num = lambda x: int(x.replace(",", ""))
     whole = lambda t: {num(x) for x in re.findall(r"(?:票價合計|總價|總金額|總計|合計|房價合計)[^\d\n，,]{0,6}" + _MONEY, t)}
     ta, tb = whole(a[0][1]), whole(b[0][1])
+    if not tb and len(one := set(re.findall(r"(?:一晚|每晚|房價)[^\d\n，,]{0,6}" + _MONEY, b[0][1]))) == 1:       # 只寫一晚多少，晚數由入住、退房算
+        io = [dt.date(int(y), int(m), int(d)) for w in ("入住", "退房") if (k := re.search(w + r"\D{0,6}" + _DAY.pattern, b[0][1])) for y, m, d in [k.groups()]]
+        if len(io) == 2 and 0 < (io[1] - io[0]).days < 60:
+            tb = {num(one.pop()) * (io[1] - io[0]).days}
     if len(ta) != 1 or len(tb) != 1:
         return None
     x, y = ta.pop(), tb.pop()
     paid = [num(v) for v in re.findall(r"(?:已付|已繳|已刷)[^\d\n，,]{0,6}" + _MONEY, b[0][1])]
-    say = f"機票 {x:,} 元，加住宿 {y:,} 元，總共 {x + y:,} 元。"
+    say = f"{'車票' if re.search('車票|高鐵|台鐵', a[0][0]['name'] + a[0][1][:60]) else '機票'} {x:,} 元，加住宿 {y:,} 元，總共 {x + y:,} 元。"
     if len(paid) == 1 and paid[0] <= y:
         say += f"\n住宿已經付了 {paid[0]:,} 元，還要付 {y - paid[0]:,} 元。" if paid[0] < y else "\n住宿已經付清了。"
-    return say + f"\n是從「{a[0][0]['name']}」和「{b[0][0]['name']}」看到的，刷卡手續費和當地的稅沒有算在裡面。", [_card([a[0][0], b[0][0]])]
+    return say + f"\n是從「{a[0][0]['name']}」和「{b[0][0]['name']}」看到的，" + ("吃飯和當地的花費沒有算在裡面。" if "這" in user else "刷卡手續費和當地的稅沒有算在裡面。"), [_card([a[0][0], b[0][0]])]
 
 
 _JAPAN = re.compile(r"日本|大阪|東京|京都|沖繩|北海道|九州|福岡|名古屋|札幌|關西|成田|羽田")
@@ -218,3 +222,42 @@ def leave(user):
         out.append("再往前推家裡到機場的時間，多留半小時。跟我說你從哪裡出發，我可以抓得更準。" if not road else "再往前推家裡到機場的時間，多留半小時。")
     out.append("報到和行李截止的時間每家航空公司不一樣，出發前看一下機票上寫的。")
     return "\n".join(out)
+
+
+def gap(db, user, today=None) -> str:
+    """「到了宜蘭離可以入住還有多久」「退房到上車中間幾個小時」：兩個時間由程式減。"""
+    today = today or dt.date.today()
+    if len(user) > 60 or not re.search(r"多久|幾個?(小時|鐘頭)|多少時間", user):
+        return ""
+    part = next(s for s in re.split(r"[？?。]", user) if re.search(r"多久|幾個?(小時|鐘頭)|多少時間", s))
+    kinds = {"入住": r"入住", "退房": r"退房", "上車": r"上車|開車|發車|搭車|坐車|火車|高鐵|回程", "起飛": r"起飛|飛機|登機|班機", "到": r"到了|抵達|下車|下飛機|到達"}
+    said = sorted((m.start(), k) for k, rx in kinds.items() if (m := re.search(rx, part)))
+    if len(said) != 2 or not inside.ready(db):
+        return ""
+    got, files = [], {}
+    for r in db.q("SELECT p.file,p.text FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 400", (" OR ".join(inside._phrase(w) for w in ("入住", "退房", "車票", "機票", "起飛")),)):
+        files[r["file"]] = r["text"]
+    for t in files.values():
+        day = None
+        for line in no_orders(t)[0].splitlines():
+            for s in re.split(r"[，,；;。]", line):
+                if m := _DAY.search(s):
+                    try:
+                        day = dt.date(int(m[1]), int(m[2]), int(m[3]))
+                    except ValueError:
+                        day = None
+                rest = _DAY.sub(" ", s)
+                if day and day >= today and (c := remind.clock(rest)):
+                    w = "入住" if "入住" in s else "退房" if "退房" in s else "起飛" if "起飛" in s else "到" if re.search(r"到\s*(\d+\s*張)?\s*$|抵達|到達", rest) else "上車" if re.search(r"開\s*(\d+\s*張)?\s*$|發車|出發", rest) else ""
+                    if w:
+                        got.append((dt.datetime.combine(day, dt.time(c[0], c[1])), w))
+    got = sorted(set(got))
+    if sum(w == "入住" for _, w in got) != 1:                 # 有兩趟以上就不猜
+        return ""
+    a, b = said[0][1], said[1][1]
+    for t0, w0 in got:
+        if w0 == a and (nxt := next((t for t, w in got if w == b and t0 < t < t0 + dt.timedelta(hours=18)), None)):
+            n = int((nxt - t0).total_seconds() // 60)
+            say = lambda k, t: {"到": "到站是", "入住": "可以入住是", "退房": "最晚退房是", "上車": "車子開是", "起飛": "飛機起飛是"}[k] + remind._say(t.time())
+            return f"{nice(t0.date(), today)}，{say(a, t0)}，{say(b, nxt)}，中間有 " + (f"{n // 60} 個小時" if n >= 60 else "") + (f" {n % 60} 分鐘" if n % 60 else "") + "。"
+    return ""

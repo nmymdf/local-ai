@@ -167,3 +167,11 @@ def test_advice_is_about_his_own_papers(tmp_path):
     d = dt.date.today() + dt.timedelta(days=15); db = _home(tmp_path, 定存單=f"定期存款存單\n本金 500,000 元\n年利率 1.7%\n到期日 {d.year} 年 {d.month} 月 {d.day} 日")
     e = Script("先續存。", "拆開存。"); a = Agent(db, e); a.ask("定存到期要續存還是拿出來？"); assert "500,000" in e.saw[-1] and "8,500 元" in e.saw[-1] and "還有 15 天" in e.saw[-1]
     a.ask("如果我半年後要用二十萬呢？"); assert e.saw[-1].count("8,500 元") == 1
+
+
+def test_hours_between_train_and_hotel(tmp_path):
+    z = lambda n: (lambda d: f"{d.year} 年 {d.month} 月 {d.day} 日")(dt.date.today() + dt.timedelta(days=n))
+    db = _home(tmp_path, 宜蘭民宿=f"訂房確認\n入住 {z(10)} 下午 3 點後\n退房 {z(11)} 上午 11 點前\n雙人房一晚 3,800 元，已付訂金 1,000 元", 火車票=f"台鐵車票\n{z(10)} 普悠瑪 臺北 09:12 開，宜蘭 10:28 到 2 張\n{z(11)} 自強 宜蘭 16:05 開，臺北 17:40 到 2 張\n票價合計 872 元")
+    assert "中間有 5 個小時 5 分鐘" in Agent(db).ask("第二天退房到上車中間有幾個小時？")
+    e = Script("可以去咖啡廳。"); Agent(db, e).ask("到了宜蘭離可以入住還有多久？這段時間可以做什麼？太太膝蓋不好"); assert "4 個小時 32 分鐘" in e.saw[-1]
+    r = Agent(db).ask("這趟總共要花多少？還有多少沒付？"); assert "車票 872 元" in r and "總共 4,672 元" in r and "還要付 2,800 元" in r
