@@ -159,3 +159,25 @@ def test_cancel_means_the_last_thing(tmp_path):
     assert db.one("SELECT COUNT(*) n FROM notes")["n"] == 1 and not db.one("SELECT 1 FROM events")
     assert "健保卡" in a.ask("明天要記得帶健保卡") and db.one("SELECT title FROM events")["title"] == "帶健保卡"
     a.ask("買菜花了 300，記一下"); a.ask("剛剛那筆取消"); assert db.one("SELECT COUNT(*) n FROM notes WHERE kind='記帳'")["n"] == 0
+
+
+def test_said_once(tmp_path):
+    d = DB(tmp_path / "x.db"); n = dt.datetime(2027, 1, 2, 9, 0); t = remind.Talk(d); h = lambda q: t.hear(q, n)[0]
+    assert "1 月 8 日" in h("大姊說禮拜五要來吃飯") and "大姊來吃飯" in h("禮拜五有誰要來") and "移到 1 月 9 日" in h("把禮拜五的改到禮拜六") and "大姊" in h("1 月 9 日有誰要來") + h("下禮拜六有誰要來")
+    assert "4 月 2 日" in h("冰箱的濾心三個月換一次，今天剛換") and "4 月 2 日" in h("什麼時候要換濾心")
+    got = h("上午十點跟下午三點都要吃藥，提醒我"); assert "早上 10 點" in got and "下午 3 點" in got and "「吃藥」" in got
+    assert [e["time"] for e in d.q("SELECT time FROM events WHERE title='吃藥' ORDER BY time")] == ["10:00", "15:00"]
+    h("每天早上八點和晚上八點都要量血壓，提醒我"); assert d.one("SELECT COUNT(*) n FROM events WHERE title='量血壓' AND every='day'")["n"] == 2
+    assert "40 分" in h("衣服洗好了提醒我去晾，四十分鐘")
+    k = d.one("SELECT COUNT(*) n FROM events")["n"]
+    for q in ("颱風說禮拜五會來", "氣象說禮拜五會來颱風", "女兒說明天可能會來", "三個月換一次好嗎", "牙刷三個月換一次就好", "誰禮拜五要來", "什麼時候要換工作", "孫子明天要來嗎"): h(q)
+    assert d.one("SELECT COUNT(*) n FROM events")["n"] == k, [e["title"] for e in d.q("SELECT title FROM events")]
+
+
+def test_wan_parking_and_again(tmp_path):
+    from butler import book
+    assert book._n("三萬") == 30000 and book._n("三萬二") == 32000 and book._n("一萬二千") == 12000 and book._n("三百五") == 350
+    db, a = _ask(tmp_path, {"x": "y"})
+    a.ask("借我兒子三萬"); a.ask("好"); a.ask("兒子還了一萬"); assert "兒子欠你 20,000 元" in a.ask("兒子還欠多少")
+    a.ask("我把車停在 B2 的 36 號"); a.ask("車停在路邊全家對面"); got = a.ask("車停哪"); assert "全家對面" in got and "B2" not in got
+    assert a.ask("剛剛說的再說一次") == got and "5,050" in a.ask("1 加到 100 是多少")

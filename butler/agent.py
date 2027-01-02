@@ -332,6 +332,10 @@ class Agent:
                 self.looked = 6
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not hidden and self.history and re.fullmatch(r"(你)?(剛剛|剛才)?(說的?)?(什麼)?[，, ]*(再|重)(說|講)一?(次|遍)(剛剛說的|給我聽)?[。！!？? ]*|(你)?(剛剛|剛才)說(了)?什麼[？? ]*", clean):          # 「剛剛說的再說一次」：照原話，不重新想
+            msg = self.history[-1]["content"]
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and not hidden and (msg := trip.rise(clean, [m["content"] for m in reversed(self.history) if m["role"] == "assistant"])):
             on_text(msg)
             return self._finish(clean, msg)

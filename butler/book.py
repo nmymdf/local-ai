@@ -30,7 +30,8 @@ def _n(s) -> float:
     s = s.replace(",", "").replace("，", "").strip()
     if m := re.fullmatch(r"(\d+(?:\.\d+)?)\s*([萬千百])", s):
         return float(m[1]) * {"萬": 1e4, "千": 1e3, "百": 1e2}[m[2]]
-    return float(think._cn(s) or 0)
+    from .everyday import _big
+    return float((_big(s) if "萬" in s else think._cn(s)) or 0)          # 「三萬」以前算成 0，整筆都沒記到
 
 
 def _fmt(x) -> str:
@@ -307,7 +308,7 @@ class Book:
 
     def _loan(self, s):
         q = s.rstrip("？?。！!呢啊嗎 ")
-        if re.search(r"誰(還)?(欠|沒還)(我)?|(我)?(還)?欠(了)?誰|借(出去|給別人)(的)?(錢)?(有)?(哪些|多少)|(?P<w>[\u4e00-\u9fffA-Za-z]{2,4})(還)?(欠我|沒還我)多少", q) and len(q) < 22:
+        if re.search(r"誰(還)?(欠|沒還)(我)?|(我)?(還)?欠(了)?誰|借(出去|給別人)(的)?(錢)?(有)?(哪些|多少)|(?P<w>[\u4e00-\u9fffA-Za-z]{2,4})(還)?(欠我?|沒還我?)多少", q) and len(q) < 22:
             if not self.used("借還"):
                 return None
             by = {}
@@ -322,6 +323,8 @@ class Book:
             return None
         s = re.sub(r"^(請|麻煩)?(幫我)?(記一下|記下來|記)[，,： ]*", "記一下，", s)
         amt, who = rf"(?P<n>{_CN})\s*{_YUAN}?", r"(?P<w>[\u4e00-\u9fffA-Za-z]{1,6}?)"
+        s = re.sub(r"借我(?=(兒子|女兒|媳婦|女婿|弟|妹|哥|姊|姐|爸|媽|同事|朋友|鄰居|同學|孫|姪|侄|外甥|阿))", "借給", s)          # 「借我兒子三萬」是借給兒子
+        s = re.sub(rf"(?<=還)了(?=(?:{_CN})\s*{_YUAN}?\s*[。！!]*$)", "了我", s) if (k := re.match(r"(?:記一下，)?([\u4e00-\u9fff]{1,5}?)還了", s)) and k[1] != "我" and self.db.one("SELECT 1 FROM notes WHERE kind='借還' AND who=?", (k[1],)) else s
         for rx, sign in ((rf"(?:我)?借(?:給|了)\s*{who}\s*{amt}", 1), (rf"{who}(?:跟|向)我借了?\s*{amt}", 1), (rf"(?:我)?(?:跟|向){who}借了?\s*{amt}", -1), (rf"{who}(?:還)?欠我\s*{amt}", 1), (rf"我(?:還)?欠\s*{who}\s*{amt}", -1), (rf"我還(?:了|給)?{who}\s*{amt}", 1), (rf"{who}(?:已經)?還(?:了我?|我了?)\s*{amt}", -1)):
             m = re.search(r"(?:^|[，,。 天])" + rx + r"\s*(?:了)?[。！!]*$", s)
             if m and _n(m["n"]) > 0:
@@ -339,6 +342,15 @@ class Book:
         clear = bool(re.search(r"記(一下|下|住|得)|別忘", s))              # 明白說「記下來」的，走「記得的事」那條路
         t, know = s, [r["text"] for r in self.db.q("SELECT text FROM memory ORDER BY id")]
         offer = lambda x: None if clear else self._offer("事實", [{"kind": "事實", "title": x}], False)
+        # 車停哪裡：每次都不一樣，只看最後一次
+        if (m := re.fullmatch(r"(?:記一下[，, ]*)?(?:我)?(?:今天)?(?:把)?(?:車子?|機車|汽車|摩托車|腳踏車)(?:我)?(?:是)?停(?:在|到)(?P<y>[^，,。？?]{2,24})(?:[，, ]*記一下)?[。！! ]*", t)) and not re.search(r"哪|什麼|可以|會不會|嗎", m["y"]):
+            now = dt.datetime.now()
+            self.db.run("UPDATE notes SET done=? WHERE kind='停車' AND done=''", (now.date().isoformat(),))
+            self.put([{"kind": "停車", "title": m["y"].strip(), "unit": now.strftime("%H:%M")}])
+            return f"記住了，車停在{m['y'].strip()}。找不到的時候問我「車停哪」。"
+        if re.fullmatch(r"(我|我們)?(的)?(把)?(車子?|機車|汽車|摩托車|腳踏車)(我)?(是)?停(在|到)?(哪裡?|哪兒|哪邊|什麼地方)(了)?", q) and (r := self.db.one("SELECT * FROM notes WHERE kind='停車' AND done='' ORDER BY id DESC LIMIT 1")):
+            d = dt.date.fromisoformat(r["day"])
+            return f"停在{r['title']}。（{'今天' if d == dt.date.today() else think.nice(d, dt.date.today())} {r['unit']} 你跟我說的。）"
         # 東西放哪裡
         if m := re.fullmatch(r"(?:請問)?(?:我|我們|家裡)?(?:的)?(?P<x>[^，,]{1,14}?)(?:我)?(?:是)?(?:放|收|擺|藏|存)?(?:在|到|去)?(?:哪裡?|哪兒|哪邊|什麼地方)(?:去)?(?:了)?", q):
             k = re.sub(r"\W|我的?|的|那個", "", m["x"])

@@ -419,6 +419,13 @@ def _shop(user):
     return None
 
 
+def _run(user):
+    """「1 加到 100 是多少」。"""
+    m = re.fullmatch(r"(?:請問)?(?:從)?\s*(\d{1,6}|一)\s*(?:一直)?加到\s*(\d{1,6}|[一二三四五六七八九]?[十百千])\s*(?:總共|一共)?(?:是|等於)?(?:多少)?[？?。= ]*", user)
+    a, b = (int(_cn(m[1]) or 0), int(_cn(m[2]) or 0)) if m else (1, 0)
+    return f"{a:,} 加到 {b:,} ＝ {(a + b) * (b - a + 1) // 2:,}。\n算法：頭尾相加 {a + b:,}，乘以有幾個數 {b - a + 1:,}，再除以 2。" if b > a else None
+
+
 def _between(user):
     """「兩點到五點四十中間幾個小時」「十一點半睡到六點十分，睡了幾個小時」。"""
     t = r"(早上|上午|凌晨|清晨|中午|下午|傍晚|晚上|半夜)?\s*(\d{1,2}|十[一二]?|[一二兩三四五六七八九])\s*[點:：]\s*(半|整|\d{1,2}|[一二三四五]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九]|[一二三四五六七八九])?\s*分?"
@@ -446,4 +453,4 @@ def _between(user):
 
 def hear(user, today=None):
     today = today or dt.date.today()
-    return _span_day(user, today) or _shop(user) or _between(user) or _now(user) or sums(user) or weekday(user, today) or _festival(user, today) or _fractions(user) or _units(user) or _later(user, today) or _calendar(user, today)
+    return _run(user) or _span_day(user, today) or _shop(user) or _between(user) or _now(user) or sums(user) or weekday(user, today) or _festival(user, today) or _fractions(user) or _units(user) or _later(user, today) or _calendar(user, today)
