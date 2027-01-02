@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import book, care, clinic, desk, everyday, digest, expiry, gather, hands, hardware, heard, ics, kids, learn, lease, models, monthly, practice, quotes, remind, revise, rules, trip, tube, work
+from . import book, care, clinic, desk, everyday, digest, expiry, gather, hands, hardware, heard, ics, kids, learn, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, work
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -325,6 +325,9 @@ class Agent:
         if not self.scene and care.fake_alarm(clean):
             on_text(care.PC)
             return self._finish(clean, care.PC)
+        if not self.scene and (msg := pc.hear(clean)):                       # 「電腦的字太小了怎麼放大？」
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and (msg := care.sure_win(clean)):
             on_text(msg)
             return self._finish(clean, msg)
