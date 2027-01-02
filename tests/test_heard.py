@@ -263,3 +263,11 @@ def test_he_can_see_this_computer(tmp_path):
     a = pc.spec("怎麼看這台電腦的顯示卡跟記憶體", d); assert "1050 Ti（4 GB）" in a and "記憶體：大約" in a
     d.set("gpu", "沒有顯示卡"); assert "沒有看到" in pc.spec("我的電腦顯示卡是什麼", d)
     for q in ("要換什麼顯示卡比較好", "電腦記憶體不夠要買多大", "什麼是記憶體", "手機記憶體多大"): assert not pc.spec(q, d), q
+
+
+def test_red_envelopes():
+    from butler.everyday import Gifts
+    g = Gifts(); assert "6,000 元" in g.hear("孫子三個、外甥兩個，一個人包一千二，要準備多少？"); r = g.hear("孫子改包兩千"); assert "8,400 元" in r and "外甥 2 個，每人 1,200 元" in r, r
+    assert "10,400 元" in g.hear("孫子其實有四個"); assert g.hear("今天好冷") is None and g.hear("孫子改包兩千") is None
+    assert "12,000 元" in Gifts().hear("5個孫子 1個外甥 每人發2000 總共多少")
+    for q in ("孫子三個都好可愛", "兩個小孩一個人一間房要多少錢", "幫我寫紅包上的字給孫子", "三個朋友一起吃飯 一個人多少"): assert Gifts().hear(q) is None, q

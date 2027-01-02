@@ -210,7 +210,7 @@ class Agent:
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
         self.clinic, self._pills = clinic.Clinic(db), ""
         self.lead = lead.Lead(db)
-        self._lease, self._cars, self._meet, self.budget = None, False, "", everyday.Budget()
+        self._lease, self._cars, self._meet, self.budget, self.gifts = None, False, "", everyday.Budget(), everyday.Gifts()
         self._work = None                           # 剛做完的那件事：{"last" 做好的表或文字, "user" 他說的, "say" 我說的, "ask" 在等他補充, "events" 等他說好才記, "age"}
         self.book = book.Book(db, self._keep)
         self._art, self._wait = None, False         # 剛讀完的那篇文章；他說要給我看，還沒貼
@@ -457,7 +457,7 @@ class Agent:
         if not self.scene and not hidden and self.history and (msg := everyday.shift(clean, self.history[-1]["content"]) or self._again(clean) or self._that_day(clean, on_card) or self._note_line(clean, on_card)):
             on_text(msg)
             return self._finish(clean, msg)
-        if not self.scene and not hidden and (msg := self.budget.hear(clean) or everyday.hear(clean) or kids.why(clean) or kids.answers(clean, next((m["content"] for m in reversed(self.history) if m["role"] == "assistant"), ""))):       # 「今天農曆幾號」「1 公頃是幾坪」「還可以存多少」
+        if not self.scene and not hidden and (msg := self.gifts.hear(clean) or self.budget.hear(clean) or everyday.hear(clean) or kids.why(clean) or kids.answers(clean, next((m["content"] for m in reversed(self.history) if m["role"] == "assistant"), ""))):       # 「今天農曆幾號」「1 公頃是幾坪」「還可以存多少」
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and not care.risky(clean) and not hidden and (got := self.dues.hear(clean)):       # 「我的保單什麼時候到期，幫我設提醒」
@@ -1717,6 +1717,8 @@ class Agent:
                 text = re.sub(r"(?m)^[ 　]*[\[〔【（(](?:這裡|此處|可以|可|請|如果|視情況|例如)[^\]〕】）)\n]{6,}[\]〕】）)][ 　]*\n?", "", text)
                 text = re.sub(r"(?:爸爸?|父親?)\s*[/／或]\s*(?:媽媽?|母親?)(?:[ 　]*[（(〔][^）)〕\n]{0,10}選[^）)〕\n]{0,6}[）)〕])?(?=\s*(?:敬上|上|筆|字|$))", self.db.get("name") or "爸爸/媽媽", text)
                 text = re.sub(r"\n{3,}", "\n\n", text)
+            if re.search(r"吃素|素食|吃齋", self._said) and re.search(r"(?m)^.*素.*[蒜蔥韭蛋]|^.*[蒜蔥韭蛋].*素", text) and not re.search(r"五辛|(蒜|蔥).{0,12}(不吃|先問|拿掉|不要放)", text):
+                text = text.rstrip() + "\n\n先問吃素的人吃不吃蔥、蒜和蛋，很多人是不吃的；不吃的話，那幾道不要放蔥蒜，鍋子也先煮素的。"
             if self._letter:                                   # 寫給女兒，卻自己編一個「阿華」
                 text = think.right_dear(text, self._said, self._known())
             if self._letter and self.name:

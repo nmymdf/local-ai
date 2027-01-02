@@ -177,6 +177,38 @@ def _amount(m):
     return int(n)
 
 
+_KIN = r"外孫女?|孫子女?|孫女|孫|外甥女?|姪子|姪女|侄子|侄女|兒子|女兒|媳婦|女婿|小孩|孩子|晚輩|長輩|爸媽|兄弟|姐妹|姊妹|員工|同事|鄰居小孩|朋友|親戚|大人|老人家?"
+_N = r"\d{1,3}|[一二兩三四五六七八九十]{1,3}"
+
+
+class Gifts:
+    """「孫子三個、外甥兩個，一個人包一千二，要準備多少？」「孫子改包兩千」：幾個人乘多少錢，接著改也算得對。"""
+    def __init__(self):
+        self.rows = []
+
+    def hear(self, user):
+        rows, self.rows = self.rows, []
+        if len(user) > 70:
+            return None
+        if rows and (m := re.search(rf"({_KIN})(?:的)?(?:都|就)?(?:改|換)?(?:成|為)?(?:每人|一個人|各)?(?:改)?(?:包|給|發|送|成)\s*" + _AMT, user)) and len(user) < 24:
+            n, hit = _amount((m[0], *m.groups()[1:])), [r for r in rows if r[0][:1] == m[1][:1]]
+            if n >= 50 and hit:
+                return self._say([(w, k, n if (w, k, e) in hit else e) for w, k, e in rows])
+        if rows and (m := re.search(rf"({_KIN})(?:是|改成|有|變成|其實)*\s*({_N})\s*(?:個|位)", user)) and len(user) < 20 and any(r[0][:1] == m[1][:1] for r in rows):
+            return self._say([(w, int(_cn(m[2])) if w[:1] == m[1][:1] else k, e) for w, k, e in rows])
+        who = [(a or d, int(_cn(b or c) or 0)) for a, b, c, d in re.findall(rf"({_KIN})(?:有|是)?\s*({_N})\s*(?:個|位)|({_N})\s*(?:個|位)({_KIN})", user)]
+        each = re.search(r"(?:一個人|每個人|每人|一人|每個|每位|各|一個)(?:都)?(?:要)?(?:包|給|發|送)?\s*" + _AMT, user)
+        if not who or not each or not all(k for _, k in who) or not re.search(r"包|給|發|送|紅包", user) or not re.search(r"多少|總共|一共|準備", user) or (n := _amount((each[0], *each.groups()))) < 50:
+            return None
+        return self._say([(w, k, n) for w, k in who])
+
+    def _say(self, rows):
+        self.rows = rows
+        t = sum(k * e for _, k, e in rows)
+        one = f"{sum(k for _, k, _ in rows)} 個人，每人 {rows[0][2]:,} 元" if len({e for *_, e in rows}) == 1 else "；".join(f"{w} {k} 個，每人 {e:,} 元，共 {k * e:,} 元" for w, k, e in rows)
+        return f"總共要準備 {t:,} 元。\n{one}。" + ("\n過年前銀行換新鈔要排隊，早點去換。" if t >= 1000 else "")
+
+
 class Budget:
     """「薪水三萬八，房租一萬二，吃飯八千，還可以存多少？」「存到三十萬要多久？」"""
     def __init__(self):
