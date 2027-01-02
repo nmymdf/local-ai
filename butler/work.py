@@ -741,6 +741,8 @@ class Job:
         if re.search(r"生日", self.user) and re.search(r"祝", self.user):                # 祝福裡不要寫人家是哪一年生的
             r = re.sub(r"(?:在|於)?\s*\d{4}\s*[/年.\-]\s*\d{1,2}\s*[/月.\-]\s*\d{1,2}\s*日?\s*(的)?(?=[^\n]{0,4}生日)", "", r)
         r = scrub(r if re.search(r"日文|日語|韓文|韓語|簡體", self.user + s["what"]) else tw(r))[0]
+        if not re.search(r"寫|信|翻|稿|祝|致詞|公告|回覆|通知|傳給|訊息|邀請", self.user):
+            r = r.replace("您", "你")                       # 是說給他聽的，跟平常講話一樣
         if body and "｜" not in r and re.search(r"說明|報告|紀錄|記錄|整理|一頁", self.user + s["what"]) and (t := next((v for v in src if isinstance(v, T) and 2 < len(v.rows) <= 60), None)):
             r += "\n\n每一筆紀錄：\n" + t.lines(60)                    # 給醫生看的，光有平均不夠，每天的數字也要在
         self.log.append("寫好內容")
@@ -996,6 +998,8 @@ def _each(text, src) -> str:
     # 名字已經填對、只是外面還包著括號：「[李志強] 祝您生日快樂」，拿掉括號就好，不要當成空格
     known = {str(x).strip() for t in src if isinstance(t, T) for r in t.rows for x in r if x is not None and len(str(x).strip()) > 1}
     text = re.sub(r"[\[〔{]{1,2}\s*([^\[\]〔〕{}\n]{2,20}?)\s*[\]〕}]{1,2}", lambda m: m[1] if m[1] in known else m[0], text)
+    # 自己成一行的「【申請理賠文件清單】」是標題，不是要填的空格
+    text = re.sub(r"(?m)^([ \t]*)[\[【〔]\s*([\u4e00-\u9fff]{4,20})\s*[\]】〕][ \t]*$", lambda m: m[0] if re.search(r"姓名|名字|大名|稱呼|日期|電話|地址|落款|署名|簽名|時間|地點|金額|單位|職稱|公司", m[2]) else m[1] + m[2], text)
     # 它已經一人寫一句，只是名字都留空：「[同學A姓名] 生日快樂」「＿＿＿＿ 生日快樂」，幾句剛好幾個人，照順序填
     gap = re.compile(r"[\[【〔{]{1,2}[^\]】〕}\n]{0,12}[\]】〕}]{1,2}|[_＿]{2,}|[○Ｏ]{2,}")
     who = next((v for v in src if isinstance(v, T) and 1 < len(v.rows) <= 20 and any(re.search(r"姓名|名字|稱呼", str(c)) for c in v.cols)), None)

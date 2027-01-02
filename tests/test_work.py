@@ -578,3 +578,10 @@ def test_interest_rate_is_a_percent():
     assert W.sheet.add(W.T(["本金", "利率"], [[500000, "1.7%"]]), "利息", "本金*利率").rows[0][-1] == 8500
     assert W.sheet.add(W.T(["本金", "利率"], [[500000, 0.017]]), "利息", "本金*利率").rows[0][-1] == 8500
     assert W.sheet.add(W.T(["美金", "匯率"], [[100, 31.5]]), "台幣", "美金*匯率").rows[0][-1] == 3150
+
+
+def test_heading_in_brackets_is_not_a_blank():
+    from butler import work
+    t = work._each("【申請理賠文件清單】\n\n□ 診斷證明書", [])
+    assert t.startswith("申請理賠文件清單") and "＿" not in t
+    assert "＿＿" in work._each("親愛的\n[對方姓名]\n您好", [])
