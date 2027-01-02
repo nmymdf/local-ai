@@ -787,6 +787,19 @@ def made_up_files(answer, evidence) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def right_file_name(db, text) -> str:
+    """「水電行 名名片.txt」：電腦裡沒有這個檔，只有一個幾乎一樣的，就改成真的檔名。"""
+    import difflib
+    for name in dict.fromkeys(re.findall(r"[「『]([^「」『』\n]{2,80}\.[A-Za-z0-9]{2,5})[」』]", text)):
+        if db.one("SELECT 1 FROM files WHERE name=? LIMIT 1", (name,)):
+            continue
+        ext, n = name[name.rfind("."):], len(name)
+        near = {r["name"] for r in db.q("SELECT DISTINCT name FROM files WHERE locked='' AND name LIKE ? AND length(name) BETWEEN ? AND ? LIMIT 3000", ("%" + ext, n - 2, n + 2)) if re.sub(r"\D", "", r["name"]) == re.sub(r"\D", "", name) and difflib.SequenceMatcher(None, r["name"], name).ratio() >= .88}
+        if len(near) == 1:
+            text = text.replace(name, near.pop())
+    return text
+
+
 def no_proof(answer, evidence) -> list[str]:
     """回答裡有、但查到的資料裡沒有的日期、時間、金額、電話。"""
     answer = _by_rule(answer)

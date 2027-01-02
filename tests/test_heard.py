@@ -287,3 +287,24 @@ def test_tell_her_about_it(tmp_path):
     scan.scan(d, tmp_path / "碟"); inside.build(d); a.ask("媽媽什麼時候看醫生？"); a.ask("提前一天提醒我"); said.clear(); a.ask("順便寫一段話跟姊姊說")
     t = "\n".join(said); assert "傳給姊姊的短訊息" in t and "骨科" in t and "提醒你" not in t.split("只寫這些")[1][:200], t[:600]
     b = Agent(DB(tmp_path / "y.db"), E()); assert "哪一個" in b.ask("幫我看一下那個")
+
+
+def test_what_to_do_about_the_pressure():
+    from butler import health
+    last = "你記的血壓：\n・1 月 1 日早上　135／82\n平均 138／85，3 次裡有 3 次在 130／80 以上。"
+    r = health.after(last, "要不要去看醫生"); assert "家醫科" in r and "138／85" in r and "開刀" not in r and "手術" not in r
+    assert health.after(last.replace("138／85", "118／72"), "那需要看醫生嗎").startswith("不用特地") and not health.after("今天好冷", "要不要去看醫生") and not health.after(last, "媽媽什麼時候看醫生")
+
+
+def test_cannot_sleep():
+    from butler import health
+    assert "起床" in health.sleep("最近都睡不好，半夜三點就醒") and "醫" in health.sleep("這陣子一直失眠")
+    for q in ("孫子晚上睡不好", "跟太太吵架睡不著", "媽媽半夜會醒來", "我昨天睡得很好", "幫我寫一段失眠的文章", "早上醒來去散步"): assert not health.sleep(q), q
+
+
+def test_a_file_name_he_really_has(tmp_path):
+    from butler import think
+    d = DB(tmp_path / "x.db"); r = tmp_path / "碟"; r.mkdir()
+    for n in ("水電行 名片.txt", "電費 1月.txt", "電費 2月.txt"): (r / n).write_text("x", encoding="utf-8")
+    scan.scan(d, r); f = lambda t: think.right_file_name(d, t)
+    assert f("根據「水電行 名名片.txt」，有開。") == "根據「水電行 名片.txt」，有開。" and f("在「電費 3月.txt」") == "在「電費 3月.txt」" and f("在「電費 1月.txt」") == "在「電費 1月.txt」"

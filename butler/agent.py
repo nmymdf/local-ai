@@ -451,6 +451,9 @@ class Agent:
             self.looked = 6
             on_text(got[0])
             return self._finish(clean, got[0])
+        if not self.scene and not hidden and (msg := (health.after(self.history[-1]["content"], clean) if self.history else "") or health.sleep(clean)):
+            on_text(msg)
+            return self._finish(clean, msg)
         if not self.scene and not hidden and (got := health.hear(self.db, clean)):       # 「兩次檢驗報告差在哪裡」「這幾天血壓怎麼樣」「第二劑什麼時候打」
             on_card({"type": "files", "title": "照這些單子說的", "total": len(got[1]), "bytes": sum(f["size"] for f in got[1]), "rows": got[1]})
             self.looked = 6
@@ -964,6 +967,7 @@ class Agent:
             x = re.search(m["w"] + r"[^\n。]{0,8}?((?:20\d\d\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*日)", old)
             ds = [d for _, d in dates_in(x[1], today)] if x else []
             title = re.sub(r"(什麼時候|哪一?天|何時|可以|要|我的?|[？?。，, ])", "", self.history[-2]["content"])[:14] if len(self.history) > 1 else ""
+            title = re.sub(r"^(.+[劑針])(打|去打)$", r"打\1", title)
         elif m := re.fullmatch(r"(記得|到時候)?(提醒我?|幫我記)(一下)?(?P<w>回覆|報名|繳件|交件|送件|領取|取貨|訂購)(的)?(期限|截止日?|日期)?(好嗎|喔)?[。！! ]*", user):
             ds, title = [], ""
             for r in self.db.q("SELECT p.text,f.name FROM grams JOIN pieces p ON p.id=grams.rowid JOIN files f ON f.id=p.file WHERE grams MATCH ? AND f.locked='' LIMIT 200", (inside._phrase(m["w"]),)) if inside.ready(self.db) else ():
@@ -1717,6 +1721,7 @@ class Agent:
                 text = re.sub(r"(用|存到|放到|備份到|上傳到)?(雲端|iCloud|Google ?(Drive|雲端硬碟)|OneDrive)(硬碟|空間|服務)?(或者?|、|和)(是)?(?=.{0,8}(硬碟|隨身碟|電腦))", lambda m: m[1] if m[1] and m[1] != "上傳到" else "", text)
             text = re.sub(r"你(現在|目前)?(的)?年紀(也|都|已經|有點|漸漸?|越來越)*(大了?|老了?|長了?|不小了?|增長)[，,]\s*", "", text)       # 不要說他老
             text = think.right_year(text, "\n".join(self._proof))
+            text = think.right_file_name(self.db, text)
             if self._letter and not re.search(r"附件|附上|檢附", self._said):
                 text = re.sub(r"[^。！？\n]*(附件|檢附|隨信附|附上)[^。！？\n]*[。！？]?", "", text)      # 他沒有要附東西，信裡不可以寫「請見附件」
             if self._letter:
