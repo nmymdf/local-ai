@@ -122,14 +122,14 @@ def test_where_the_password_is(tmp_path):
 
 
 def test_short_follow_up_sees_the_paper(tmp_path):
-    """「管理費一個月多少」「一年呢」：第二句也要看得到那張收據。"""
+    """「股利會領多少」「匯費呢」：第二句也要看得到那張通知。"""
     import test_daily
-    db, a = _ask(tmp_path, {"管理費收據": "管理費收據\n11 月、12 月 管理費 共 4,800 元"}); seen = []
+    db, a = _ask(tmp_path, {"股利通知": "現金股利發放通知\n甲公司 1,000 股 每股 3.5 元\n匯費 10 元"}); seen = []
     class E:
         def __getattr__(s, n): return lambda *k, **w: None
         def chat(s, m, tools=None, *k, **w): seen.append(str(m)); return {"text": "照收據寫的。", "calls": []}
-    a.engine = E(); a.ask("管理費一個月多少"); n = len(seen); a.ask("一年呢")
-    assert len(seen) > n and "共 4,800 元" in seen[n]
+    a.engine = E(); a.ask("股利會領多少"); n = len(seen); a.ask("匯費呢")
+    assert len(seen) > n and "每股 3.5 元" in seen[n]
 
 
 def test_birthday_and_money_said_in_passing(tmp_path):
@@ -242,3 +242,10 @@ def test_phone_on_the_same_line(tmp_path):
     db, a = _ask(tmp_path, {"會員名單": "王小明 0911-000-111\n李大華 0922-000-222", "健康手冊": "仁愛動物醫院 02-2345-1111\n體重 12 公斤", "兩支": "水電行 02-1111-2222\n水電行 0933-111-222"})
     assert "0911-000-111" in a.ask("小明電話") and "02-2345-1111" in a.ask("動物醫院電話幾號？")
     for q in ("水電行電話", "林先生電話", "我的電話", "電話怎麼打"): assert not think.phone(db, q), q
+
+
+def test_fee_per_month(tmp_path):
+    db, a = _ask(tmp_path, {"管理費收據": "管理費收據\n2026 年 12 月 1 日\n11 月、12 月 管理費 共 4,800 元", "網路": "網路費 每月 899 元", "電費一": "1 月到 2 月 電費 共 1,200 元", "電費二": "3 月到 4 月 電費 共 1,600 元"})
+    assert "2,400 元" in a.ask("管理費一個月多少") and "28,800" in a.ask("一年呢") and "10,788" in a.ask("網路費一年多少")
+    from butler import bills
+    assert not bills.each_month(db, "電費一個月多少") and not bills.each_month(db, "一年呢", "今天天氣")

@@ -3,7 +3,8 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-from . import expiry, words
+from . import expiry, inside, words
+from .letters import no_orders
 from .remind import F
 from .think import nice
 
@@ -95,3 +96,33 @@ def _paid(db, x, evs, w, now):
     if got and n:
         out.append(f"要記到帳裡的話，跟我說「記帳 {w} {n}」。")
     return "\n".join(out), card(got[0]) if got else []
+
+
+def each_month(db, user, before=""):
+    """「管理費一個月多少」「一年呢」：收據寫「11 月、12 月 共 4,800 元」，除以月數。26B 只把收據唸一遍。"""
+    k = r"管理費|停車費|網路費|第四台|有線電視|電話費|學費|安親班|補習費|清潔費|瓦斯費|水費|電費"
+    m = re.fullmatch(rf"[，, ]*(?:請問|那)?(?:我們?家?|家裡)?(?:的)?(?P<w>{k})?(?:平均)?(?P<u>一個月|每個?月|一年|一整年|全年|每年)(?:的)?(?P<w2>{k})?(?:要|是|大概|平均|繳|付|花)*(?:多少(?:錢)?|呢)[？?。 ]*", user)
+    w = m and (m["w"] or m["w2"] or ((x := re.search(k, before)) and x[0]))
+    if not w or not m["w"] and not m["w2"] and len(user) > 8 or not inside.ready(db):
+        return None
+    got = {}
+    for r in db.q("SELECT p.text,p.file FROM grams JOIN pieces p ON p.id=grams.rowid JOIN files f ON f.id=p.file WHERE grams MATCH ? AND f.locked='' LIMIT 100", (inside._phrase(w),)):
+        for x in no_orders(r["text"])[0].splitlines():
+            if w not in x:
+                continue
+            a = re.search(r"(?:共|合計|總計|計)\s*(?:NT\$|\$)?\s*(\d[\d,]*)\s*元", x) or re.search(r"(\d[\d,]*)\s*元", x)
+            span = re.search(r"(?<!\d)(\d{1,2})\s*月?\s*(?:到|至|~|～|-)\s*(\d{1,2})\s*月", x)
+            ms = (int(span[2]) - int(span[1])) % 12 + 1 if span else len(set(re.findall(r"(?<!\d)(\d{1,2})\s*月(?!\s*\d)", x)))
+            if re.search(r"每月|每個月|一個月|月繳", x):
+                ms = 1
+            if a and 1 <= ms <= 12 and len(re.findall(r"\d[\d,]*\s*元", x)) == 1:
+                got.setdefault((int(a[1].replace(",", "")), ms), r["file"])
+    if len({n / c for n, c in got}) != 1:
+        return None
+    (n, c), i = next(iter(got.items()))
+    f, one = dict(db.one("SELECT * FROM files WHERE id=?", (i,))), n / c
+    show = lambda v: f"{v:,.0f}"
+    how = f"「{f['name']}」寫 {c} 個月共 {show(n)} 元" if c > 1 else f"「{f['name']}」寫一個月 {show(n)} 元"
+    if "年" in m["u"]:
+        return f"{w}一年 {show(one * 12)} 元（一個月 {show(one)} × 12）。\n{how}；中間有調整或打折的話，會不一樣。", f
+    return f"{w}一個月 {show(one)} 元。\n{how}。", f

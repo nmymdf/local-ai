@@ -342,6 +342,10 @@ class Agent:
         if not self.scene and not hidden and (msg := trip.rise(clean, [m["content"] for m in reversed(self.history) if m["role"] == "assistant"])):
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and not hidden and (got := bills.each_month(self.db, clean, " ".join(m["content"] for m in self.history[-2:]))):
+            on_card({"type": "files", "total": 1, "bytes": got[1]["size"], "rows": [got[1]]})
+            on_text(got[0])
+            return self._finish(clean, got[0])
         if not self.scene and not hidden and not think.remembered(self.db, clean) and (got := think.phone(self.db, clean)):
             on_card({"type": "files", "total": 1, "bytes": got[1]["size"], "rows": [got[1]]})
             on_text(got[0])
