@@ -132,3 +132,9 @@ def test_pills_are_copied_word_for_word(tmp_path, monkeypatch):
     db = _home(tmp_path, 用藥清單="用藥清單\n脈優 5 毫克 每天早上一顆（血壓）\n冠脂妥 已停用\n對盤尼西林過敏"); out = tmp_path / "出"; out.mkdir(); monkeypatch.setattr(hands, "folder", lambda: out)
     a = Agent(db); r = a.ask("我現在在吃哪些藥？"); assert "吃 1 種藥" in r and "已經停的" in r and "對盤尼西林過敏" in r
     r = a.ask("寫成一張小卡片給醫生看，存成 Word"); assert r.index("過敏") < r.index("脈優") and (out / "我的用藥卡.docx").exists()
+
+
+def test_never_tells_him_to_stop_pills():
+    """真 AI 說過「有任何不舒服，要立刻停藥」。"""
+    assert care.keep_pills("要定時吃。如果身體有任何不舒服，要立刻停藥並去看醫生。") == "要定時吃。吃藥後覺得不舒服，不要自己停藥，先打電話問開藥的醫院或藥局；喘、胸痛、快昏倒就打 119。"
+    for t in ("不要自己停藥，先問醫生。", "起疹子、喘不過氣就立刻停藥，打 119。", "先停車再下來。", "可以問醫生能不能停藥。"): assert care.keep_pills(t) == t

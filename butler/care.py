@@ -191,6 +191,16 @@ def medicine(db, user):
     return say, [{"type": "files", "total": 1, "bytes": row["size"], "rows": [dict(row)]}]
 
 
+def keep_pills(t) -> str:
+    """「有任何不舒服要立刻停藥」：血壓藥、阿斯匹靈自己突然停會出事。換成先問醫生。"""
+    bad = re.compile(r"[^。！？\n]*(?<!不要)(?<!不可)(?<!別)(?<!不能)(?<!不可以)(?<!不要自己)(?<!不要自行)(?<!不要隨便)(立刻|馬上|立即|先|應該|可以|自行|自己|暫時|趕快)(停藥|停止(用藥|服藥|吃藥)|不要(再)?吃(這個)?藥)[^。！？\n]*[。！？]?")
+    def one(m):
+        if re.search(r"(不要|不可以?|不能|別|請勿|切勿)[^，,]{0,6}(停藥|停止)|過敏|起疹|喘不過|呼吸困難|問.{0,6}(醫|藥師).{0,8}(能不能|要不要|可不可以)", m[0]):
+            return m[0]
+        return "吃藥後覺得不舒服，不要自己停藥，先打電話問開藥的醫院或藥局；喘、胸痛、快昏倒就打 119。"
+    return bad.sub(one, t, count=1)
+
+
 def passport(said, t) -> str:
     if "護照" not in t or not re.search(r"(六|6)\s*個月|半年", t):
         return t
