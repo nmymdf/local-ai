@@ -17,7 +17,7 @@ iPhone 版：不需要。只做 Windows。**這個 repo 是公開的，不要寫
 1. **提醒的畫面**：示意圖給他看過，他沒有明白說「可以動手」，只說「請你繼續往下做」，我當成同意先做了，也跟他說了可以改。截圖在 `docs/畫面/提醒_*`。
 2. **測速小程式**：他已跑完（見下面「模型與引擎」），還沒併進 main。程式在 `claude/project-thread-4p51mx` 分支的 `speedtest/`。
 3. **開機待命**：三選一（開著才提醒／關掉視窗也待命／開機就待命），預設是第一種。他沒選之前，不可以自己留在背景。
-4. 英文聲音 Claire 改用官方程式後的對照檔（v5）給過他，還沒回覆。
+4. **中文聲音的快版**（對照檔 v7）是不是還是他選的那個聲音。
 5. **硬碟卡片標出「會自動同步到雲端」**：示意圖做好了（專案檔案的「示意圖」資料夾），還沒改進程式。
 
 ## 他要什麼
@@ -104,12 +104,14 @@ Excel 式輸入（butler/ui/table.py，和影音工坊同一套）：點一下�
 - `hardware.choose`：放得下就用 26B；放不下才用 12B 或 E4B（這兩個還沒考過題）。`models.shared` 會直接用電腦裡已經有的同一個檔（核對指紋），他也可以在聊天說「AI 模型在 D:\…」，或按安裝卡片的「我已經有了」選檔案（12/30 看過示意圖同意）。三個程式共用一個檔。**不可以自己翻硬碟找。**
 - 引擎：llama.cpp `llama-server`。GTX 1050 Ti 是 Pascal，**CUDA 13 不支援，要用 CUDA 12 或 Vulkan 版**。
 
-## 聲音（定案，不要再換）
-- 中文＝Qwen3-TTS 0.6B CustomVoice 的 Serena，用官方程式、起始值固定為 1。`tests/data/voice/o1_0.wav`、`o1_1.wav` 就是 Archie 選的那段，`test_exactly_the_voice_he_chose` 會逐點比對。
-- 英文＝Claire，VoiceDesign 設計的虛構聲音，不是真人。`vd_Claire.wav` 是參考音（程式裡用的是由它算出來的 `butler/assets/speak/claire.npy`），`g_Claire_*.wav` 是他聽到的試聽。
-- 他聽過說「差太多」的：Kokoro 的中文。試過不採用的：ZONOS3、用參考音模仿 Serena、llama.cpp 版的 TTS。「聲線相似度 0.97」沒有鑑別力，不能拿來當成一樣的證據。
+## 聲音（2027-01-02 他重新選過：不用千問的）
+- **英文＝Savannah**（美國 Zyphra 的 ZONOS3-Mini，Apache-2.0），已接在 `voice.Teacher`：用同一個 llama-server 另外開一個，只用處理器，起始值固定為 1。`tests/data/voice/savannah_*.wav` 是他選的錄音，`test_exactly_the_english_voice_he_chose` 逐點比對。引擎換版本時要重跑這一題。
+- **中文他選 Magpie 357M 的 Sofia**（美國 NVIDIA，v5 試聽檔的第 5 個），**還沒接進來，程式裡先留 Serena**。Python 版一句要半分鐘；官方的 NeMo-Speech.cpp 在雲端比講話快。快版要先給他聽過（對照檔 v7），他說可以才換。
+- 沒換以前，中文照舊是 Qwen3-TTS 0.6B 的 Serena，用官方程式、起始值 1，`o1_0.wav`、`o1_1.wav` 和 `test_exactly_the_voice_he_chose` 不要動。
+- 小管家念出來的稱呼用「大哥」，各家念「Archie」都怪。
+- 他聽過說「差太多」的：Kokoro 的中文。英文不再用 Claire。「聲線相似度 0.97」沒有鑑別力，不能拿來當成一樣的證據。
 - 聽：SenseVoice＋silero（sherpa-onnx）。按一下才聽，不做喚醒詞；停了才答；回答要短；不要說「我在」「請說」。
-- 說話需要約 4.3GB 記憶體，而且慢（雲端 2 核講 1 秒要算約 6 秒），他的電腦還沒量。
+- 說中文要約 4.3GB 記憶體而且慢；說英文另外要約 2.2GB，雲端 4 核一句約 2 秒。他的電腦都還沒量。
 
 ## 測試（每次改完都要跑，全部過才算完成）
 - 上傳：`BUTLER_PY=python路徑 tools/ship.sh "說明"`（全部測試過了才會上傳）；接著 `tools/ci.sh 50` 等 Windows 結果。

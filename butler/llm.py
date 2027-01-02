@@ -53,7 +53,7 @@ class Engine:
     def __init__(self, exe=None, model=None, port=None, key=None, ctx=8192, extra=(), keep=None):
         self.exe, self.model, self.port, self.ctx, self.extra = exe, model, port, ctx, list(extra)
         self.key = key or secrets.token_hex(24)
-        self.proc = None
+        self.proc = self.voice = None
         self.log: list[str] = []
         self.again = 0.0                    # 上次自動重開的時間
         self.keep = str(keep) if keep else None            # 「固定說明已經讀過」存在哪個資料夾
@@ -108,6 +108,29 @@ class Engine:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         self.proc = None
+
+    # ---------------------------------------------------------------- 說話（只有做聲音的模型用得到）
+    def speak(self, body) -> bytes:
+        """回傳一段 wav。cut() 可以中途切斷。"""
+        self.voice = c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=120)
+        try:
+            c.request("POST", "/tts", json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + self.key})
+            r = c.getresponse()
+            data = r.read()
+            if r.status != 200:
+                raise LLMError(f"AI 引擎回報錯誤 {r.status}")
+            return data
+        except (OSError, http.client.HTTPException) as e:
+            raise LLMError("AI 引擎沒有回應") from e
+        finally:
+            c.close()
+
+    def cut(self):
+        """把說話的連線切斷，引擎就不會再算下去。"""
+        try:
+            self.voice.sock.shutdown(socket.SHUT_RDWR)
+        except (AttributeError, OSError):
+            pass
 
     # ---------------------------------------------------------------- 少等一點
     def _post(self, path, body, conn=None):

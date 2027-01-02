@@ -139,9 +139,9 @@ def _fake(monkeypatch, tmp_path, slow=0.0):
     class P:
         def poll(self): return None
     opened = []
-    class E:
-        def __init__(self, exe, model, extra=()): self.port, self.key, self.proc = s.server_address[1], "k", None; opened.append((exe, model, list(extra)))
-        def start(self, stop=None): self.proc = P()
+    class E(llm.Engine):
+        def __init__(self, exe, model, extra=()): super().__init__(port=s.server_address[1], key="k"); opened.append((exe, model, list(extra)))
+        def start(self, wait=0, stop=None): self.proc = P()
         def close(self): self.proc = None
     monkeypatch.setattr(llm, "Engine", E)
     child = tmp_path / "child.py"

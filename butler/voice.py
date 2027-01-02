@@ -7,7 +7,6 @@ import os
 import queue
 import re
 import shutil
-import socket
 import struct
 import subprocess
 import sys
@@ -259,7 +258,7 @@ class Teacher:
     VOICE, SEED = "Savannah_en-American_F_1", 1
 
     def __init__(self, home, exe):
-        self.home, self.exe, self.e, self.c = home, exe, None, None
+        self.home, self.exe, self.e = home, exe, None
         self.lock = threading.Lock()                # 開和關不可以同時做，免得關了又留下一個沒人管的引擎
         self.over = False
 
@@ -276,36 +275,24 @@ class Teacher:
 
     def make(self, text, still=lambda: True):
         """回傳（聲音, 取樣率）。still() 變成 False 就是中途被叫停，回傳（None, 0）。"""
-        import http.client
         import io
         import wave
         import numpy as np
         self._open()
         if self.over or not still():
             return None, 0
-        self.c = c = http.client.HTTPConnection("127.0.0.1", self.e.port, timeout=120)
         try:
-            c.request("POST", "/tts", json.dumps({"input": text, "lang": "en", "voice": self.VOICE, "seed": self.SEED, "response_format": "wav"}).encode(),
-                      {"Content-Type": "application/json", "Authorization": "Bearer " + self.e.key})
-            r = c.getresponse()
-            data = r.read()
-            if r.status != 200:
-                raise Problem("說英文的引擎回報錯誤")
-            with wave.open(io.BytesIO(data)) as w:
-                return np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768, w.getframerate()
+            data = self.e.speak({"input": text, "lang": "en", "voice": self.VOICE, "seed": self.SEED, "response_format": "wav"})
         except Exception:
             if self.over or not still():
                 return None, 0
             raise
-        finally:
-            c.close()
+        with wave.open(io.BytesIO(data)) as w:
+            return np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768, w.getframerate()
 
     def stop(self):
-        """把連線切斷，引擎就不會再算下去。"""
-        try:
-            self.c.sock.shutdown(socket.SHUT_RDWR)
-        except (AttributeError, OSError):
-            pass
+        if self.e:
+            self.e.cut()
 
     def close(self):
         self.over = True
