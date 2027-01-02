@@ -51,3 +51,12 @@ def test_it_never_decides_or_pays():
     s = (ROOT / "butler/lead.py").read_text(encoding="utf-8"); assert "approve" not in s and "execute" not in s and "send" not in s
     for x in lead.gather(L.home()):
         if x["big"]: assert "你決定" in x["do"] or "按「同意" in x["do"]
+
+
+def test_what_he_put_off_is_not_asked_again():
+    """今天說過「明天再做」的，今天不再提；設過提醒的不要再問要不要提醒。強制險不可以問要不要續。"""
+    db = L.home(); a = Agent(db, E()); a.ask("我現在該做什麼"); a.ask("下一件"); a.ask("下一件"); r = a.ask("下一件"); assert "汽車保單" in r and "一定要有" in r and "續不續" not in r, r
+    a.ask("好"); a.ask("好"); r = a.ask("明天再做"); assert "提醒" in r
+    from butler import lead
+    g = {x["what"]: x for x in lead.gather(db)}; assert "換浴室燈泡" not in g and "整理護照影本" in g, list(g)
+    c = next(x for k, x in g.items() if k.startswith("汽車保單")); assert c["offer"] == "" and "已經設好" in c["why"]

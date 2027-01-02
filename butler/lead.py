@@ -42,9 +42,19 @@ def _step(name, d, t) -> tuple[str, str, bool]:
     return ("先確認還需不需要做；要的話，今天就做第一步。" if late else "先看一下單子上寫要準備什麼。", "" if late else "remind", False)
 
 
+def _text(db, x) -> str:
+    return " ".join(r["text"] for r in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 8", (x["file"]["id"],)))
+
+
+def _set(db, name, t):
+    """他已經說過「明天再做」或設好提醒的：那天以前不要再問一次。"""
+    k = re.sub(r"\s", "", name or "")
+    return next((dt.date.fromisoformat(r["day"]) for r in db.q("SELECT * FROM events WHERE day>? AND every='' AND remind!='' ORDER BY day", (t.isoformat(),)) if len(k) > 2 and k in re.sub(r"\s", "", r["title"])), None)
+
+
 def _notice(db, x, t):
     """「退租應於 14 日前通知」：真正的最後一天，比到期日早。"""
-    text = " ".join(r["text"] for r in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 8", (x["file"]["id"],)))
+    text = _text(db, x)
     m = re.search(r"([\d一二兩三四五六七八九十]{1,3})\s*(個月|天|日|週|星期)\s*(以?前|之前)[^。；;\n]{0,10}(通知|告知|提出|書面)", text)
     n = int(think._cn(m[1]) or 0) * {"個月": 30, "週": 7, "星期": 7}.get(m[2], 1) if m else 0
     return (x["day"] - dt.timedelta(days=n), f"{m[1]} {m[2]}") if 0 < n <= 180 else None
@@ -73,6 +83,8 @@ def gather(db, now=None) -> list[dict]:
         if big and (k := _notice(db, x, t)):
             act, n, do = k[0], (k[0] - t).days, do.replace("先翻合約看要幾天前通知，再打給對方談。", "先想好，再打給對方談。")
             why = f"{think.nice(x['day'], t)}到期，可是上面寫要 {k[1]}前通知，所以最晚 {think.nice(act, t)}就要決定，{_left(act, t)}。" if n >= 0 else f"{think.nice(x['day'], t)}到期，上面寫要 {k[1]}前通知，{think.nice(act, t)}就該說了，已經晚了，今天就打電話。"
+        if big and re.search(r"險|保單", x["name"] + x["line"]) and "強制險" in _text(db, x):
+            do = "強制險法律規定一定要有，到期前要續好，不能斷，斷了開車會被罰，出事要自己賠。這要你決定：在哪一家買，第三人責任險和車體險要不要一起續。先打電話問今年的保費，再找另一家比一比。"
         names.add(re.sub(r"\s", "", x["name"]))
         put((0 if late and bill else 1 if n <= 3 or big and n <= 7 else 4 if n <= 14 else 6, n), x["name"] + (f" {money:,} 元" if money else ""), act, why, do, offer, big, file=x["file"], name=x["name"], bill=bill)
     if db.one("SELECT 1 FROM boxes"):
@@ -107,6 +119,12 @@ def gather(db, now=None) -> list[dict]:
             put((5, -days), r["title"], None, f"你 {days} 天前記在待辦裡的，還沒做。" if days > 0 else "你今天記在待辦裡的。", "如果十分鐘內做得完，現在就做掉；做不完的，先做第一小步。", "remind", False, todo=r["id"], name=r["title"])
     if p := db.one("SELECT * FROM plans WHERE status='waiting' ORDER BY id DESC"):
         put((7, 0), f"整理計畫「{p['title']}」", None, "已經排好了，在等你看，還沒有動任何檔案。", "到「整理計畫」看一遍，覺得對再按「同意，開始搬」。不急，想清楚再按。", "", True)
+    for x in list(out):
+        if (d := _set(db, x.get("name"), t)) and not (x["day"] and x["day"] < d):
+            if x.get("todo"):
+                out.remove(x)
+            elif x["offer"] == "remind":
+                x["offer"], x["why"] = "", x["why"] + f"已經設好 {think.nice(d, t)}提醒你。"
     return sorted(out, key=lambda x: x["rank"])
 
 
