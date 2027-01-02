@@ -1007,7 +1007,8 @@ class Agent:
         """「我什麼時候要回診？」答完之後說「提前一天提醒我」：就是剛剛那一天，不用再問一次。"""
         user = re.sub(r"^(那|這)(一?天|時候?)我?[^，,]{0,8}(不在|沒空|有事|要出門|出國)[^，,]{0,4}[，,]\s*", "", user)           # 「那天我不在，提前三天提醒我」
         pay = re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我|到時候?|要)*(記得|記住|提醒我?|叫我)(要|去|到時候?)*(繳|付)(錢|費|掉|清|帳單|電費|水費)?(喔|吧|一下)?[。！! ]*", user)       # 看完帳單說「幫我記得去繳」
-        if len(self.history) < 2 or not pay and not re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(在)?((提前|提早|前)?\s*(半|[一二兩三四五六七八九十\d]+)\s*個?\s*(天|日|週|周|星期|禮拜|月)(前|之前|以前)?(的時候)?|到時候?|那天|那時候?|時間到了?)(再|要|記得)?(提醒我|叫我|跟我說)(一下)?[。！! ]*", user):
+        note = re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(也)?(把(它|這個|那天))?(也)?(記|加|排|寫)(到|進|上|在)?(我的)?(行事曆|下來|起來|一下)(裡|上)?(好嗎|吧|喔)?[。！! ]*", user)       # 「住戶大會是什麼時候」「幫我記到行事曆」
+        if len(self.history) < 2 or not pay and not note and not re.fullmatch(r"(好|嗯|那|請)?[，, ]*(請|麻煩)?(幫我)?(在)?((提前|提早|前)?\s*(半|[一二兩三四五六七八九十\d]+)\s*個?\s*(天|日|週|周|星期|禮拜|月)(前|之前|以前)?(的時候)?|到時候?|那天|那時候?|時間到了?)(再|要|記得)?(提醒我|叫我|跟我說)(一下)?[。！! ]*", user):
             return ""
         q, a = self.history[-2]["content"], self.history[-1]["content"]
         for k in range(4, min(len(self.history), 8) + 1, 2):           # 中間又問了一句「要帶什麼」，說的還是前面那一天
@@ -1036,14 +1037,16 @@ class Agent:
             q = (thing[1] if thing else re.sub(r"[\s　]*(本期|這期|上期|帳單|繳費單|通知單)", "", name)[:10]) + ("繳費" if act == "繳" else act) + "期限"
         if late and "房東" in a and re.search(r"房東|退租|不續", q):
             q = "跟房東說不續租"
-        what = re.sub(r"^(請問|那|對了)|我們?的?|什麼時候|哪一?天|何時|幾月幾號|幾號|幾點|下次|下一次|要|是|該|會|[？?。，, ]", "", q)
+        if len(parts := [x for x in re.split(r"[？?]", q) if x.strip()]) > 1:          # 「哪天停水？要先準備什麼？」：問日子的是前面那句
+            q = next((x for x in parts if re.search(r"什麼時候|哪一?天|何時|幾號", x)), q)
+        what = re.sub(r"^(請問|那|對了)|我們?的?|什麼時候|哪一?天|何時|幾月幾號|幾號|幾點|下次|下一次|要|是|該|(?<![大開聚社協年學議])會|[？?。，, ]", "", q)
         if not got or not 2 <= len(what) <= 12 or re.search(r"多少|哪|誰|什麼|怎麼|嗎", what):
             return ""
         day, time = got
         today = dt.date.today()
         if day <= today:
             return f"剛剛說的那天是 {think.nice(day)}，已經到了，沒辦法再提前提醒。"
-        w = ("3 天前" if late else "前一天") if re.search(r"到時|那天|那時|時間到", user) else expiry.ahead(user if re.search(r"前|早", user) else "提前" + user)
+        w = ("3 天前" if late else "前一天") if note or re.search(r"到時|那天|那時|時間到", user) else expiry.ahead(user if re.search(r"前|早", user) else "提前" + user)
         if remind.AHEAD[w] / 1440 >= (day - today).days:
             w = "前一天" if (day - today).days > 1 else "準時"
         title = scrub(what)[0]
@@ -1055,7 +1058,7 @@ class Agent:
         row = self.db.one("SELECT * FROM events WHERE day=? AND title=?", (day.isoformat(), title))
         on_card({"type": "events", "rows": [dict(row)], "added": True})
         self.reminds.last = row["id"]                     # 接著說「改成當天早上八點」，改的就是這一筆
-        return f"好，{think.nice(day)}{(' ' + time) if time else ''}「{title}」，{w}提醒你，也記到行事曆了。日期是照剛剛查到的，請對一下。"
+        return f"好，{think.nice(day)}{remind._say(dt.time.fromisoformat(time)) if time else ''}「{title}」，{w}提醒你，也記到行事曆了。日期是照剛剛查到的，請對一下。"
 
     def _add_shown(self, user) -> str:
         """「這兩張單子加起來多少錢」：剛剛找出來的那幾份，把上面寫的合計加起來。"""

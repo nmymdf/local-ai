@@ -404,7 +404,7 @@ def own(db, *said, today=None) -> str:
     today = today or dt.date.today()
     for s in said:
         ws = list(dict.fromkeys(_OWN.findall(s)))
-        ws += ["定期存款"] * ("定存" in ws)
+        ws += ["定期存款"] * ("定存" in ws) + ["貸款"] * bool({"房貸", "車貸"} & set(ws))
         if not ws:
             continue
         out = []
@@ -1057,9 +1057,9 @@ def one_day(t, today=None):
     if len(ds) != 1:
         return None
     d, at = next(iter(ds.items()))
-    tm = sorted(values(t[at:at + 24])["times"])
-    near = re.match(r"\s*[（(]?[^）)]{0,6}[）)]?\s*的?(早上|上午|中午|下午|晚上)?\s*(\d{1,2}|[一二兩三四五六七八九十]+)\s*[點:：]", t[at:at + 24])
-    h = tm[0] if near and tm else None
+    near = re.match(r"\s*(?:[（(][^）)]{0,6}[）)])?\s*的?(早上|上午|中午|下午|晚上)?\s*(\d{1,2}|[一二兩三四五六七八九十]+)\s*(?:[點:：]\s*(?:\d{1,2}(?!\s*點)\s*分?|半)?)", t[at:at + 30])
+    tm = sorted(values(near[0])["times"]) if near else []          # 「早上 9 點到下午 5 點」：記的是開始那個
+    h = tm[0] if tm else None
     return d, f"{h[0] + (12 if near[1] in ('下午', '晚上') and h[0] < 12 else 0):02d}:{h[1]:02d}" if h else ""
 
 

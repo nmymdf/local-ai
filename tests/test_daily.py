@@ -123,3 +123,19 @@ def test_too_much_means_the_other_way(q, how):
 def test_too_something_without_a_draft_is_just_talk():
     from butler import revise
     assert revise.wants("太正式了", False) is None and revise.wants("今天太冷了", True) is None
+
+
+def test_notes_the_day_just_said(tmp_path):
+    db, a = _desk(tmp_path, {"公告": f"公告\n{zh(5)} 上午 9 點至下午 5 點清洗水塔，全棟停水，請提前儲水。\n{zh(9)} 晚上 7 點 30 分召開住戶大會。"},
+                  f"{zh(5)}早上 9 點到下午 5 點停水，請先儲水。", f"住戶大會是 {zh(9)}晚上 7 點 30 分，在一樓。")
+    a.ask("哪天停水？要先準備什麼？")
+    a.ask("前一天提醒我")
+    a.ask("住戶大會是什麼時候")
+    a.ask("幫我記到行事曆")
+    assert [(e["title"], e["time"], e["remind"]) for e in db.q("SELECT * FROM events ORDER BY day")] == [("停水", "09:00", "前一天"), ("住戶大會", "19:30", "前一天")]
+
+
+def test_pay_the_loan_or_keep_it():
+    from butler import wisdom
+    got = wisdom.hint("有一筆二十萬，要先還房貸還是存起來？", own="「貸款明細」剩餘本金 1,200,000 元")
+    assert "半年的生活費" in got and "急著簽" not in got and "1,200,000" in got
