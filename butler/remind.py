@@ -203,7 +203,7 @@ def _next(at, every, first):
 
 def _say(t) -> str:
     h = t.hour
-    w = "半夜" if h < 5 else "早上" if h < 11 else "中午" if h < 13 else "下午" if h < 18 else "晚上"
+    w = "半夜" if h < 5 else "早上" if h < 12 else "中午" if h < 13 else "下午" if h < 18 else "晚上"
     return f"{w} {h if h <= 12 else h - 12} 點" .replace("半夜 0 點", "半夜 12 點") + (f" {t.minute} 分" if t.minute else "")
 
 

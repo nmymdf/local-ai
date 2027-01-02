@@ -225,7 +225,7 @@ def _now(user):
     if not re.fullmatch(r"(小管家)?[，, ]*(請問|欸|那)?(現在|目前)(是)?(幾點|什麼時間)(了|啊|呢|幾分)*[？?。 ]*", user.strip()):
         return None
     t = dt.datetime.now()
-    w = "半夜" if t.hour < 5 else "早上" if t.hour < 11 else "中午" if t.hour < 13 else "下午" if t.hour < 18 else "晚上"
+    w = "半夜" if t.hour < 5 else "早上" if t.hour < 12 else "中午" if t.hour < 13 else "下午" if t.hour < 18 else "晚上"
     return f"現在是{w} {t.hour % 12 or 12} 點 {t.minute} 分。"
 
 

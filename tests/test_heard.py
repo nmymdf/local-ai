@@ -175,3 +175,8 @@ def test_hours_between_train_and_hotel(tmp_path):
     assert "中間有 5 個小時 5 分鐘" in Agent(db).ask("第二天退房到上車中間有幾個小時？")
     e = Script("可以去咖啡廳。"); Agent(db, e).ask("到了宜蘭離可以入住還有多久？這段時間可以做什麼？太太膝蓋不好"); assert "4 個小時 32 分鐘" in e.saw[-1]
     r = Agent(db).ask("這趟總共要花多少？還有多少沒付？"); assert "車票 872 元" in r and "總共 4,672 元" in r and "還要付 2,800 元" in r
+
+
+def test_packing_list_knows_his_pills(tmp_path):
+    db = _home(tmp_path, 用藥清單="用藥清單\n脈優 5 毫克 每天早上一顆（血壓）\n冠脂妥 已停用"); e = Script("・脈優\n・護膝"); r = Agent(db, e).ask("幫我列一張宜蘭要帶的東西，兩天一夜，記得她的膝蓋和我的藥")
+    assert "護膝" in r and "脈優 5 毫克" in e.saw[-1] and "冠脂妥" not in e.saw[-1]

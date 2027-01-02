@@ -199,6 +199,7 @@ class Agent:
     def __init__(self, db, engine=None):
         self.db, self.engine, self.conv, self.scene, self.aloud = db, engine, None, "", False
         self._hint, self._docs, self._mail, self._proof, self._said, self._sys = "", False, False, [], "", ""
+        self._sure = ""                # 程式算好、交給 AI 照著說的
         self._asking, self._tail, self._doubt, self._advice, self._letter, self._before = False, "", False, False, False, ("", "", [])
         self._into = ""            # 要翻成哪一種語言
         self._papers = False       # 這一輪看的是文件的內容
@@ -470,7 +471,7 @@ class Agent:
         if not self.scene and not hidden and not care.risky(clean) and (msg := wisdom.told(clean)):       # 「出門前家裡要檢查什麼」
             on_text(msg)
             return self._finish(clean, msg)
-        fact = "" if self.scene or hidden else trip.gap(self.db, clean)       # 「到了離入住還有多久？這段時間可以做什麼？」：時間由程式減，其他的才問 AI
+        fact = self._sure = "" if self.scene or hidden else trip.gap(self.db, clean)       # 「到了離入住還有多久？這段時間可以做什麼？」：時間由程式減，其他的才問 AI
         if fact and not [x for x in re.split(r"[？?。]", clean) if len(x.strip()) > 2 and not re.search(r"多久|幾個?(小時|鐘頭)", x)]:
             on_text(fact)
             return self._finish(clean, fact)
@@ -582,6 +583,9 @@ class Agent:
             except LLMError:
                 pass
         try:
+            if not self.scene and re.search(r"(帶|準備|打包|行李).*藥|藥.*(帶|準備|打包|行李)", clean) and (got := care.pills(self.db, "我的用藥清單")):       # 「要帶的東西，記得我的藥」
+                self._sure += got[1]
+                want += "\n\n（他自己每天吃的藥，清單裡照抄藥名，多帶一天的量：" + "；".join(x.strip("・") for x in got[1].split("現在吃的藥：\n")[1].split("\n\n")[0].splitlines()) + "。）"
             if fact:
                 want += f"\n\n（程式算好的，第一句就照這個說，不要自己算：{fact}其他的照他說的情況回答；還沒入住以前不能待在房間；坐火車、高鐵、飛機去的，沒有自己的車。）"
             bad = None if self.scene or job else care.allergy(self.db, clean)       # 要拿新的藥：文件裡寫過對什麼藥過敏，程式先說，不靠模型想到
@@ -1174,7 +1178,7 @@ class Agent:
     def _known(self) -> str:
         """不用查就有依據的：他說的話、前面聊過的、已經告訴 AI 的行程和記憶、今天的日期。日期對照表不算，不然隨便一天都有依據。"""
         s = re.sub(r"(?m)^日期對照：.*$", "", self._sys if self._sys else "")
-        return "\n".join([self._said, s, self._names, *(m["content"] for m in self.history)])
+        return "\n".join([self._said, s, self._names, self._sure, *(m["content"] for m in self.history)])
 
     def _manner(self, user, worry=False):
         """這一句要怎麼回。放在最後面，前面的開場白才不用重讀，反應比較快。"""
