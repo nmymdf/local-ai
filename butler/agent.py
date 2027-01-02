@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import book, care, desk, everyday, digest, expiry, gather, hands, hardware, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, tube, work
+from . import book, care, desk, everyday, digest, expiry, gather, hands, hardware, heard, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, tube, work
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -116,6 +116,12 @@ def right_day(said, day):
 
 
 _cc = None
+
+
+def tw_all(text):
+    """整句照前後文轉成台灣用字。只給「確定是簡體」的句子用。"""
+    tw("")                                               # 第一次用到才載入轉換表
+    return _cc.convert(text) if _cc else text
 
 
 def tw(text):
@@ -272,13 +278,22 @@ class Agent:
     def ask(self, user, on_text=lambda t: None, on_card=lambda c: None, on_step=lambda s: None, stop=lambda: False, aloud=False):
         self.aloud = aloud
         clean, hidden = scrub(user.strip())
+        said, clean = clean, clean if self.scene else heard.fix(clean)             # 簡體、同音錯字、講到一半改口，先整理好
         self._said = clean
         cards, show_card = [], on_card
         def on_card(c):
             cards.append(c)
             show_card(c)
         self._cards = cards
-        self._save("user", clean)
+        if not self.scene and not hidden and not self._art and not care.risky(clean) and len(parts := heard.apart(clean)) > 1:       # 一口氣交代好幾件不相干的事，一件一件做
+            done = []
+            for x in parts:
+                done.append(self.ask(x, lambda t: on_text("\n\n".join([*done, t])), show_card, on_step, stop, aloud))
+                if stop():
+                    break
+            on_text("\n\n".join(done))
+            return "\n\n".join(done)
+        self._save("user", said)
         if not self.scene and (msg := self._article(clean, on_text, on_step, stop)):       # 貼一篇文章進來，或接著問那一篇
             return msg
         if care.risky(clean) and not any(care.risky(m["content"]) for m in self.history if m["role"] == "user"):
@@ -304,6 +319,13 @@ class Agent:
                 self.looked = 6
             on_text(msg)
             return self._finish(clean, msg)
+        if not self.scene and care.fake_alarm(clean):
+            on_text(care.PC)
+            return self._finish(clean, care.PC)
+        if not self.scene and (got := self._due_of(clean, on_card)):       # 「把手機帳單的繳費期限記起來」
+            self.looked = 6
+            on_text(got)
+            return self._finish(clean, got)
         if not self.scene and care.scam(clean):
             on_text(msg := care.scam_say(clean))
             return self._finish(clean, msg)
@@ -534,11 +556,18 @@ class Agent:
             except LLMError:
                 pass
         try:
+            bad = None if self.scene or job else care.allergy(self.db, clean)       # 要拿新的藥：文件裡寫過對什麼藥過敏，程式先說，不靠模型想到
+            if bad:
+                on_card({"type": "files", "total": 1, "bytes": bad[1]["size"], "rows": [bad[1]]})
+                lead = f"先說最要緊的：你的「{bad[1]['name']}」上寫著「{bad[0]}」。看診時第一句就要跟醫生說，拿到藥也再問藥師一次有沒有關係。\n\n"
+                show, on_text = on_text, lambda t: show(lead + t)
+                want += f"\n\n（程式已經先告訴他「{bad[0]}」，要他跟醫生說，你不要再講一次，講其他要注意的兩三件就好，不要說哪一種藥他可以吃。）"
             text = self._loop(want, on_text, on_card, on_step, stop, "（請做成表格：第一行是欄名，每列一行，欄位用｜隔開，最多二十列，不要重複，不要加說明。）" if job and job[0] == "xlsx" else "")
             if self.scene and not self._worry and not stop():
                 on_text(text)                        # 先讓他看到、聽到回答，再檢查英文
                 if b := practice.correct(self.engine, clean, stop):
                     text = practice.tidy(self.db, clean, text + "\nBetter: " + b)
+            text = lead + text if bad else text
         except LLMError as e:
             text = rules.answer(self.tools, clean, on_card, on_text)
             text = f"（AI 引擎剛剛出了問題，我先用基本功能回答。{e}）\n" + text
@@ -806,6 +835,23 @@ class Agent:
             return f"沒有存成功：{e}"
         on_card({"type": "files", "title": "存好了", "total": 1, "bytes": p.stat().st_size, "rows": [{"name": p.name, "folder": str(p.parent), "root": str(p.parent.parent), "path": str(p), "taken": None, "important": "", "size": p.stat().st_size}]})
         return f"存好了：「{p.name}」，{hands.place(p.parent)}。" + more + hands.why_there(p.parent)
+
+    def _due_of(self, user, on_card) -> str:
+        """「幫我把手機帳單的繳費期限記起來」「電費到期前提醒我」：日子照帳單上寫的，由程式記。"""
+        m = re.fullmatch(r"(請|麻煩)?(幫我)?(把|將)?(我的?|這期|本期)*(?P<w>[\u4e00-\u9fff]{2,10}?)(帳單|單子?|費)?(上)?的?(最晚)?(繳費|繳款|付款|繳)?的?(期限|截止日|日期|日子)(前)?(幫我)?(記起來|記下來|記一下|記到行事曆|加到行事曆|提醒我|設提醒)(去繳)?[。！! ]*", user)
+        if not m or not inside.ready(self.db):
+            return ""
+        w = inside.norm(m["w"])
+        due = [x for x in expiry.found(self.db) if x["day"] >= dt.date.today() and re.search(r"繳|付款", x["line"]) and w in inside.norm(x["name"] + x["top"])]
+        if len({(x["day"], x["name"]) for x in due}) != 1:
+            return ""
+        x, n = due[0], (due[0]["day"] - dt.date.today()).days
+        when, title = "3 天前" if n > 3 else "前一天" if n > 1 else "準時", scrub("繳" + re.sub(r"[\s　]*(本期|這期|上期)|^繳", "", x["name"]))[0][:20]
+        if not (old := self.db.one("SELECT * FROM events WHERE day=? AND title=?", (x["day"].isoformat(), title))):
+            self.db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES(?,'',?,'',?,'',?)", (x["day"].isoformat(), title, when, dt.datetime.now().strftime(remind.F)))
+        on_card({"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE day=? AND title=?", (x["day"].isoformat(), title)))], "added": True})
+        on_card({"type": "files", "total": 1, "bytes": x["file"]["size"], "rows": [x["file"]]})
+        return ("之前就記過了，" if old else "記好了，") + f"最晚 {think.nice(x['day'])}要繳，{when}會提醒你「{title}」。\n日期是照「{x['file']['name']}」寫的。"
 
     def _remind_that(self, user, on_card) -> str:
         """「我什麼時候要回診？」答完之後說「提前一天提醒我」：就是剛剛那一天，不用再問一次。"""

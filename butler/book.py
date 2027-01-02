@@ -262,8 +262,9 @@ class Book:
             return "\n".join(f"・{k}欠你 {_fmt(v)} 元" if v > 0 else f"・你欠{k} {_fmt(-v)} 元" for k, v in by.items()) or "都結清了，沒有人欠你，你也沒有欠別人。"
         if re.search(r"[？?]|嗎|該不該|要不要|可以|想|如果|利息", s) or len(s) > 40:
             return None
+        s = re.sub(r"^(請|麻煩)?(幫我)?(記一下|記下來|記)[，,： ]*", "記一下，", s)
         amt, who = rf"(?P<n>{_CN})\s*{_YUAN}?", r"(?P<w>[\u4e00-\u9fffA-Za-z]{1,6}?)"
-        for rx, sign in ((rf"(?:我)?借(?:給|了)\s*{who}\s*{amt}", 1), (rf"{who}(?:跟|向)我借了?\s*{amt}", 1), (rf"(?:我)?(?:跟|向){who}借了?\s*{amt}", -1), (rf"我還(?:了|給)?{who}\s*{amt}", 1), (rf"{who}(?:已經)?還(?:了我?|我了?)\s*{amt}", -1)):
+        for rx, sign in ((rf"(?:我)?借(?:給|了)\s*{who}\s*{amt}", 1), (rf"{who}(?:跟|向)我借了?\s*{amt}", 1), (rf"(?:我)?(?:跟|向){who}借了?\s*{amt}", -1), (rf"{who}(?:還)?欠我\s*{amt}", 1), (rf"我(?:還)?欠\s*{who}\s*{amt}", -1), (rf"我還(?:了|給)?{who}\s*{amt}", 1), (rf"{who}(?:已經)?還(?:了我?|我了?)\s*{amt}", -1)):
             m = re.search(r"(?:^|[，,。 天])" + rx + r"\s*(?:了)?[。！!]*$", s)
             if m and _n(m["n"]) > 0:
                 w = re.sub(r"^(今天|昨天|前天|我|把)+", "", m["w"])

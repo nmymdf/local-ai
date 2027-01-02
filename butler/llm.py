@@ -59,7 +59,8 @@ class Engine:
         self.keep = str(keep) if keep else None            # 「固定說明已經讀過」存在哪個資料夾
         self.early, self.turn, self.busy = None, 0, threading.Lock()     # 趁空檔先讀的那一次
 
-    def start(self, wait=180, stop=lambda: False):
+    def start(self, wait=420, stop=lambda: False):
+        # 14 GB 的模型，剛開機、硬碟正忙的時候要讀很久。程式還活著就多等，不要急著放棄（放棄會退回很慢的開法）
         if self.exe:
             s = socket.create_server(("127.0.0.1", 0))
             self.port = s.getsockname()[1]

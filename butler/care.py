@@ -58,6 +58,37 @@ def scam_say(t) -> str:
             "如果錢已經匯了，立刻打給你的銀行請他們擋下來，再打 165 或 110 報案。")
 
 
+PC = ("不要打那支電話，這是假的警告，是詐騙。\n"
+      "微軟、防毒公司都不會在網頁上跳出電話號碼，叫你打過去。\n"
+      "・先把那個網頁關掉。關不掉就按 Ctrl＋Shift＋Esc，選瀏覽器，按「結束工作」；再不行就把電腦重新開機。\n"
+      "・不要點它的按鈕，不要下載它給的東西，也不要讓對方遠端操作你的電腦。\n"
+      "・想確定有沒有中毒：按「開始」，打「Windows 安全性」，進「病毒與威脅防護」，按「快速掃描」。\n"
+      "如果已經打過去，又讓對方連進電腦或付了錢：先拔掉網路，用另一台手機或電腦改掉重要的密碼，打給你的銀行，再打 165 報案。")
+
+
+def fake_alarm(t) -> bool:
+    """網頁跳出「你中毒了，請打這支電話」。"""
+    return bool(re.search(r"中毒|病毒|被駭|駭客|木馬|被鎖住|被鎖定|有威脅", t) and re.search(r"網頁|電腦|螢幕|畫面|手機|微軟|跳出", t) and re.search(r"(叫|要|請)我?.{0,6}(打|撥|聯絡|下載|付|點)|打(電話|過去|給)|電話號碼|客服", t)
+                and not re.search(r"(寫|編).{0,8}(故事|文章|宣導|公告)|新聞", t))
+
+
+_ALLERGY = re.compile(r"[^。；;\n]{0,12}過敏[^。；;\n]{0,20}")
+
+
+def allergy(db, user) -> tuple[str, dict] | None:
+    """要拿新的藥、打針時，先看文件裡有沒有寫對什麼藥過敏。（寫的那一句, 哪一份）；只看他自己的，寫別人名字的不算。"""
+    from . import inside
+    from .letters import no_orders
+    if not re.search(r"(開|拿|領|吃|打|用|換|買).{0,8}(藥(?!局|妝)|抗生素|止痛|消炎|針|疫苗|麻醉|顯影)|抗生素|開刀|手術|麻醉|看(牙|醫生|病)要", user) or re.search(r"媽|爸|太太|先生|老婆|老公|兒子|女兒|孫", user) or not inside.ready(db):
+        return None
+    for f in db.q("SELECT DISTINCT p.file, p.text FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 60", (inside._phrase("過敏"),)):
+        t = no_orders(f["text"])[0]
+        row = db.one("SELECT * FROM files WHERE id=? AND locked=''", (f["file"],))
+        if row and re.search(r"用藥|藥袋|病歷|健檢|健康檢查|藥歷|過敏史|過敏卡", row["name"] + t[:60]) and (m := _ALLERGY.search(t)) and not re.search(r"無|沒有|不會|若|如果|如有|可能|媽|爸|太太", m[0]):
+            return m[0].strip(" ：:，,"), dict(row)
+    return None
+
+
 def scam(t) -> bool:
     if re.search(r"(寫|編).{0,8}(小說|故事|劇本|文章|宣導|公告)|新聞|報導|這封信|哪些信|信箱", t):
         return False

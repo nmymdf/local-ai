@@ -418,19 +418,23 @@ def line(e) -> str:
     d = dt.date.fromisoformat(shown(e))
     t = dt.time.fromisoformat(e["time"] or NINE)
     head = tell({"at": dt.datetime.combine(d, t), "every": e["every"], "first": dt.date.fromisoformat(e["day"]).day if e["every"] == "month" else d.day})
-    return f"{head}「{e['title']}」" + (f"（{e['remind']}說）" if e["remind"] not in ("", "準時") else "")
+    return f"{head}「{e['title']}」" + (f"（{e['remind']}說）" if e["remind"] not in ("", "準時") else "") + (f"（到 {int(e['until'][5:7])} 月 {int(e['until'][8:])} 日為止）" if e["every"] and e.get("until") else "")
 
 
 # ---------------------------------------------------------------- 接到對話
 _LIST = re.compile(r"(有|設了?|還有)?(哪些|什麼|多少|幾個)(提醒|鬧鐘)|(提醒|鬧鐘)(有哪些|清單|列出來)|(列出|看一下|看看)(所有|全部|我的)?的?(提醒|鬧鐘)")
 _OFF = re.compile(r"(取消|關掉|刪掉|刪除|拿掉|停掉)(?P<a>.{0,20}?)(的)?(提醒|鬧鐘)|(不要|不用|別)再?提醒我?(?P<b>.{0,20})|(?P<c>.{1,20}?)的?(提醒|鬧鐘)(取消|關掉|刪掉|拿掉|不用了|不要了)")
-_FIX = re.compile(r"^(不對|不是|錯了|等一下)?[，, ]*(改成|改到|改為|換成|換到|應該是)")
+_FIX = re.compile(r"^(不對|不是|錯了|說錯了|等一下|欸|啊|喔|那|還是)*[，, ]*(時間|日期)?(改成|改到|改為|改在|換成|換到|應該是|是|改)")
+_EACH = re.compile(r"^(不對|不是|喔|對了|那|我是說|改成|改為|要)*[，, ]*(?P<e>每天|天天|每(個)?(週|周|星期|禮拜)([一二三四五六日天])?|每個?月|每年|平日)(都)?(要|提醒|提醒我|要提醒我?|這樣|一次)*[。！! ]*$")
+_TILL = re.compile(r"^(那)?(只要|只|就)?(提醒|提醒我)?到(?P<x>[^，,。？?]{2,12}?)(就好|為止|就可以了?|就停|結束|停)*[。！! ]*$")
+_KEEP = re.compile(r"^(算了|不用|不要|不對|等等|等一下|還是|喔|嗯)*[，, ]*(先|就)?(留著|不要(取消|拿掉|刪)|別(取消|拿掉|刪)|保留)(好了|吧|就好)?")
+_ALONE = re.compile(r"(?:^|[，, ])(?:改成|改為|變成)?(?P<x>(?:我|自己|我自己)(?:一個人)?去)(?:就好|好了|吧)?[。！! ]*$")
 
 
 # 行程本身：「把洗牙改到大後天早上」「洗牙取消」「明天下午去銀行，後天早上洗牙，都記下來」
 _MOVE = re.compile(r"^(?:小管家)?[，, ]*(?:請|麻煩)?(?:幫我)?(?:把|將)?(?P<w>[^，,。]{1,24}?)(?:的時間|的行程|那天)?\s*(?:改到|改成|改為|延到|延後到|延期到|提前到|提早到|移到|挪到|換到)\s*(?P<t>[^，,。]{2,20})[。！! ]*$")
 _DROP = re.compile(r"^(?:小管家)?[，, ]*(?:請|麻煩)?(?:幫我)?(?:取消|刪掉|刪除|拿掉)(?P<a>[^，,。？?]{1,24}?)(?:的)?(?:行程|約|安排)?[。！! ]*$|^(?P<b>[^，,。？?]{1,20}?)(?:的行程|那件事?)?(?:取消了?|不去了|不用去了|不約了)[。！! ]*$")
-_NOTE = re.compile(r"[，,。 ]*(請|麻煩)?(都|全部|通通)?(幫我)?(都|全部)?(記下來|記一下|記起來|記到行事曆|加到行事曆|排進行事曆|寫進行事曆|記行事曆|記著|幫我記)(喔|哦|吧|，?謝謝)?[。！! ]*$|^(請|麻煩)?幫我(把)?(記|記下|記一下|加到行事曆|排)[，,：: ]*")
+_NOTE = re.compile(r"[，,。 ]*(請|麻煩)?(都|全部|通通)?(幫我)?(都|全部)?(記下來|記一下|記起來|記到行事曆|加到行事曆|排進行事曆|寫進行事曆|記行事曆|記著|幫我記)(喔|哦|吧|，?謝謝)?[。！! ]*$|^(請|麻煩)?幫我(把)?(記|記下|記一下|加到行事曆|排)[，,：: ]*(一下)?")
 _YES = re.compile(r"^(對|是|好|嗯|可以|沒錯|確定|拿掉|取消|刪掉)(的|啊|了|吧)?[，,。！! ]*(拿掉|取消|刪掉)?(吧|了)?[。！! ]*$")
 _PART = re.compile(r"凌晨|清晨|一早|早上|上午|中午|下午|傍晚|晚上|今晚|明晚|明早|今早")
 
@@ -440,6 +444,12 @@ _PLAN = re.compile(r"^(?:小管家)?[，, ]*(?:請|麻煩)?(?:你)?(?:幫我|替
 
 def _day_words(t) -> str:
     return re.sub(rf"大後天|後天|明天|今天|今晚|明晚|明早|今早|(下下|下|這|本)?個?(週|周|星期|禮拜)[一二三四五六日天]|(\d{{4}}\s*年)?\s*{_NUM}\s*月\s*{_NUM}\s*[號日]?|\d{{1,2}}/\d{{1,2}}", "", t)
+
+
+def _rest(t) -> str:
+    """拿掉日期、時間之後剩下的字。"""
+    c = clock(t)
+    return re.sub(r"(才對|啦|喔|吧|好了)+[。！! ]*$", "", _PART.sub("", _day_words(t.replace(c[2], "") if c else t)))
 
 
 def _strip(s) -> str:
@@ -460,9 +470,11 @@ class Talk:
             for i in drop:
                 self.db.run("DELETE FROM events WHERE id=?", (i,))
             return "好，從行事曆拿掉了。", []
+        if self.last and (got := self._follow(user, now or dt.datetime.now(), drop)):
+            return got
         if half and len(user) <= 16 and not re.search(r"你|嗎|呢|[？?]", user) and (clock(user) or span(user, (now or dt.datetime.now()).date()) or re.search(r"\d+\s*[月號日/]|[分時]鐘?後", user)) and not ASK.search(user):
             user = user.strip("。！! ") + half                         # 「提醒我繳錢」→「什麼時候？」→「明天早上八點」
-        if self.last and (m := _FIX.match(user)) and len(user) <= 24 and (clock(user) or span(user)):
+        if self.last and (m := _FIX.match(user)) and len(user) <= 24 and not re.search(r"[？?嗎]", user) and (len(_strip(_rest(user[m.end():]))) < 2 or not re.match(r"是|改$", m[m.lastindex or 0] or "")) and (clock(user) or span(user)):
             return self._change(user[m.end():], now)
         if _LIST.search(user):
             rows = coming(self.db, now)
@@ -474,6 +486,8 @@ class Talk:
         if self.db is not None and not ASK.search(user):
             for f in (self._move, self._cancel, self._day, self._many):
                 if got := f(user, now or dt.datetime.now()):
+                    rows = got[1][0]["rows"] if got[1] else []
+                    self.last = rows[0]["id"] if len(rows) == 1 else None if rows else self.last       # 只有一件，接著說「不對，是週四」就是在講它
                     return got
         end = until(self.db, user, now) if self.db is not None else None
         r = parse(end[0], now) if end else None
@@ -499,6 +513,44 @@ class Talk:
         if r["guess"]:
             text += f"\n{r['guess']}{_say(r['at'].time())}，要改就說「改成幾點」。"
         return text, [{"type": "events", "rows": [{**e, "day": shown(e)}], "added": True}]
+
+    def _follow(self, user, now, drop):
+        """剛記好一件，接著說的短話：「每天都要」「到月底就好」「取消」「算了還是留著，改成自己去」。"""
+        e = self.db.one("SELECT * FROM events WHERE id=?", (self.last,))
+        if not e or len(user) > 30 or re.search(r"[？?嗎]", user):
+            return None
+        e, card = dict(e), lambda: [{"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE id=?", (e["id"],)))], "added": True}]
+        if re.fullmatch(r"(.{1,10}[，, ])?(那|就|先|幫我)*(取消|不去了|拿掉|刪掉|不用了)(好了|吧|掉|它)*[。！! ]*", user) and not re.search(r"提醒|鬧鐘", user):
+            self.drop = [e["id"]]
+            return f"要把{self._row(e)}從行事曆拿掉嗎？說「對」我就拿掉。", []
+        keep, alone = _KEEP.match(user), _ALONE.search(user)
+        if alone and re.search(r"[跟和][^，,。]{1,8}?(?=去|吃|喝|看|打|聊|逛|爬|見)", e["title"]):
+            title = re.sub(r"[跟和][^，,。]{1,8}?(?:去)?(?=吃|喝|看|打|聊|逛|爬|見|去)", "自己去", e["title"], count=1).replace("去去", "去")
+            self.db.run("UPDATE events SET title=? WHERE id=?", (title, e["id"]))
+            return ("好，留著。" if keep else "") + f"改成{self._row({**e, 'title': title})}了。", card()
+        if keep:
+            return f"好，留著：{self._row(e)}。", []
+        if (m := _EACH.match(user)) and e["remind"]:
+            w = m["e"]
+            every = "day" if w in ("每天", "天天") else "week" if re.search("週|周|星期|禮拜", w) else "month" if "月" in w else "year" if "年" in w else "work"
+            day = dt.date.fromisoformat(e["day"])
+            if m[5]:
+                day += dt.timedelta(days=(WEEK.index(m[5].replace("天", "日")) - day.weekday()) % 7)
+            self.db.run("UPDATE events SET every=?,day=? WHERE id=?", (every, day.isoformat(), e["id"]))
+            fresh(self.db, e["id"])
+            new = card()
+            return f"改好了：{line(new[0]['rows'][0])}，從 {nice(day, now.date())}開始。", new
+        if e["every"] and (m := _TILL.match(user)):
+            y, x = now.date(), m["x"]
+            last = lambda a: (dt.date(a.year + a.month // 12, a.month % 12 + 1, 1) - dt.timedelta(days=1))
+            s = span(x, y)
+            stop = last(y) if re.fullmatch(r"(這個?|本)?月底", x) else last(last(y) + dt.timedelta(days=1)) if re.fullmatch(r"下個?月底", x) else dt.date(y.year, 12, 31) if re.fullmatch(r"(今|這)?年底", x) else s[1] if s else None
+            if not stop or stop < dt.date.fromisoformat(e["day"]):
+                return None
+            self.db.run("UPDATE events SET until=?,note=? WHERE id=?", (stop.isoformat(), f"到 {stop.month} 月 {stop.day} 日為止", e["id"]))
+            new = card()
+            return f"好，{line({**new[0]['rows'][0], 'until': ''})}，提醒到 {nice(stop, y)}為止。", new
+        return None
 
     def _which(self, what, now) -> list[dict]:
         """行事曆上接下來、名字對得上的那幾件。"""
