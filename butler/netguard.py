@@ -40,7 +40,8 @@ def _check(sock, addr):
 
 # 會自己上網的外部工具：小管家用不到，一律不准叫
 _TOOLS = {"curl", "wget", "powershell", "powershell_ise", "pwsh", "bitsadmin", "certutil", "ftp", "tftp", "ssh", "scp", "sftp", "nc", "ncat", "telnet", "mshta", "wscript", "cscript", "rclone", "nslookup", "ping",
-          "msedge", "chrome", "firefox", "iexplore", "git", "python", "py"}
+          "msedge", "chrome", "firefox", "iexplore", "opera", "brave", "git", "python", "py",
+          "cmd", "rundll32", "regsvr32", "msiexec", "net", "net1", "start", "outlook", "onedrive", "winget"}
 
 
 def _tool(cmd) -> str:
@@ -78,6 +79,9 @@ def _hook(event, args):
         for x in (args[0], args[1] if event == "subprocess.Popen" and len(args) > 1 else None):
             if x and _tool(x) in _TOOLS and not _me(x):
                 _stop("用 " + _tool(x))
+            for w in [x] if isinstance(x, (str, bytes)) else list(x or ()):         # 叫檔案總管開網址，它就會去叫瀏覽器
+                if "://" in (w := os.fsdecode(w)) or w.startswith("\\\\") and not w.startswith(("\\\\?\\", "\\\\.\\")):
+                    _stop(w[:80])
 
 
 def _me(x) -> bool:

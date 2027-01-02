@@ -129,6 +129,8 @@ def told(db, user, catalog) -> str:
     said = re.sub(r"(這裡|裡面|這個資料夾|資料夾|那裡|裡)?[，。！!、 ]*$", "", g[0]).strip()
     if m := re.search(r"\.gguf", said, re.I):
         said = said[:m.end()]
+    if re.match(r"[\\/]{2}", said):                          # 去看一眼就等於連到那台電腦
+        return "這是別台電腦上的位置，我不去連。請把模型檔放在這台電腦的硬碟裡，再告訴我位置。"
     return use(db, Path(said), catalog)
 
 

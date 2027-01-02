@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 from .. import letters, post, scan
+from . import theme
 
 TABS = {"要處理": ("要處理",), "帳單和期限": ("帳單和期限",), "可疑": ("可疑",), "廣告": ("廣告",), "其他": ("通知", "看不準")}
 STEP = 60
@@ -364,7 +365,7 @@ class MailPage(QWidget):
         lines = names.split("\n")
         care = sum(post.group(r) in ("要處理", "帳單和期限") for r in self.rows(self.tab) if r["id"] in self.picked)
         q = f"要把這 {len(ids)} 封丟到信箱的垃圾桶嗎？\n\n" + "\n".join(lines[:8]) + (f"\n……還有 {len(lines) - 8} 封" if len(lines) > 8 else "") + (f"\n\n注意：裡面有 {care} 封是要處理的信或帳單。" if care else "") + "\n\n丟了還可以從「垃圾桶」搬回來。"
-        if QMessageBox.question(self, "丟到垃圾桶", q, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+        if QMessageBox.question(self, "丟到垃圾桶", theme.plain(q), QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self._move(ids, lambda man: post.to_trash(self.db, man, ids, post.approve(ids)), "丟了 {done} 封。", "正在丟到垃圾桶…")
 

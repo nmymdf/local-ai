@@ -2,12 +2,13 @@
 from __future__ import annotations
 import ipaddress
 import socket
+import sys
 
 PORT = 993
 _ok_hosts: set[str] = set()
 _ok_ips: set[str] = set()
 _connect, _connect_ex, _getaddrinfo, _sendto = socket.socket.connect, socket.socket.connect_ex, socket.getaddrinfo, socket.socket.sendto
-_installed = False
+_installed = _hooked = False
 
 
 class Blocked(OSError):
@@ -39,11 +40,31 @@ def _check(addr):
         raise Blocked(f"收信員不准連到：{addr}")
 
 
+def _hook(event, args):
+    """Python 最底層的關卡：換別種寫法連網，或叫別的程式代勞，也會經過這裡。"""
+    if not _installed:
+        return
+    if event == "socket.connect":
+        if args[0].family != getattr(socket, "AF_UNIX", None):
+            _check(args[1])
+    elif event in ("socket.sendto", "socket.sendmsg", "socket.gethostbyname", "socket.gethostbyaddr", "socket.getnameinfo"):
+        raise Blocked("收信員不准這樣傳資料")
+    elif event == "socket.getaddrinfo":
+        h = args[0].decode("ascii", "ignore") if isinstance(args[0], bytes) else str(args[0] or "")
+        if h.lower().rstrip(".") not in _ok_hosts or int(args[1] or 0) != PORT:
+            raise Blocked(f"收信員不准連到：{h}:{args[1]}")
+    elif event in ("subprocess.Popen", "os.system", "os.startfile", "os.startfile/2", "os.exec", "os.posix_spawn"):
+        raise Blocked("收信員不准叫別的程式")
+
+
 def install():
-    global _installed
+    global _installed, _hooked
     if _installed:
         return
     _installed = True
+    if not _hooked:
+        sys.addaudithook(_hook)
+        _hooked = True
 
     def connect(self, addr):
         _check(addr)

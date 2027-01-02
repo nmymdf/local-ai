@@ -180,7 +180,7 @@ class Setup(QWidget):
             self.have.addWidget(f)
 
     def drop(self, u):
-        if QMessageBox.question(self, "中斷連接", f"要中斷 {u} 嗎？\n\n收信員會忘掉密碼，小管家也會拿掉存在這台電腦的信。\n信箱裡的信不受影響。",
+        if QMessageBox.question(self, "中斷連接", f"要中斷 {theme.plain(u)} 嗎？\n\n收信員會忘掉密碼，小管家也會拿掉存在這台電腦的信。\n信箱裡的信不受影響。",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
             try:
                 self.keep.drop(u)

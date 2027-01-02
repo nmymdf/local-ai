@@ -146,7 +146,10 @@ def empty(v):
 
 def show_in_folder(path):
     if os.name == "nt":
-        subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        try:
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        except OSError:
+            pass                            # 檔案在別台電腦上：不連過去
 
 
 def open_it(o) -> str:
@@ -234,7 +237,7 @@ class PlanTable(ExcelTable):
 
     def decorate(self, r, items):
         for k, it in items.items():
-            it.setToolTip(self.rows[r]["src"] if k in ("name", "src") else self.rows[r]["dst"] if k == "dst" else "")
+            it.setToolTip(theme.plain(self.rows[r]["src"] if k in ("name", "src") else self.rows[r]["dst"] if k == "dst" else ""))
 
 
 class EventTable(ExcelTable):
@@ -499,7 +502,7 @@ class Main(QMainWindow):
         for r in self.db.q("SELECT id,title FROM convs ORDER BY updated DESC,id DESC LIMIT 200"):
             it = QListWidgetItem(r["title"])
             it.setData(Qt.UserRole, r["id"])
-            it.setToolTip(r["title"])
+            it.setToolTip(theme.plain(r["title"]))
             self.convs.addItem(it)
             if r["id"] == self.agent.conv:
                 self.convs.setCurrentItem(it)
@@ -507,7 +510,7 @@ class Main(QMainWindow):
     def job(self, fn, ok, progress=None, fail=None):
         j = Job(fn)
         j.ok.connect(ok)
-        j.failed.connect(fail or (lambda m: QMessageBox.warning(self, APP_NAME, m)))
+        j.failed.connect(fail or (lambda m: QMessageBox.warning(self, APP_NAME, theme.plain(m))))
         if progress:
             j.progress.connect(progress)
         j.finished.connect(lambda: self.jobs.remove(j))
@@ -1259,7 +1262,7 @@ class Main(QMainWindow):
             self.do_scan(os.path.normpath(p))
 
     def toggle_move(self, p, on):
-        if not on and QMessageBox.question(self, "開放搬移", f"{p}\n\n開放之後，你按「同意，開始搬」時，這裡的檔案才會被搬動。\n建議只開放複製出來的備用硬碟。\n\n要開放嗎？",
+        if not on and QMessageBox.question(self, "開放搬移", f"{theme.plain(p)}\n\n開放之後，你按「同意，開始搬」時，這裡的檔案才會被搬動。\n建議只開放複製出來的備用硬碟。\n\n要開放嗎？",
                                            QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self.db.run("UPDATE roots SET can_move=? WHERE path=?", (0 if on else 1, p))
@@ -1369,7 +1372,7 @@ class Main(QMainWindow):
             return
         ok = plans.approve(self.db, pid)
         hint = learn.from_plan(self.db, pid)
-        if hint and QMessageBox.question(self, "要我記下來嗎？", f"我發現你留著一個資料夾沒有搬。\n\n以後{hint['text']}，要記下來嗎？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+        if hint and QMessageBox.question(self, "要我記下來嗎？", f"我發現你留著一個資料夾沒有搬。\n\n以後{theme.plain(hint['text'])}，要記下來嗎？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
             learn.answer(self.db, hint["key"], hint["text"], True)
         elif hint:
             learn.answer(self.db, hint["key"], hint["text"], False)
@@ -1724,7 +1727,7 @@ def main():
         path, key = vault.unlock(home)
     except vault.CannotOpen as e:
         # 打不開就講清楚，讓他決定；舊檔案只改名收好，不刪
-        if QMessageBox.question(None, APP_NAME, f"{e}。\n\n要重新開始嗎？舊的資料會改名收好，不會刪掉。\n選「否」就先關閉，什麼都不改。",
+        if QMessageBox.question(None, APP_NAME, f"{theme.plain(e)}。\n\n要重新開始嗎？舊的資料會改名收好，不會刪掉。\n選「否」就先關閉，什麼都不改。",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return 1
         vault.set_aside(home)

@@ -79,3 +79,8 @@ QScrollBar:vertical {{ background:transparent; width:14px; }} QScrollBar::handle
 QScrollBar:horizontal {{ background:transparent; height:14px; }} QScrollBar::handle:horizontal {{ background:{c['line']}; border-radius:6px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; }} QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}
 """
+
+
+def plain(t) -> str:
+    """Windows 的小視窗和滑鼠提示會自己把文字當網頁。信件主旨若藏著「去別台電腦抓圖」的標籤，一顯示就會連出去，所以先拆掉。"""
+    return str(t or "").replace("<", "＜")

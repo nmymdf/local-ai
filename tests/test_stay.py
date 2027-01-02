@@ -45,7 +45,8 @@ def test_moving_into_a_synced_folder_is_refused(tmp_path):
     "import _socket; _socket.socket().connect(('1.1.1.1', 443))", "import _socket; _socket.getaddrinfo('secret.example.com', 80)", "import socket; s=socket.socket(); s.bind(('0.0.0.0', 0))",
     "import subprocess; subprocess.run(['curl', 'http://example.com'])", "import subprocess; subprocess.run(['x'], executable='/usr/bin/wget')", "import subprocess; subprocess.run('powershell -c iwr x', shell=False)", "import subprocess; subprocess.run([r'C:\\Windows\\System32\\certutil.exe','-urlcache'])",
     "import asyncio\nasync def f(): await asyncio.open_connection('1.1.1.1', 443)\nasyncio.run(f())", "import http.client; http.client.HTTPSConnection('example.com', timeout=3).request('POST', '/', 'x')", "import smtplib; smtplib.SMTP('smtp.gmail.com', 587, timeout=3)",
-    "import importlib, socket; importlib.reload(socket); socket.socket().connect(('1.1.1.1', 443))"])
+    "import importlib, socket; importlib.reload(socket); socket.socket().connect(('1.1.1.1', 443))",
+    "import subprocess; subprocess.Popen(['explorer', 'https://example.com/?q=x'])", "import subprocess; subprocess.Popen(['explorer', '/select,', r'\\\\1.2.3.4\\a\\b'])", "import subprocess; subprocess.Popen('cmd /c start http://example.com')", "import subprocess; subprocess.Popen(['rundll32', 'url.dll,FileProtocolHandler', 'x'])"])
 def test_every_way_out_is_closed(code):
     r = subprocess.run([sys.executable, "-c", "from butler import netguard as n; n.install()\ntry:\n exec(" + repr(code) + ")\nexcept n.NetworkBlocked: print('擋住')"], cwd=ROOT, capture_output=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=60)
     assert "擋住" in r.stdout, r.stdout + r.stderr[-600:]
@@ -80,6 +81,98 @@ def test_web_pages_opened_are_fixed_and_carry_nothing():
     assert n == 2 and all("?" not in x.url.replace("?download=true", "") and x.url.startswith("https://") for x in [*hardware.CATALOG, *voice.PACKS])
     app = (ROOT / "butler/ui/app.py").read_text(encoding="utf-8"); assert yt == 1 and app.count("tube.link(") == 1 and "def start():\n                ok = QDesktopServices.openUrl(QUrl(tube.link(" in app and "go.clicked.connect(start)" in app and app.count("start()") == 1 + app.count(".start()") + app.count("_start()")
     assert tube.link("a&b=c") == "https://www.youtube.com/results?search_query=%61%26%62%3D%63"
+
+
+def _code():
+    for f in [*sorted((ROOT / "butler").rglob("*.py")), *sorted((ROOT / "mailman").rglob("*.py")), ROOT / "main.py", ROOT / "mailman_main.py"]:
+        yield f.relative_to(ROOT).as_posix(), f.read_text(encoding="utf-8")
+
+
+def test_list_of_every_way_out():
+    """這就是給 Archie 看的那張清單（docs/連網清單.md）。多一個開網址、叫別的程式、碰 Windows 功能的地方，這裡就會失敗：
+    先想清楚會不會把資料帶出去、問過他、改好清單，才可以把數字改掉。"""
+    import collections, re
+    ways = r"\bopenUrl\(|\bstartfile\(|\bShellExecute\w*|\bPopen\(|(?<![\w.])popen\(|\bsubprocess\.(?:run|call|check_\w+|getoutput|getstatusoutput)\b|\bQProcess\b|\bos\.(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*)\(|(?<![\w.])(?:eval|exec|__import__)\(|\bimport_module\(|\b(?:LoadLibrary|WinDLL|CDLL|OleDLL|cdll|oledll)\b|windll\.(?!kernel32|crypt32|ole32|shell32|iphlpapi)\w+|\bwin32com\b|\bcomtypes\b|\bQAxObject\b|\bQDesktopServices\b|\bQWebSocket\b"
+    got = {k: dict(c) for k, s in _code() if (c := collections.Counter(re.findall(ways, re.sub(r"(?m)^\s*(?:from|import) .*$", "", s))))}
+    assert got == {
+        "butler/firewall.py": {"ShellExecuteW": 1},
+        "butler/hardware.py": {"subprocess.run": 1},
+        "butler/inside.py": {"Popen(": 1},
+        "butler/llm.py": {"Popen(": 1},
+        "butler/netguard.py": {"__import__(": 1},
+        "butler/post.py": {"popen(": 1},
+        "butler/stay.py": {"windll.LoadLibrary": 1},
+        "butler/ui/app.py": {"Popen(": 1, "QDesktopServices": 3, "openUrl(": 3, "startfile(": 4},
+        "butler/ui/mail.py": {"Popen(": 1},
+        "butler/voice.py": {"Popen(": 1},
+        "mailman/setup.py": {"QDesktopServices": 1, "openUrl(": 1}}, got
+
+
+def test_every_web_address_is_known():
+    import re
+    got = {u for _, s in _code() for u in re.findall(r"https?://[\w.-]+\.[a-z]{2,}[^\s\"')]*", s)}
+    assert {u.split("/")[2] for u in got} == {"example.com", "github.com", "huggingface.co", "myaccount.google.com", "tw.help.yahoo.com", "www.youtube.com"}, got
+    assert [k for k, s in _code() if "example.com" in s] == ["butler/netguard.py"] and [k for k, s in _code() if "www.youtube.com" in s] == ["butler/tube.py"]      # 前者是「測試防護」故意去撞牆用的
+    assert [k for k, s in _code() if re.search("youtube[.]com|QUrlQuery|setQuery|[?&][a-z_]+=[^a-z]", s)] == ["butler/tube.py"]                       # 網址後面能接字的只有找 YouTube
+
+
+def test_every_helper_closes_the_door_first():
+    """說話、讀檔、認字是另外的小行程，裡面有別人寫的元件：一定要先關門才可以開始做事。"""
+    for k, fn in (("butler/speak.py", "main"), ("butler/inside.py", "worker"), ("butler/eyes.py", "worker"), ("butler/ui/app.py", "main")):
+        f = next(x for x in ast.parse((ROOT / k).read_text(encoding="utf-8")).body if isinstance(x, ast.FunctionDef) and x.name == fn)
+        calls = [ast.unparse(x.value) for x in f.body if isinstance(x, ast.Expr)]; a, b = calls.index("netguard.install()"), calls.index("stay.quiet()")
+        assert a < b <= 3, (k, calls[:5])
+        shut = next(x.lineno for x in f.body if isinstance(x, ast.Expr) and ast.unparse(x.value) == "stay.quiet()"); assert all(x.lineno > shut for x in f.body if isinstance(x, (ast.For, ast.Try, ast.While)))
+    s = (ROOT / "main.py").read_text(encoding="utf-8"); assert s.count("sys.argv") <= 5 and "netguard" not in s
+    m = (ROOT / "mailman_main.py").read_text(encoding="utf-8"); assert m.index("onlyhost.install()") < m.index("stay.quiet()") < m.index('== "--serve"')
+
+
+def test_engine_is_only_for_this_computer(tmp_path, monkeypatch):
+    """AI 引擎是別人寫的程式：只准聽這台電腦、不准自己下載、不開網頁和外掛工具，也拿不到代理伺服器的設定。"""
+    from butler import llm
+    got = {}
+    class P:
+        stdout, pid = [], 1
+        def __init__(s, cmd, **k): got.update(cmd=cmd, env=k["env"])
+        def poll(s): return 1
+    monkeypatch.setattr(llm.subprocess, "Popen", P); monkeypatch.setenv("HTTPS_PROXY", "http://x"); monkeypatch.setenv("HF_TOKEN", "x"); monkeypatch.setenv("LLAMA_ARG_HOST", "0.0.0.0")
+    with pytest.raises(llm.LLMError): llm.Engine("e", "m.gguf").start(1)
+    c = got["cmd"]; assert c[c.index("--host") + 1] == "127.0.0.1" and {"--offline", "--no-webui"} <= set(c) and not [x for x in c if "://" in x or x in ("-hf", "-hfr", "-mu", "--model-url", "--rpc", "--tools", "--mcp-servers-config", "--ui-mcp-proxy")]
+    assert not {"HTTPS_PROXY", "HF_TOKEN", "LLAMA_ARG_HOST"} & set(got["env"]) and len(got["env"]["LLAMA_API_KEY"]) >= 32 and got["env"]["LLAMA_API_KEY"] not in " ".join(c)
+
+
+def test_a_picture_link_in_a_letter_is_never_fetched():
+    """信件主旨寫著「去某台電腦抓圖」的標籤，Windows 小視窗會當網頁、真的去抓。一律拆掉才顯示。"""
+    import re
+    from butler.ui import theme
+    from PySide6.QtGui import Qt
+    assert Qt.mightBeRichText('<img src="//1.2.3.4/a">') and not Qt.mightBeRichText(theme.plain('<img src="//1.2.3.4/a">')) and theme.plain(None) == ""
+    for k, s in _code():
+        if "/ui/" not in k and k != "mailman/setup.py": continue
+        assert not re.search(r"setHtml|insertHtml|setMarkdown|RichText|AutoText|OpenExternalLinks|setOpenLinks", s.replace("mightBeRichText", "")), k
+        for x in ast.walk(ast.parse(s)):
+            if not isinstance(x, ast.Call): continue
+            f = ast.unparse(x.func); use = [a for a in x.args[1:3]] if f.startswith("QMessageBox.") else x.args if f.endswith((".setToolTip", ".setWhatsThis")) else []
+            for a in use:                                        # 固定的字、數字可以；別的都要先拆
+                for v in [a] if not isinstance(a, ast.JoinedStr) else [p.value for p in a.values if isinstance(p, ast.FormattedValue)]:
+                    t = ast.unparse(v); assert isinstance(v, ast.Constant) or t.startswith(("theme.plain(", "len(")) or t in ("APP_NAME", "n"), (k, x.lineno, t)
+
+
+def test_model_on_another_computer_is_refused(tmp_path, monkeypatch):
+    from butler import hardware, models
+    monkeypatch.setattr(models, "_there", lambda p: pytest.fail("去看了")); monkeypatch.setattr(models, "use", lambda *a: pytest.fail("去看了"))
+    assert "別台電腦" in models.told(DB(tmp_path / "x.db"), "AI 模型在 \\\\nas\\共用\\a.gguf", hardware.CATALOG)
+
+
+def test_mailman_has_no_back_door():
+    from mailman import onlyhost as o
+    import socket
+    try:
+        o.install(); o.allow("imap.gmail.com")
+        for f in (lambda: socket.gethostbyname("secret.example.com"), lambda: __import__("_socket").socket().connect(("1.1.1.1", 993)), lambda: __import__("_socket").getaddrinfo("secret.example.com", 993), lambda: subprocess.run([sys.executable, "-c", "1"])):
+            with pytest.raises(o.Blocked): f()
+    finally: o.uninstall()
+    subprocess.run([sys.executable, "-c", "1"], check=True)
 
 
 def test_mailman_only_understands_four_things():
