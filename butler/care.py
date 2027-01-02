@@ -79,7 +79,7 @@ def allergy(db, user) -> tuple[str, dict] | None:
     """要拿新的藥、打針時，先看文件裡有沒有寫對什麼藥過敏。（寫的那一句, 哪一份）；只看他自己的，寫別人名字的不算。"""
     from . import inside
     from .letters import no_orders
-    if not re.search(r"(開|拿|領|吃|打|用|換|買).{0,8}(藥(?!局|妝)|抗生素|止痛|消炎|針|疫苗|麻醉|顯影)|抗生素|開刀|手術|麻醉|看(牙|醫生|病)要", user) or re.search(r"媽|爸|太太|先生|老婆|老公|兒子|女兒|孫", user) or not inside.ready(db):
+    if not re.search(r"(開|拿|領|吃|打|用|換|買).{0,8}(藥(?!局|妝)|抗生素|止痛|消炎|針|疫苗|麻醉|顯影)|抗生素|開刀|手術|麻醉|看(牙|醫生|病)要", user) or re.search(r"媽|爸|太太|先生|老婆|老公|兒子|女兒|孫", user) or _PILLS.search(user) or not inside.ready(db):
         return None
     for f in db.q("SELECT DISTINCT p.file, p.text FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 60", (inside._phrase("過敏"),)):
         t = no_orders(f["text"])[0]
@@ -87,6 +87,35 @@ def allergy(db, user) -> tuple[str, dict] | None:
         if row and re.search(r"用藥|藥袋|病歷|健檢|健康檢查|藥歷|過敏史|過敏卡", row["name"] + t[:60]) and (m := _ALLERGY.search(t)) and not re.search(r"無|沒有|不會|若|如果|如有|可能|媽|爸|太太", m[0]):
             return m[0].strip(" ：:，,"), dict(row)
     return None
+
+
+_PILLS = re.compile(r"(在|有|要|平常|每天|目前|現在|正在).{0,4}吃(的)?(哪些|什麼|幾種|的)藥|(我的|列出|整理)(用藥|吃的藥|藥)(清單|有哪些|是哪些)?|吃的藥有哪些|哪些藥(在吃|已經停|停了|停用)")
+
+
+def pills(db, user) -> tuple[str, str, dict] | None:
+    """「我現在在吃哪些藥」：照用藥清單一行一行抄，停用的分開，過敏放最前面。回（回答, 給醫生看的卡片, 檔案）。"""
+    from . import inside
+    from .letters import no_orders
+    if not _PILLS.search(user) or len(user) > 30 or re.search(r"媽|爸|太太|先生|老婆|老公|兒子|女兒|孫|阿公|阿嬤", user) or not inside.ready(db):
+        return None
+    hit = {}
+    for f in db.q("SELECT DISTINCT p.file FROM grams JOIN pieces p ON p.id=grams.rowid WHERE grams MATCH ? LIMIT 60", (inside._phrase("用藥"),)):
+        row = db.one("SELECT * FROM files WHERE id=? AND locked=''", (f["file"],))
+        t = no_orders("\n".join(r["text"] for r in db.q("SELECT text FROM pieces WHERE file=? ORDER BY seq LIMIT 6", (f["file"],))))[0]
+        if row and re.search(r"用藥(清單|紀錄|記錄|明細)|(在吃|吃)的藥", row["name"] + t[:40]) and not re.search(r"媽|爸|太太|林媽媽", row["path"] + t[:60]):
+            hit[row["full"] or row["id"]] = (dict(row), [x.strip(" ・-*") for x in t.splitlines() if x.strip()])
+    if len(hit) != 1:                                      # 沒有，或有好幾份不一樣的：不猜
+        return None
+    row, lines = next(iter(hit.values()))
+    bad = [x for x in lines if "過敏" in x]
+    stop = [x for x in lines if re.search(r"停用|停藥|不再吃|已停", x) and x not in bad]
+    now = [x for x in lines if re.search(r"毫克|公克|mg|顆|錠|粒|膠囊|滴|包|每天|早上|睡前|飯", x, re.I) and x not in bad + stop]
+    if not now:
+        return None
+    say = f"照「{row['name']}」寫的，你現在吃 {len(now)} 種藥：\n" + "\n".join("・" + x for x in now) + ("\n已經停的，不要再吃：\n" + "\n".join("・" + x for x in stop) if stop else "") + ("\n要記得：" + "；".join(bad) + "。" if bad else "")
+    say += "\n這份清單如果不是最新的，以藥袋為準。要給醫生看的話，跟我說「寫成一張卡片給醫生看」。"
+    card = "我的用藥\n\n" + ("【" + "；".join(bad) + "】\n\n" if bad else "") + "現在吃的藥：\n" + "\n".join("・" + x for x in now) + ("\n\n已經停用：\n" + "\n".join("・" + x for x in stop) if stop else "")
+    return say, card, row
 
 
 def scam(t) -> bool:

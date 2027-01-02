@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import book, care, desk, everyday, digest, expiry, gather, hands, hardware, heard, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, tube, work
+from . import book, care, clinic, desk, everyday, digest, expiry, gather, hands, hardware, heard, ics, kids, learn, lease, models, practice, quotes, remind, revise, rules, trip, tube, work
 from .letters import no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -207,6 +207,7 @@ class Agent:
         self.history: list[dict] = []
         self._names, self._plan_list = "", False
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
+        self.clinic, self._pills = clinic.Clinic(db), ""
         self._lease, self._cars, self._meet, self.budget = None, False, "", everyday.Budget()
         self._work = None                           # 剛做完的那件事：{"last" 做好的表或文字, "user" 他說的, "say" 我說的, "ask" 在等他補充, "events" 等他說好才記, "age"}
         self.book = book.Book(db, self._keep)
@@ -224,6 +225,7 @@ class Agent:
         self._shown, self._found = [], None
         self._art, self._wait, self._work, self.book = None, False, None, book.Book(self.db, self._keep)
         self.reminds, self.dues, self._draft = remind.Talk(self.db), expiry.Dues(self.db), None
+        self.clinic, self._pills = clinic.Clinic(self.db), ""
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
             self.scene = r["practice"] if r else ""
@@ -326,6 +328,23 @@ class Agent:
             self.looked = 6
             on_text(got)
             return self._finish(clean, got)
+        if not self.scene and (got := care.pills(self.db, clean)):
+            on_card({"type": "files", "total": 1, "bytes": got[2]["size"], "rows": [got[2]]})
+            self._pills, self.looked = got[1], 6
+            on_text(got[0])
+            return self._finish(clean, got[0])
+        card, self._pills = self._pills, ""
+        if card and re.search(r"(寫|做|整理|排|印)(成|出)?.{0,6}(卡片?|清單|一張|單子)|(存|給醫[生師])", clean) and len(clean) < 40:       # 「寫成一張小卡片給醫生看，存成 Word」：一個字都照清單抄
+            kind = (hands.wants_file(clean) or ("docx",))[0]
+            msg = card + "\n\n" + self._store("docx" if kind == "xlsx" else kind, "我的用藥卡", card, [], on_card)
+            on_text(msg)
+            return self._finish(clean, msg)
+        if not self.scene and not hidden and (got := self.clinic.hear(clean)):       # 「心臟科什麼時候？前一天幾點以後不能吃？」
+            for c in got[1]:
+                on_card(c)
+            self.looked = 6
+            on_text(got[0])
+            return self._finish(clean, got[0])
         if not self.scene and care.scam(clean):
             on_text(msg := care.scam_say(clean))
             return self._finish(clean, msg)
@@ -827,7 +846,7 @@ class Agent:
             asked = re.sub(r"\.(docx?|pdf|txt|md|rtf|odt)$", "", self._art.name, flags=re.I) + " 摘要"
         if not rows and not text:
             return "還沒有可以存的內容。先跟我說要寫什麼。"
-        title = asked if asked.endswith("_改過") else re.sub(r"^(寫|列出?|找|做|整理)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|(?<!申)請(?!假|款|客|問卷)", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())
+        title = asked if asked.endswith("_改過") else re.sub(r"^(寫|列出?|找|做|整理)?(?:成|出)?(一?[封份個張篇段])?", "", re.sub(r"幫我|麻煩|(?<!申)請(?!假|款|客|問卷)", "", re.split(r"[，,。？?！!：:\n]", asked)[0]).strip())
         title = re.sub(r"^(把|將)(?=.{2,})|(?<=.{2})(排|做|整理|列|弄)(成|出).{0,6}$", "", title)[:24] or "小管家"
         try:
             p = hands.save(kind, title, text, rows)

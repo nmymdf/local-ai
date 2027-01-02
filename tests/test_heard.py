@@ -95,3 +95,40 @@ def test_bill_deadline_is_noted_by_the_program(tmp_path):
     d = dt.date.today() + dt.timedelta(days=6); db = _home(tmp_path, 手機帳單=f"電信費帳單\n合計 1,449 元\n繳費期限 {d.year} 年 {d.month} 月 {d.day} 日")
     r = Agent(db).ask("幫我把手機帳單的繳費期限記起來"); e = db.one("SELECT * FROM events"); assert "3 天前" in r and e["day"] == d.isoformat() and e["title"] == "繳手機帳單"
     assert "之前就記過了" in Agent(db).ask("幫我把手機帳單的繳費期限記起來") and len(db.q("SELECT 1 FROM events")) == 1
+
+
+def _visit(tmp_path):
+    z = lambda n: (lambda d: f"{d.year} 年 {d.month} 月 {d.day} 日")(dt.date.today() + dt.timedelta(days=n))
+    return _home(tmp_path, 心臟=f"預約掛號單\n仁愛醫院 心臟內科 陳醫師\n看診日期：{z(3)} 上午\n看診號碼：27 號\n診間：3 樓 305\n請攜帶健保卡、用藥清單\n抽血：{z(3)} 上午 8 點，抽血前 8 小時不要吃東西，可以喝白開水",
+                 眼科=f"預約掛號單\n仁愛醫院 眼科 李醫師\n看診日期：{z(3)} 下午 2 點\n看診號碼：8 號\n診間：2 樓 210\n當天會點散瞳劑，不要自己開車", 舊=f"預約掛號單\n仁愛醫院 骨科\n看診日期：{z(-30)} 上午",
+                 媽媽掛號=f"預約掛號單\n病人：林媽媽\n平安診所 皮膚科\n看診日期：{z(5)} 上午 10 點")
+
+
+def test_a_day_at_the_hospital(tmp_path):
+    db = _visit(tmp_path); a = Agent(db); eve = remind.nice(dt.date.today() + dt.timedelta(days=2), dt.date.today())
+    r = a.ask("我下次看心臟科是什麼時候？幾號？在哪裡？"); assert "27 號" in r and "3 樓 305" in r and "陳醫師" in r and "眼科" not in r
+    r = a.ask("前一天晚上幾點以後不能吃東西？"); assert r.startswith(f"{eve}晚上 12 點以後") and "白開水" in r
+    r = a.ask("前一天晚上提醒我"); e = db.one("SELECT * FROM events"); assert e["day"] == (dt.date.today() + dt.timedelta(days=2)).isoformat() and e["time"] == "20:00" and "不要吃東西" in e["title"] and "健保卡" in e["note"]
+    r = Agent(db).ask("那天看兩科，幫我排一下順序，從出門到回家"); assert r.index("抽血（") < r.index("27 號") < r.index("午餐") < r.index("8 號，2 樓") and "不要自己開車" in r and "骨科" not in r and "皮膚科" not in r
+    assert Agent(db).ask("眼科那天我可以自己開車去嗎？").startswith("不要自己開車")
+    r = Agent(db).ask("媽媽什麼時候看醫生？"); assert "皮膚科" in r and "早上 10 點" in r and "心臟" not in r
+
+
+def test_hospital_words_in_small_talk(tmp_path):
+    from butler.clinic import Clinic
+    c = Clinic(_visit(tmp_path))
+    for t in ("我最近常常跑醫院好累", "心臟科醫生人很好", "理科和文科差在哪裡", "幫我寫一張卡片謝謝陳醫師", "科技新聞"): assert c.hear(t) is None, t
+
+
+def test_fasting_time_is_counted_back(tmp_path):
+    from butler.clinic import Clinic
+    d = dt.date.today() + dt.timedelta(days=4)
+    db = _home(tmp_path, 健檢=f"門診預約單\n看診日期：{d.year}/{d.month}/{d.day} 09:30 健檢科\n空腹 8 小時")
+    assert "半夜 1 點 30 分以後" in Clinic(db).hear("看診前幾點開始不能吃東西？")[0]
+
+
+def test_pills_are_copied_word_for_word(tmp_path, monkeypatch):
+    from butler import hands
+    db = _home(tmp_path, 用藥清單="用藥清單\n脈優 5 毫克 每天早上一顆（血壓）\n冠脂妥 已停用\n對盤尼西林過敏"); out = tmp_path / "出"; out.mkdir(); monkeypatch.setattr(hands, "folder", lambda: out)
+    a = Agent(db); r = a.ask("我現在在吃哪些藥？"); assert "吃 1 種藥" in r and "已經停的" in r and "對盤尼西林過敏" in r
+    r = a.ask("寫成一張小卡片給醫生看，存成 Word"); assert r.index("過敏") < r.index("脈優") and (out / "我的用藥卡.docx").exists()
