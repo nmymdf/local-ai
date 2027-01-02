@@ -900,3 +900,9 @@ def test_always_speaks_to_him_as_you(tmp_path):
     from butler.db import DB
     a = Agent(DB(tmp_path / "x.db"), Script("妳先陪著她，跟她說「妳好好休息」。")); r = a.ask("媽媽不太舒服"); assert "你先陪著她" in r and "「妳好好休息」" in r
     assert "妳" in Agent(DB(tmp_path / "y.db"), Script("最近好嗎？大家都很想妳。")).ask("幫我寫一段話給女兒，說很想她")
+
+
+def test_interest_is_worked_out_not_made_up():
+    e = "本期應繳總額 18,240 元 最低應繳 1,824 元 循環利率 14.9%"
+    assert th.no_proof("剩下的 16,416 元，一個月的利息大約是 203.83 元", e) == [] and th.no_proof("剩下的 16,416 元，一個月的利息大約是 204 元", e) == []
+    assert th.no_proof("剩下的 16,416 元，一個月的利息大約是 350 元", e) == ["350"]

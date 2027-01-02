@@ -785,6 +785,9 @@ def no_proof(answer, evidence) -> list[str]:
     for m in re.finditer(r"([一二兩三四五六七八九1-9])\s*成(?!為|了|人|立|功|年|員|本|長|交)|(\d{1,2}(?:\.\d+)?)\s*[%％]", evidence):       # 「訂金三成」乘總價，是算出來的
         rate = _cn(m[1]) / 10 if m[1] else float(m[2]) / 100
         fine |= {round(x * r, 4) for x in ns for r in (rate, 1 - rate)}
+        if "利息" in answer and not m[1]:                              # 「剩下的錢一個月利息多少」：(總額 - 最低) × 年利率 ÷ 12
+            left = {x for x in ns} | {abs(x - y) for x in ns for y in ns}
+            fine |= {float(round(x * rate / k, n)) for x in left for k in (1, 12) for n in (0, 1, 2)}
     from itertools import combinations
     said = sorted(a["nums"] & e["nums"])[:9]                         # 它自己把資料裡的幾筆列出來再加總：真的加得起來就是對的
     fine |= {round(sum(c), 4) for k in range(3, len(said) + 1) for c in combinations(said, k)}
