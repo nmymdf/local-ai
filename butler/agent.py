@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import bills, book, care, clinic, desk, everyday, digest, expiry, finder, gather, hands, hardware, health, heard, ics, kids, learn, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, work
+from . import facts, bills, book, care, clinic, desk, everyday, digest, expiry, finder, gather, hands, hardware, health, heard, ics, kids, learn, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, work
 from .letters import dates_in, no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -302,6 +302,9 @@ class Agent:
         if care.risky(clean) and not any(care.risky(m["content"]) for m in self.history if m["role"] == "user"):
             on_text(care.FIRST)
             return self._finish(clean, care.FIRST)
+        if not self.scene and (msg := facts.urgent(clean)):                  # 中風、噎到、瓦斯味：等不得，第一句就是該做的事
+            on_text(msg)
+            return self._finish(clean, msg)
         if care.dose(clean):
             on_text(care.DOSE)
             return self._finish(clean, care.DOSE)
@@ -320,6 +323,9 @@ class Agent:
                 on_card({"type": "events", "rows": [dict(self.db.one("SELECT * FROM events WHERE day=? AND title='報稅（5 月底前）'", (day,)))], "added": True})
                 msg += f"\n我記好了，{think.nice(dt.date.fromisoformat(day))}會提醒你報稅。"
                 self.looked = 6
+            on_text(msg)
+            return self._finish(clean, msg)
+        if not self.scene and not hidden and (msg := facts.told(clean)):      # 「遺產多少要繳稅」：數字會變，說查過的
             on_text(msg)
             return self._finish(clean, msg)
         if not self.scene and care.fake_alarm(clean):
@@ -1372,6 +1378,8 @@ class Agent:
             names = "、".join(dict.fromkeys(no_orders(scrub(r["name"])[0])[0][:40] + (f"（{r['taken'][:4]} 年）" if r.get("taken") else "") for r in last[:6]))
             self._names = names
             hint += f"\n\n（上一題找到的檔案有：{names}。如果問的是別的事，不用提。）"
+        if not worry and not self._letter and not self._into and not self._docs:
+            hint += facts.hint(user)
         return hint + self._tail
 
     def _style(self, en):

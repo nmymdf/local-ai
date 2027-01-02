@@ -414,7 +414,20 @@ class Job:
             j = next((j for j, c in enumerate(t.cols) if re.search(r"參加|出席|來不來|會不會|回覆|要不要", str(c)) and all(_YES.fullmatch(str(r[j]).strip()) or _NO.fullmatch(str(r[j]).strip()) for r in t.rows)), None)
             if j is not None:
                 t.rows = [r for r in t.rows if _YES.fullmatch(str(r[j]).strip())]
-        self.log.append(f"讀了{'「' + '」「'.join(r['name'] for _, r in files[:4]) + '」' if len(files) < 5 else f' {len(files)} 個檔案'}，共 {said:,} 筆" + (f"，要參加的 {len(t.rows):,} 筆" if len(t.rows) != said else ""))
+        cut = ""
+        days = set(re.findall(r"(?:星期|禮拜|週|周)([一二三四五六日天])", self.user))
+        if len(days) == 1 and not any(x["do"] == "篩選" for x in self.plan) and not re.search(r"其他|以外|除了|不是|全部|改|換|調|排到", self.user):       # 「星期三有哪些課」：只要那一天的，不要把整張課表端出來
+            d = days.pop().replace("天", "日")
+            day = lambda v: (m := re.fullmatch(r"(?:星期|禮拜|週|周)?([一二三四五六日天])", str(v or "").strip())) and m[1].replace("天", "日")
+            j = next((j for j in range(len(t.cols)) if t.rows and all(day(r[j]) for r in t.rows)), None)
+            if j is not None and (keep := [r for r in t.rows if day(r[j]) == d]):
+                t.rows, cut = keep, f"，星期{d}的 {len(keep):,} 筆"
+        for j in range(len(t.cols)):                                  # 四張單子，三張抄「2026 年 9 月」一張抄「12月」：同一欄寫法要一樣
+            if sum(bool(re.fullmatch(r"20\d\d 年 \d{1,2} 月", str(r[j]))) for r in t.rows) * 2 > len(t.rows):
+                for r in t.rows:
+                    if (m := re.fullmatch(r"(\d{1,2})\s*月", str(r[j]).strip())) and (y := {a for c in r for a in re.findall(rf"(20\d\d) 年 0?{int(m[1])} 月", str(c))}) and len(y) == 1:
+                        r[j] = f"{y.pop()} 年 {int(m[1])} 月"
+        self.log.append(f"讀了{'「' + '」「'.join(r['name'] for _, r in files[:4]) + '」' if len(files) < 5 else f' {len(files)} 個檔案'}，共 {said:,} 筆" + (f"，要參加的 {len(t.rows):,} 筆" if len(t.rows) != said and not cut else "") + cut)
         return t
 
     def _later(self) -> list[str]:
@@ -892,7 +905,7 @@ class Job:
                 who = next((i for i, c in enumerate(last.cols) if re.search(r"日期|月份?|時間" if ask else r"店|公司|廠商|姓名|名稱|誰|項目|品名", str(c)) and i != j), 0 if j else 1)
                 top = [r for r in last.rows if str(r[j]) == str(last.rows[0][j])]
                 word = next(x for x in MOST.search(self.user).groups() if x)
-                out = [f"最{word}的是「{'」「'.join(str(r[who]) for r in top[:4])}」，{last.cols[j]} {_say(last.rows[0][j])}。" + "".join(f"{v.cols[1]}是 {_say(v.rows[0][1])}。" for v in nums), out[-1]]
+                out = [f"最{word}的是「{'」「'.join(str(r[who]) for r in top[:4])}」，{_unit(last.cols[j], '', last.rows[0][j])}。" + "".join(_unit(v.cols[1], "是", v.rows[0][1]) + "。" for v in nums), out[-1]]
             hit = [r for r in last.rows if len(last.cols) == 2 and len(str(r[0])) > 1 and str(r[0]) in self.user]
             if len(hit) == 1 and 1 < len(last.rows) and sheet.num(hit[0][1]) is not None and not m:            # 只問「吃的」，第一句就回答吃的
                 out.insert(0, f"「{hit[0][0]}」是 {_say(hit[0][1])}。")
@@ -1237,6 +1250,12 @@ def _written(v, text) -> bool:
         return all(a[x] <= b[x] for x in ("dates", "times", "nums", "phones"))
     g = {k(v)[i:i + 2] for i in range(len(k(v)) - 1)}
     return bool(g) and sum(x in k(text) for x in g) / len(g) >= 0.75
+
+
+def _unit(col, verb, v) -> str:
+    """「應繳金額（元）」「平均」→「應繳金額平均是 1,462.5 元」。"""
+    m = re.search(r"（(元|度|公斤|公里|公分|天|人|次|個|張|本)）", str(col))
+    return f"{str(col).replace(m[0], '') if m else col}{verb} {_say(v)}" + (f" {m[1]}" if m and sheet.num(v) is not None else "")
 
 
 NAMES = {"讀表格": "table", "讀文章": "text", "列檔案": "list", "看行事曆": "calendar", "看信": "mails", "查本子": "book", "用他說的": "said", "加列": "more", "篩選": "where", "加欄": "add", "分類": "kinds", "統計": "group", "排序": "sort", "對照": "match", "湊數": "cover", "留欄位": "pick",

@@ -293,7 +293,7 @@ def test_question_about_a_named_list_opens_it(home):
     r, *_ = go(db, q, [], "這份表沒有寫，只有戶別、姓名、坪數。"); assert r.startswith("這份表沒有寫"), r
 
 
-@pytest.mark.parametrize("q,want", [("哪一家保固最久？", "最久的是「明亮」，保固 2 年。"), ("哪一家最便宜？", "最便宜的是「信義」，總價（元） 28,500。"), ("哪一家工期最短", "最短的是「明亮」，工期（天） 4。")])
+@pytest.mark.parametrize("q,want", [("哪一家保固最久？", "最久的是「明亮」，保固 2 年。"), ("哪一家最便宜？", "最便宜的是「信義」，總價 28,500 元。"), ("哪一家工期最短", "最短的是「明亮」，工期 4 天。")])
 def test_which_is_the_most_is_decided_by_the_program(home, q, want):
     db, _, _ = home; a = Agent(db, e := Plan()); a._work = {"last": S.T(["檔案", "店家", "總價（元）", "工期（天）", "保固"], [["a", "信義", 28500, 7, "6 個月"], ["b", "大安", 32000, 5, "1 年"], ["c", "明亮", 35000, 4, "2 年"]]), "user": "報價", "say": "", "ask": False, "events": [], "age": 0}
     r = a.ask(q); assert r.startswith(want) and not e.saw, r
@@ -357,7 +357,7 @@ def test_a_timetable_goes_on_every_week(home):
 
 def test_average_and_the_highest_month(home):
     db, _, _ = home; a = Agent(db, e := Plan()); a._work = {"last": S.T(["檔案", "月份", "用電度數", "應繳金額（元）"], [["電費_9月", "2026 年 9 月", 455, 1820], ["電費_10月", "2026 年 10 月", 365, 1460]]), "user": "電費", "say": "", "ask": False, "events": [], "age": 0}
-    r = a.ask("平均一個月多少，哪個月最高？"); assert r.startswith("最高的是「2026 年 9 月」，應繳金額（元） 1,820。應繳金額（元）平均是 1,640。") and not e.saw, r
+    r = a.ask("平均一個月多少，哪個月最高？"); assert r.startswith("最高的是「2026 年 9 月」，應繳金額 1,820 元。應繳金額平均是 1,640 元。") and not e.saw, r
 
 
 def test_four_bills_into_one_table_is_work(home):
@@ -585,3 +585,11 @@ def test_heading_in_brackets_is_not_a_blank():
     t = work._each("【申請理賠文件清單】\n\n□ 診斷證明書", [])
     assert t.startswith("申請理賠文件清單") and "＿" not in t
     assert "＿＿" in work._each("親愛的\n[對方姓名]\n您好", [])
+
+
+def test_only_that_weekday(home):
+    """26B 讀到：「星期三有哪些課」把整張課表五堂都端出來。"""
+    db, d, _ = home; book(d / "社大課表.xlsx", ["課程", "星期", "費用"], ["手機拍照", "一", 1800], ["太極拳", "三", 1200], ["水彩", "三", 2600]); scan.scan(db, d); inside.build(db)
+    plan = lambda q: [{"do": "讀表格", "files": [ids(db, q)["社大課表.xlsx"]], "columns": ["課程", "星期", "費用"]}]
+    r = Agent(db, Plan(plan("社大課表裡星期三有哪些課？"))).ask("社大課表裡星期三有哪些課？"); assert "太極拳" in r and "水彩" in r and "手機拍照" not in r and "共 3 筆，星期三的 2 筆" in r, r
+    r = Agent(db, Plan(plan("社大課表整理成一張表"))).ask("社大課表整理成一張表"); assert "手機拍照" in r, r
