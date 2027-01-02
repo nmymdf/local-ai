@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from . import facts, bills, book, care, clinic, desk, everyday, digest, expiry, finder, gather, hands, hardware, health, heard, ics, kids, learn, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, work
+from . import facts, bills, book, care, clinic, desk, everyday, digest, expiry, finder, gather, hands, hardware, health, heard, ics, kids, learn, lead, lease, models, monthly, pc, practice, quotes, remind, revise, rules, trip, tube, work
 from .letters import dates_in, no_orders
 from .llm import LLMError
 from .sensitive import scrub
@@ -209,6 +209,7 @@ class Agent:
         self._names, self._plan_list = "", False
         self.reminds, self.dues, self._draft = remind.Talk(db), expiry.Dues(db), None
         self.clinic, self._pills = clinic.Clinic(db), ""
+        self.lead = lead.Lead(db)
         self._lease, self._cars, self._meet, self.budget = None, False, "", everyday.Budget()
         self._work = None                           # 剛做完的那件事：{"last" 做好的表或文字, "user" 他說的, "say" 我說的, "ask" 在等他補充, "events" 等他說好才記, "age"}
         self.book = book.Book(db, self._keep)
@@ -227,6 +228,7 @@ class Agent:
         self._art, self._wait, self._work, self.book = None, False, None, book.Book(self.db, self._keep)
         self.reminds, self.dues, self._draft = remind.Talk(self.db), expiry.Dues(self.db), None
         self.clinic, self._pills = clinic.Clinic(self.db), ""
+        self.lead = lead.Lead(self.db)
         if conv:
             r = self.db.one("SELECT practice FROM convs WHERE id=?", (conv,))
             self.scene = r["practice"] if r else ""
@@ -368,6 +370,15 @@ class Agent:
         if not self.scene and care.scam(clean):
             on_text(msg := care.scam_say(clean))
             return self._finish(clean, msg)
+        if not self.scene and not hidden and (got := self.lead.hear(clean)):       # 「我現在該做什麼」：看全盤，一次帶一件
+            if got[2]:
+                clean = self._said = got[2]                              # 「明天再做」「好（幫我擬）」：換成完整的一句，交給下面原本就會做的
+            else:
+                for c in got[1]:
+                    on_card(c)
+                self.looked = 6
+                on_text(got[0])
+                return self._finish(clean, got[0])
         if re.match(r"(以後|之後|請|你可以|你)*(叫我|稱呼我)", clean) and (n := parse_name(clean)):
             self.db.set("name", n)
             msg = f"好的，{n}，以後就這樣叫你。"
@@ -407,6 +418,8 @@ class Agent:
             return self._finish(clean, msg)
         if not self.scene and re.fullmatch(r"(小管家)?[，, ]*(早安|早啊|早|早上好|你早)[啊呀喔，, ]*(小管家)?[。！!~～ ]*", clean):
             msg, more = think.morning(self.db, self.name)
+            if ask := self.lead.offer():
+                msg += "\n\n" + ask
             for c in more:
                 on_card(c)
             on_text(msg)

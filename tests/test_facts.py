@@ -34,7 +34,7 @@ def test_every_rule_has_a_source(): s = (ROOT / "docs/知識來源.md").read_tex
 
 def test_wrong_turns():
     """盤點抓到的：問知識的話，被當成要記血壓、要提醒、在難過、在問詐騙。"""
-    import know, day2
+    from butler import hands; keep = hands.folder; import know; hands.folder = keep
     from butler.agent import Agent
     class E:
         port, exe, turn, ctx = 0, None, 0, 8192

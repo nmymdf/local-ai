@@ -112,6 +112,8 @@ class Dues:
         return [x for x in rows if x["kind"] in kinds] if kinds else rows
 
     def hear(self, user, now=None) -> tuple[str, list] | None:
+        if remind.clock(user) and re.search(r"提醒", user) and not _WHEN.search(user):       # 「明天早上九點提醒我整理護照影本」：時間他自己說好了，不是要找到期日
+            return None
         today = (now or dt.datetime.now()).date()
         last, self.rows = self.rows, []
         put = bool(_SET.search(user)) and not re.search(r"不要|不用|取消", user)

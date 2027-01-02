@@ -355,6 +355,7 @@ def look_around(db, a, b, today=None) -> tuple[dict, list]:
             cards.append({"type": "files", "total": len(sick), "bytes": sum(v["file"]["size"] for v in sick), "rows": [v["file"] for v in sick]})
         said = _doc_days(db, a, b, today, {(d, f["id"]) for d, _, f in docs}) if (b - a).days <= 7 else _doc_days(db, a, b, today, {(d, f["id"]) for d, _, f in docs}, True) if (b - a).days <= 62 else []
         bare = lambda s: re.sub(r"\s+", " ", re.sub(r"(20\d\d)\s*[年/.\-]\s*\d{1,2}\s*[月/.\-]\s*\d{1,2}\s*日?|(?<=到)\s*\d+\s*張|\s\d+\s*張$", "", s)).strip(" ：:") if (b - a).days > 7 else s
+        said = [(d, s, f) for d, s, f in said if not db.one("SELECT 1 FROM paid WHERE path=? AND due=?", (f["path"], d if isinstance(d, str) else d.isoformat()))]       # 繳過的就不用再說
         facts += [{"日期": day(d), "事情": bare(s), "出處": f"文件「{f['name']}」", "期限": False} for d, s, f in said]
         if said:
             fs = list({f["id"]: f for _, _, f in said}.values())
