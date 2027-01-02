@@ -3,6 +3,7 @@
 from __future__ import annotations
 import ipaddress
 import os
+import re
 import socket
 import sys
 
@@ -44,6 +45,9 @@ _TOOLS = {"curl", "wget", "powershell", "powershell_ise", "pwsh", "bitsadmin", "
           "cmd", "rundll32", "regsvr32", "msiexec", "net", "net1", "start", "outlook", "onedrive", "winget"}
 
 
+_AWAY = re.compile(r"""(?:^|[\s"',])\\\\(?![?.]\\)[^\\\s]""")         # 開頭是兩條反斜線：別台電腦上的位置
+
+
 def _tool(cmd) -> str:
     if isinstance(cmd, bytes):
         cmd = os.fsdecode(cmd)
@@ -80,7 +84,7 @@ def _hook(event, args):
             if x and _tool(x) in _TOOLS and not _me(x):
                 _stop("用 " + _tool(x))
             for w in [x] if isinstance(x, (str, bytes)) else list(x or ()):         # 叫檔案總管開網址，它就會去叫瀏覽器
-                if "://" in (w := os.fsdecode(w)) or w.startswith("\\\\") and not w.startswith(("\\\\?\\", "\\\\.\\")):
+                if "://" in (w := os.fsdecode(w)) or _AWAY.search(w):                    # Windows 上整串指令會黏成一個字串，中間的也要看
                     _stop(w[:80])
 
 
