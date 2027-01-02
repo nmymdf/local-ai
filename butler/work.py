@@ -1255,7 +1255,8 @@ def _written(v, text) -> bool:
 def _unit(col, verb, v) -> str:
     """「應繳金額（元）」「平均」→「應繳金額平均是 1,462.5 元」。"""
     m = re.search(r"（(元|度|公斤|公里|公分|天|人|次|個|張|本)）", str(col))
-    return f"{str(col).replace(m[0], '') if m else col}{verb} {_say(v)}" + (f" {m[1]}" if m and sheet.num(v) is not None else "")
+    u = m[1] if m else "人" if str(col).strip().endswith("人數") else ""
+    return f"{str(col).replace(m[0], '') if m else col}{verb} {_say(v)}" + (f" {u}" if u and sheet.num(v) is not None else "")
 
 
 NAMES = {"讀表格": "table", "讀文章": "text", "列檔案": "list", "看行事曆": "calendar", "看信": "mails", "查本子": "book", "用他說的": "said", "加列": "more", "篩選": "where", "加欄": "add", "分類": "kinds", "統計": "group", "排序": "sort", "對照": "match", "湊數": "cover", "留欄位": "pick",
