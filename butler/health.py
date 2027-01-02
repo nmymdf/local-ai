@@ -91,6 +91,8 @@ def pressure(db, t, today=None):
     today = today or dt.date.today()
     if len(t) > 30 or "血壓" not in t or not re.search(r"怎麼樣|如何|多少|正常|平均|高不高|會不會(太|很)?高|有沒有(太|偏)?高|記錄|紀錄|看看|整理", t) or re.search(r"藥|量血壓|血壓計|怎麼(量|降|控制)|標準|記一下|幫我記", t):
         return None
+    if db.one("SELECT 1 FROM notes WHERE kind='血壓' LIMIT 1"):          # 他有在跟小管家說血壓：那本比檔案新，讓本子回答
+        return None
     for f, x in _docs(db, r"血壓"):
         rows = []
         for line in x.split("\n"):

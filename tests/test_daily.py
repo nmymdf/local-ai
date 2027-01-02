@@ -106,3 +106,20 @@ def test_anything_else_that_day(tmp_path):
     a.ask("提醒我回覆期限")
     e = db.one("SELECT * FROM events WHERE title LIKE '回覆%'")
     assert e["day"] == (dt.date.today() + dt.timedelta(days=4)).isoformat() and e["remind"] == "前一天"
+
+
+def test_cannot_breathe_is_119():
+    from butler import care
+    assert "119" in care.keep_pills("如果吃完藥後出現紅疹或呼吸困難，要立刻停藥並去看醫生。")
+    assert care.keep_pills("爬樓梯會呼吸困難，要多休息。") == "爬樓梯會呼吸困難，要多休息。"
+
+
+@pytest.mark.parametrize("q,how", [("太正式了", "輕鬆"), ("這樣太長了", "短"), ("太短了", "長"), ("不要那麼客氣", "直接"), ("有點太肉麻了", "平實"), ("太口語了", "正式"), ("再正式一點", "正式"), ("客氣一點", "客氣")])
+def test_too_much_means_the_other_way(q, how):
+    from butler import revise
+    assert revise.wants(q, True)["how"] == how
+
+
+def test_too_something_without_a_draft_is_just_talk():
+    from butler import revise
+    assert revise.wants("太正式了", False) is None and revise.wants("今天太冷了", True) is None

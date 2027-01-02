@@ -215,7 +215,10 @@ def keep_pills(t) -> str:
         if re.search(r"(不要|不可以?|不能|別|請勿|切勿)[^，,]{0,6}(停藥|停止)|過敏|起疹|喘不過|呼吸困難|問.{0,6}(醫|藥師).{0,8}(能不能|要不要|可不可以)", m[0]):
             return m[0]
         return "吃藥後覺得不舒服，不要自己停藥，先打電話問開藥的醫院或藥局；喘、胸痛、快昏倒就打 119。"
-    return bad.sub(one, t, count=1)
+    t = bad.sub(one, t, count=1)
+    if re.search(r"呼吸困難|喘不過氣|(臉|嘴唇|喉嚨|舌頭).{0,4}腫", t) and not re.search(r"119|急診|救護車", t) and re.search(r"藥|過敏", t):       # 「呼吸困難要去看醫生」說得太輕
+        t = t.rstrip() + "\n喘不過氣、臉或喉嚨腫起來是很急的，不要等看診，馬上打 119。"
+    return t
 
 
 def passport(said, t) -> str:
