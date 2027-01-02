@@ -35,12 +35,16 @@ def _amount(db, x) -> int:
     return got.pop() if len(got) == 1 else 0
 
 
-def hear(db, t, now=None) -> tuple[str, list] | None:
+def hear(db, t, now=None, last=()) -> tuple[str, list] | None:
     """（要說的話, 卡片）；不是在說繳費就回 None。"""
     now = now or dt.datetime.now()
     today = now.date()
     if len(t) > 32:
         return None
+    if len(last) == 1 and re.fullmatch(r"(我)?(已經|剛剛|都)?(繳|付)(好|完|掉|清|過)?了(喔|啦)?[。！! ]*", t):          # 剛講完停車費那張，說「繳好了」
+        x = next((x for x in expiry.found(db, today) if x["file"]["id"] == last[0].get("id") and re.search(r"繳|付款|應付", x["line"])), None)
+        if x:
+            return _paid(db, x, [], x["name"], now)
     card = lambda x: [{"type": "files", "total": 1, "bytes": x["file"]["size"], "rows": [x["file"]]}]
     if m := _ASK.fullmatch(t) if re.search(r"沒|嗎|[？?]", t) else None:
         got = _bills(db, m["w"], today)
@@ -70,7 +74,13 @@ def hear(db, t, now=None) -> tuple[str, list] | None:
            if re.search(r"繳|付", e["title"]) and (w in e["title"] or got and got[0]["name"] and re.sub(r"[\s　]|帳單|單$", "", got[0]["name"]) in re.sub(r"\s", "", e["title"]))]
     if not got and not evs:
         return None
-    out = []
+    return _paid(db, got[0] if got else None, evs, w, now)
+
+
+def _paid(db, x, evs, w, now):
+    today, out, n = now.date(), [], 0
+    card = lambda x: [{"type": "files", "total": 1, "bytes": x["file"]["size"], "rows": [x["file"]]}]
+    got = [x] if x else []
     if got:
         x, n = got[0], _amount(db, got[0])
         db.run("INSERT OR REPLACE INTO paid(path,due,what,at) VALUES(?,?,?,?)", (x["file"]["path"], x["day"].isoformat(), x["name"], now.strftime(F)))
@@ -78,6 +88,10 @@ def hear(db, t, now=None) -> tuple[str, list] | None:
     for e in evs[:1]:
         db.run("UPDATE events SET title=title||'（已繳）',remind='',later='' WHERE id=?", (e["id"],))
         out.append(f"行事曆上的「{e['title']}」也標成已繳，不會再提醒。")
+    for r in db.q("SELECT * FROM notes WHERE kind='待辦' AND done='' AND title LIKE '%繳%'"):
+        if w in r["title"]:
+            db.run("UPDATE notes SET done=? WHERE id=?", (today.isoformat(), r["id"]))
+            out.append(f"待辦清單的「{r['title']}」也畫掉了。")
     if got and n:
         out.append(f"要記到帳裡的話，跟我說「記帳 {w} {n}」。")
     return "\n".join(out), card(got[0]) if got else []

@@ -21,7 +21,7 @@ def every_name(x) -> str:
 AHEAD = {"準時": 0, "10 分鐘前": 10, "30 分鐘前": 30, "1 小時前": 60, "前一天": 1440, "3 天前": 4320, "一週前": 10080, "兩週前": 20160, "一個月前": 43200, "兩個月前": 86400}
 _AT = re.compile(r"(當天|前一天|3 天前|一週前|兩週前|一個月前|兩個月前) (\d\d:\d\d)")
 NINE = "09:00"                       # 沒寫幾點的事，早上九點說
-ASK = re.compile(r"提醒(我|一下)|(叫|喊)我(起床|吃藥|出門|關|去|要|回|打|看|做|一聲|一下)|(設|定)(一?個)?鬧鐘|別讓我忘")
+ASK = re.compile(r"提醒(我|一下)|(叫|喊)我(起床|吃藥|出門|關|去|要|回|打|看|做|一聲|一下|帶|拿|買|繳|倒|吃|出發)|(?:後|明早|明天|明晚|今晚|後天|記得|[點分半])(?:再|要|記得)*(?:叫|喊)我(?=[。！! ]*$)|(設|定)(一?個)?鬧鐘|別讓我忘")
 _NOT = re.compile(r"(怎麼|如何|為什麼|不要|不用|別|取消|有沒有|哪些|什麼).{0,6}(提醒|鬧鐘)|提醒.{0,6}(哪些|什麼時候|有哪|取消|刪)|剛才提醒|謝謝|提醒我(自己|什麼)")
 _NUM = r"(?:\d{1,3}|[一二兩三四五六七八九十]{1,3}|半)"
 
@@ -174,7 +174,7 @@ def _done(user, used, at, every, guess, first=0):
     t = re.sub(r"小管家|請|麻煩|幫我|記得|記住|設(定)?一?個?鬧鐘|定一?個?鬧鐘|(要)?提醒一下我?|(要)?提醒我|別讓我忘(了|記)?|的時候|(叫|喊)我(一聲|一下)?|^\s*(在|要|到|就)\s", " ", t)
     t = re.sub(r"(幫我)?(記住|記得|記下來|記一下)|每年|每個?月|每天(?=$|，)", "", t)
     t = re.sub(r"[，,、。\s]+(?=[，,、。\s]|$)|^[，,、。\s]+", "", re.sub(r"\s+", "", t))
-    t = re.sub(r"(是|在|到)(?=[，,、。]|$)", "", t).strip("，,。！!？?、的要在 ")
+    t = re.sub(r"(?<=.{2})[喔哦啦唷](?=[，,、。]|$)", "", re.sub(r"(是|在|到)(?=[，,、。]|$)", "", t)).strip("，,。！!？?、的要在 ")
     if "你沒說幾點" in guess and len(x := re.sub(r"^(早上|上午|中午|下午|晚上)(?=.{2})", "", t)) < len(t):       # 「除夕那天早上提醒我去拿年菜」：早上已經算進時間了
         t = x
     title = scrub(t)[0][:60] or "時間到了"
@@ -498,6 +498,9 @@ class Talk:
                     rows = got[1][0]["rows"] if got[1] else []
                     self.last = rows[0]["id"] if len(rows) == 1 else None if rows else self.last       # 只有一件，接著說「不對，是週四」就是在講它
                     return got
+        if self.db is not None and (got := self._each_week(user, now or dt.datetime.now()) or self._push(user, now or dt.datetime.now())):
+            self.last = None
+            return got
         end = until(self.db, user, now) if self.db is not None else None
         r = parse(end[0], now) if end else None
         if not r or "ask" in r:
@@ -610,6 +613,43 @@ class Talk:
         fresh(self.db, e["id"])
         new = dict(self.db.one("SELECT * FROM events WHERE id=?", (e["id"],)))
         return f"改好了，「{e['title']}」從{self._row(e, False)}改到{self._row(new, False)}。" + self._clash(new), [{"type": "events", "rows": [new], "added": True}]
+
+    def _each_week(self, user, now):
+        """「每個禮拜二四要去運動，早上七點」：一個禮拜兩天，就是兩筆；少記一天他會漏掉。"""
+        m = re.search(r"每個?(?:週|周|星期|禮拜)(?P<a>[一二三四五六日天])(?P<b>(?:[、跟和及,，]?(?:週|周|星期|禮拜)?[一二三四五六日天](?![點個天月號]))*)", user)
+        if not m or not clock(user) or re.search(r"[？?嗎]|到(週|星期|禮拜)?[一二三四五六日]", user) or len(user) > 40:
+            return None
+        ds = list(dict.fromkeys(re.findall(r"[一二三四五六日天]", re.sub(r"週|周|星期|禮拜", "", m["a"] + m["b"]))))
+        if len(ds) < 2 and ASK.search(user) or not ASK.search(user) and not re.search(r"要|得|記", user):
+            return None                                       # 只有一天又說了「提醒我」，原本那條路就會
+        rows = []
+        for d in ds:
+            s = user.replace(m[0], f"每週{d}", 1)
+            r = parse(s if ASK.search(s) else "提醒我" + re.sub(r"(幫我)?(記一下|記下來|記起來)", "", s), now)
+            if not r or "ask" in r or r["every"] != "week":
+                return None
+            rows.append({**r, "title": re.sub(r"^要(?=去|上|做|打)", "", r["title"])})
+        es = [dict(self.db.one("SELECT * FROM events WHERE id=?", (add(self.db, r, now),))) for r in rows]
+        return f"記好了，每週{'、'.join(ds)}{_say(rows[0]['at'].time())}「{es[0]['title']}」，時間到會提醒你。", [{"type": "events", "rows": es, "added": True}]
+
+    def _push(self, user, now):
+        """「把明天的事都往後延一天」：那天行事曆上的一起移，重複的和繳費期限不動。"""
+        m = re.fullmatch(r"(?:幫我)?(?:把|將)?(?P<d>今天|明天|後天|大後天|(?:這|下)?個?(?:週|周|星期|禮拜)[一二三四五六日天])的?(?:事情?|行程|安排)(?:都|全部|通通)*(?:往後|延後|延|順延)(?:延|移|推|挪)?(?P<n>[一二兩三四五六七\d])(?P<u>天|個?(?:禮拜|星期|週))[。！! ]*", user)
+        s = m and span(m["d"], now.date())
+        if not s or s[0] != s[1]:
+            return None
+        n = int(_cn(m["n"])) * (1 if m["u"] == "天" else 7)
+        es = [dict(e) for e in between(self.db, s[0], s[0])]
+        go = [e for e in es if not e["every"] and not re.search(r"繳|期限|到期|截止", e["title"])]
+        stay = [e for e in es if e not in go]
+        if not go:
+            return f"{nice(s[0], now.date())}行事曆上沒有可以移的事。" + (f"「{'」「'.join(e['title'] for e in stay)}」是固定的或有期限，我沒有動。" if stay else ""), []
+        new = (s[0] + dt.timedelta(days=n))
+        for e in go:
+            self.db.run("UPDATE events SET day=? WHERE id=?", (new.isoformat(), e["id"]))
+            fresh(self.db, e["id"])
+        rows = [dict(self.db.one("SELECT * FROM events WHERE id=?", (e["id"],))) for e in go]
+        return f"改好了，{len(go)} 件從 {nice(s[0], now.date())}移到 {nice(new, now.date())}：" + "、".join(f"「{e['title']}」" for e in go) + "。" + (f"\n「{'」「'.join(e['title'] for e in stay)}」是固定的或有期限，我沒有動。" if stay else "") + "\n跟別人約好的，記得通知他們。", [{"type": "events", "rows": rows, "added": True}]
 
     def _cancel(self, user, now):
         m = _DROP.match(user)

@@ -328,6 +328,8 @@ def mentioned(db, question, count=None, total=None) -> list[str]:
                     i += k - 1
                     break
             i += 1
+    if re.search(r"我(的|家|們家)?的?車(?!票|禍|站|位|費)|車(子)?(幾年|多老|哪年|的?年份)", question) and "行照" not in out and count("行照"):       # 「我的車幾年了」：單一個「車」字不會拿去找
+        out.insert(0, "行照")
     return list(dict.fromkeys(out))[:4]
 
 

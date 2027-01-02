@@ -139,3 +139,63 @@ def test_pay_the_loan_or_keep_it():
     from butler import wisdom
     got = wisdom.hint("有一筆二十萬，要先還房貸還是存起來？", own="「貸款明細」剩餘本金 1,200,000 元")
     assert "半年的生活費" in got and "急著簽" not in got and "1,200,000" in got
+
+
+def test_lending_things(tmp_path):
+    db, a = _desk(tmp_path, {})
+    assert "小陳跟你借了「電鑽」" in a.ask("借小陳一把電鑽")
+    assert "你跟老王借了「梯子」" in a.ask("跟老王借了一個梯子")
+    got = a.ask("誰跟我借了東西？")
+    assert "電鑽，你借給小陳" in got and "梯子，你跟老王借的" in got
+    assert "還沒還的" in a.ask("電鑽還我了")
+    assert "沒有別的東西" in a.ask("梯子還了")
+
+
+@pytest.mark.parametrize("t", ["借我一把傘", "可以借小陳一把電鑽嗎", "他還我公道", "天氣還好了", "借過一下", "還我錢", "借小陳五百塊", "我想跟老王借一個梯子"])
+def test_not_lending(tmp_path, t):
+    from butler.book import Book
+    b = Book(DB_(tmp_path))
+    assert not b._lent(t, t) and not b.used("借物")
+
+
+def DB_(p):
+    from butler.db import DB
+    return DB(p / "x.db")
+
+
+def test_twice_a_week_is_two_rows(tmp_path):
+    from butler import remind
+    now = dt.datetime(2027, 1, 2, 10)
+    for q in ("每個禮拜二四要去運動，早上七點", "每週二、四早上七點提醒我去運動"):
+        db = DB_(tmp_path / str(len(q)))
+        got = remind.Talk(db).hear(q, now)[0]
+        assert "每週二、四早上 7 點「去運動」" in got
+        assert [(e["day"], e["time"], e["every"]) for e in db.q("SELECT * FROM events ORDER BY day")] == [("2027-01-05", "07:00", "week"), ("2027-01-07", "07:00", "week")]
+    for q in ("每個禮拜二四要去運動好嗎？", "每週一到五早上七點要運動", "每個禮拜二都要上課好累"):
+        assert remind.Talk(DB_(tmp_path / "n"))._each_week(q, now) is None
+
+
+def test_push_a_whole_day(tmp_path):
+    from butler import remind
+    now, db = dt.datetime(2027, 1, 2, 10), DB_(tmp_path)
+    for t, e in (("看牙", ""), ("繳水費", ""), ("吃藥", "day")):
+        db.run("INSERT INTO events(day,time,title,note,remind,every,made) VALUES('2027-01-03','09:00',?,'','準時',?,'')", (t, e))
+    got = remind.Talk(db).hear("把明天的事都往後延一天", now)[0]
+    assert "「看牙」" in got and "我沒有動" in got
+    assert {e["title"]: e["day"] for e in db.q("SELECT * FROM events")} == {"看牙": "2027-01-04", "繳水費": "2027-01-03", "吃藥": "2027-01-03"}
+
+
+@pytest.mark.parametrize("t,ok", [("十分鐘後叫我", True), ("明早記得叫我帶傘", True), ("他叫我不要去", False), ("媽媽叫我起床幹嘛", False), ("大家都叫我老王", False), ("後天叫我們去", False)])
+def test_call_me(t, ok):
+    from butler import remind
+    r = remind.parse(t, dt.datetime(2027, 1, 2, 10))
+    assert bool(r and "at" in r) is ok
+
+
+def test_pack_the_night_before(tmp_path):
+    db, a = _desk(tmp_path, {}, )
+    a.history = [{"role": "user", "content": "爬山那個什麼時候集合？"}, {"role": "assistant", "content": f"爬山是 {zh(9)}早上 6 點 30 分集合。"},
+                 {"role": "user", "content": "報名到什麼時候？"}, {"role": "assistant", "content": f"報名到 {zh(3)}。"}]
+    got = a.ask("幫我記起來，前一天晚上提醒我準備東西")
+    e = db.one("SELECT * FROM events")
+    assert e["day"] == (dt.date.today() + dt.timedelta(days=9)).isoformat() and e["remind"] == "前一天 20:00" and "準備東西" in e["title"], got

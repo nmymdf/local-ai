@@ -132,7 +132,36 @@ class Book:
             return msg
         if k == "借還":
             return "記好了：" + self._owe(rows[0]["who"])
+        if k == "借物":
+            return f"記好了：{'你跟' + rows[0]['who'] + '借了' if rows[0]['n'] < 0 else rows[0]['who'] + '跟你借了'}「{rows[0]['title']}」。還了再跟我說「{rows[0]['title']}還了」。"
         return f"記好了：{rows[0]['title']}。"
+
+    def _lent(self, s, q):
+        """「借小陳一把電鑽」「誰跟我借了東西」「電鑽還我了」：借的是東西，不是錢。"""
+        out = lambda: self.rows("借物", more=" AND done=''")
+        say = lambda r: f"・{r['title']}，{'你借給' + r['who'] if r['n'] > 0 else '你跟' + r['who'] + '借的'}（{_md(r['day'])}）"
+        if len(q) < 20 and re.fullmatch(r"(有)?誰(還)?(跟|向)?我?(借|拿)(了|走)?(我)?(的)?(什麼)?(東西)?(還)?(沒還)?|(我)?(有)?(什麼|哪些|哪樣)?(東西)(還)?(借(給|了)?(誰|出去|別人|人)(了)?|(還)?沒還)+|(我)?借(給誰|出去)(了)?(什麼|哪些)(東西)?|誰(有)?(東西)?(還)?沒還(我)?(東西)?|(我)?(有)?(跟|向)(誰|別人|人家)借(了)?(什麼|哪些)?(東西)?(還沒還)?", q):
+            if r := out():
+                return "還沒還的有：\n" + "\n".join(map(say, r))
+            return "東西都還清了。" if self.used("借物") else None
+        t = s.rstrip("。！!了喔啦 ")
+        if re.search(r"[？?嗎]|想|如果|要不要|可以|錢|元|塊|萬|千|百", s) or len(s) > 30:
+            return None
+        if m := re.fullmatch(r"(?:[\u4e00-\u9fff]{2,4}?(?:已經|把))?(?P<x>[\u4e00-\u9fffA-Za-z]{1,10}?)(?:已經|都)?(?:還(?:給)?(?:我|他|她|小?[\u4e00-\u9fff]{1,3})?|拿回來)", t):
+            hit = [r for r in out() if m["x"] in r["title"] or r["title"] in t]
+            if len(hit) == 1:
+                self.db.run("UPDATE notes SET done=? WHERE id=?", (dt.date.today().isoformat(), hit[0]["id"]))
+                left = out()
+                return f"好，「{hit[0]['title']}」記成還了。" + ("還沒還的：\n" + "\n".join(map(say, left)) if left else "沒有別的東西借在外面了。")
+            return None
+        num, who = r"(?:一|[二兩三四五]|\d)(?:把|本|台|臺|支|枝|個|件|條|張|輛|組|套|雙|頂|片|盒|部)", r"(?P<w>(?!我|你|他|她|人|別人|朋友家)[\u4e00-\u9fff]{2,4}?)"
+        t = re.sub(r"^(我)?(今天|昨天|剛剛|剛才)?(我)?|[，, ]*(幫我)?(記一下|記下來)$", "", t)
+        m = re.fullmatch(rf"借(?:給|了)?{who}(?:了)?(?P<k>{num})(?P<x>[\u4e00-\u9fffA-Za-z]{{1,10}})", t) or re.fullmatch(rf"(?:把)(?P<x>[\u4e00-\u9fffA-Za-z]{{1,10}}?)借給{who}(?P<k>)", t)
+        b = None if m else re.fullmatch(rf"{who}(?:跟|向)我借了?(?:走)?(?P<k>{num})(?P<x>[\u4e00-\u9fffA-Za-z]{{1,10}})", t)
+        c = None if m or b else re.fullmatch(rf"(?:跟|向){who}借了?(?P<k>{num})(?P<x>[\u4e00-\u9fffA-Za-z]{{1,10}})", t)
+        if not (m := m or b or c):
+            return None
+        return self._offer("借物", [{"kind": "借物", "title": m["x"], "n": -1 if c else 1, "who": m["w"], "day": when(s)[0].isoformat()}], True)
 
     def _owe(self, who) -> str:
         n = sum(r["n"] for r in self.rows("借還", more=" AND who=?", v=(who,)))
@@ -260,6 +289,8 @@ class Book:
             by = {k: v for k, v in by.items() if v}
             self.table = [["誰", "欠你（負的是你欠他）"], *[[k, v] for k, v in by.items()]]
             return "\n".join(f"・{k}欠你 {_fmt(v)} 元" if v > 0 else f"・你欠{k} {_fmt(-v)} 元" for k, v in by.items()) or "都結清了，沒有人欠你，你也沒有欠別人。"
+        if got := self._lent(s, q):
+            return got
         if re.search(r"[？?]|嗎|該不該|要不要|可以|想|如果|利息", s) or len(s) > 40:
             return None
         s = re.sub(r"^(請|麻煩)?(幫我)?(記一下|記下來|記)[，,： ]*", "記一下，", s)
